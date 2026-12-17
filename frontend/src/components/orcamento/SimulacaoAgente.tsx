@@ -1,15 +1,19 @@
 "use client";
 import {useEffect,useState,useRef} from "react";
 
-type Item={codigo:string;quantidade:number|null;status:string;desenho:{material:string|null;espessura_mm:number|null;largura_mm:number|null;comprimento_mm:number|null;descricao?:string|null}|null};
+type Sugestao={nome:string;evidencia:string;tempo_min:number|null;base:'unitario'|'lote'|null;justificativa:string};
+type Op={nome:string;tempo:string;base:'unitario'|'lote'|'';sugestao?:Sugestao};
+type Item={codigo:string;quantidade:number|null;status:string;desenho:{material:string|null;espessura_mm:number|null;largura_mm:number|null;comprimento_mm:number|null;descricao?:string|null;roteiro?:Sugestao[]}|null};
 type Material={id:string;nome:string;tipo:string;preco_kg:number;densidade:number};
 type Chapa={id:string;descricao:string;largura:number;comprimento:number};
-type Catalogo={materiais:Material[];chapas:Chapa[]};
-type Linha={material_id:string;chapa_id:string;perimetro:string;entradas:string;setup:string;cliente:boolean};
+type Catalogo={materiais:Material[];chapas:Chapa[];custos:{operacao:string;custo_hora:number}[]};
+type Linha={material_id:string;chapa_id:string;perimetro:string;entradas:string;setup:string;cliente:boolean;ops:Op[]};
 type Resultado={completo:boolean;total_custo_mp?:number;total_fabricacao?:number;total_preco?:number;total_nf?:number;bins_utilizados?:{analise_cobranca?:{decisao:string;percentual_cobrado:number;custo_mp_chapa:number;motivo:string}}[]};
 const base=process.env.NEXT_PUBLIC_API_URL||"http://localhost:8000";
 const norm=(s:string)=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toUpperCase();
 const candidatos=(i:Item,c:Catalogo)=>c.materiais.filter(m=>[norm(m.tipo),norm(m.nome+" "+m.tipo)].includes(norm(i.desenho?.material||"")));
+const nomeOp=(s:string)=>s.trim().toUpperCase()==='USINAGEM'?'USINAGEM INTERNA':s.trim().toUpperCase();
+const separado=(s:string)=>['CORTE LASER','SET-UP','SETUP'].includes(nomeOp(s));
 const brl=(n:number)=>n.toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
 const field="block w-full mt-1 rounded-lg border border-slate-300 bg-white p-2 text-sm";
 
@@ -35,24 +39,26 @@ export default function SimulacaoAgente({itens}:{itens:Item[]}){
     req<Catalogo>("catalogo").then(c=>{
       if(!ativo)return;
       setCat(c);
-      setLinhas(itens.map(i=>{const ms=candidatos(i,c);return {material_id:ms.length===1?ms[0].id:"",chapa_id:"",perimetro:"",entradas:"",setup:"",cliente:false}}));
+      setLinhas(itens.map(i=>{const ms=candidatos(i,c);return {material_id:ms.length===1?ms[0].id:"",chapa_id:"",perimetro:"",entradas:"",setup:"",cliente:false,ops:(i.desenho?.roteiro||[]).filter(s=>!separado(s.nome)).map(s=>({nome:nomeOp(s.nome),tempo:s.tempo_min!=null&&s.tempo_min>0?String(s.tempo_min):"",base:s.base||"",sugestao:s}))}}));
     }).catch(e=>{if(ativo)setErro(e.message)});
     return()=>{ativo=false};
   },[itens]);
   function editar(i:number,patch:Partial<Linha>){setLinhas(a=>a.map((l,j)=>j===i?{...l,...patch}:l));setResultado(null);setConfirmado(false)}
-  const valido=!!cat&&linhas.length===itens.length&&itens.length>0&&confirmado&&[margem,ipi,comissao].every(v=>v.trim()!==""&&Number.isFinite(Number(v))&&Number(v)>=0)&&linhas.every(l=>l.material_id&&l.chapa_id&&l.perimetro.trim()!==""&&Number(l.perimetro)>0&&l.entradas.trim()!==""&&Number.isInteger(Number(l.entradas))&&Number(l.entradas)>0&&l.setup.trim()!==""&&Number(l.setup)>=0);
+  function editarOp(i:number,j:number,patch:Partial<Op>){editar(i,{ops:linhas[i].ops.map((op,k)=>j===k?{...op,...patch}:op)})}
+  const nomesCatalogo=cat?.custos.filter(c=>!separado(c.operacao)&&Number(c.custo_hora)>0).map(c=>nomeOp(c.operacao))||[];
+  const valido=!!cat&&linhas.length===itens.length&&itens.length>0&&confirmado&&[margem,ipi,comissao].every(v=>v.trim()!==""&&Number.isFinite(Number(v))&&Number(v)>=0)&&linhas.every(l=>l.material_id&&l.chapa_id&&l.perimetro.trim()!==""&&Number(l.perimetro)>0&&l.entradas.trim()!==""&&Number.isInteger(Number(l.entradas))&&Number(l.entradas)>0&&l.setup.trim()!==""&&Number(l.setup)>=0&&l.ops.every(op=>nomesCatalogo.includes(op.nome)&&op.tempo.trim()!==""&&Number.isFinite(Number(op.tempo))&&Number(op.tempo)>0&&!!op.base)&&new Set(l.ops.map(op=>op.nome)).size===l.ops.length);
   async function simular(){
     if(!valido||lock.current)return;
     lock.current=true;setBusy(true);setErro("");setResultado(null);
     try{
-      const r=await req<Resultado>("simular",{estado,margem:Number(margem)/100,ipi:Number(ipi)/100,comissao:Number(comissao)/100,itens:itens.map((i,j)=>{const l=linhas[j],d=i.desenho!;return{codigo:i.codigo,descricao:d.descricao||i.codigo,material_desenho:d.material,material_id:l.material_id,chapa_id:l.chapa_id,espessura:d.espessura_mm,largura:d.largura_mm,comprimento:d.comprimento_mm,quantidade:i.quantidade,perimetro:Number(l.perimetro),entradas:Number(l.entradas),setup_lote_min:Number(l.setup),material_cliente:l.cliente,desenho_conferido:true,chapa_plana_somente_laser:true,preco_chapa_conferido:true}})});
+      const r=await req<Resultado>("simular",{estado,margem:Number(margem)/100,ipi:Number(ipi)/100,comissao:Number(comissao)/100,itens:itens.map((i,j)=>{const l=linhas[j],d=i.desenho!;return{codigo:i.codigo,descricao:d.descricao||i.codigo,material_desenho:d.material,material_id:l.material_id,chapa_id:l.chapa_id,espessura:d.espessura_mm,largura:d.largura_mm,comprimento:d.comprimento_mm,quantidade:i.quantidade,perimetro:Number(l.perimetro),entradas:Number(l.entradas),setup_lote_min:Number(l.setup),material_cliente:l.cliente,desenho_conferido:true,blank_retangular_conferido:true,operacoes:l.ops.map(op=>({nome:op.nome,tempo_min:Number(op.tempo),base:op.base})),preco_chapa_conferido:true}})});
       setResultado(r);
     }catch(e){setErro(e instanceof Error?e.message:"Falha na simulação.")}
     finally{lock.current=false;setBusy(false)}
   }
   return <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
     <h2 className="text-lg font-semibold">Prévia de custos</h2>
-    <p className="text-sm text-slate-500">Somente chapas retangulares planas com corte laser e preparação. Não usar para peças que exigem outros processos. Nenhum orçamento será salvo.</p>
+    <p className="text-sm text-slate-500">Chapas com blank retangular confirmado: corte laser, preparação e demais operações cadastradas. Sugestões de tempo precisam de conferência; nenhum orçamento será salvo.</p>
     {erro&&<p role="alert" className="text-sm text-red-700">{erro}</p>}
     {cat&&linhas.length===itens.length&&<fieldset disabled={busy} className="space-y-4">
       {itens.map((i,j)=>{const l=linhas[j],ms=candidatos(i,cat);return <article key={j} className="rounded-xl border border-slate-200 p-4 space-y-3">
@@ -62,6 +68,20 @@ export default function SimulacaoAgente({itens}:{itens:Item[]}){
           <label className="text-xs">Chapa comercial<select className={field} value={l.chapa_id} onChange={e=>editar(j,{chapa_id:e.target.value})}><option value="">Selecione</option>{cat.chapas.map(c=><option key={c.id} value={c.id}>{c.largura} × {c.comprimento} mm</option>)}</select></label>
           {!ms.length&&<p className="text-xs text-amber-800">Nenhuma correspondência exata no cadastro de materiais.</p>}
           {([["perimetro","Perímetro total por peça (mm)"],["entradas","Entradas laser por peça"],["setup","Preparação do lote (min)"]] as const).map(([k,label])=><label key={k} className="text-xs">{label}<input className={field} type="number" min={k==="setup"?0:1} step={k==="entradas"?1:"any"} value={l[k]} onChange={e=>editar(j,{[k]:e.target.value})}/></label>)}
+        </div>
+        <div className="border-t pt-3 space-y-3">
+          <div className="flex justify-between items-center"><h4 className="text-sm font-medium">Roteiro de fabricação</h4><button type="button" className="text-sm text-teal-700" onClick={()=>editar(j,{ops:[...l.ops,{nome:"",tempo:"",base:""}]})}>+ Operação</button></div>
+          <p className="text-xs text-slate-500">Laser e preparação já calculados acima. As demais operações são propostas, não tempos medidos.</p>
+          {l.ops.map((op,k)=><div key={k} className="rounded-lg border p-3 space-y-2">
+            {op.sugestao&&<div className="text-xs text-slate-600"><strong>Sugestão IA: {op.sugestao.nome}</strong><p>{op.sugestao.evidencia}</p><p>{op.sugestao.justificativa}</p>{op.sugestao.tempo_min==null&&<p className="text-amber-800">Tempo não determinado.</p>}</div>}
+            <div className="grid sm:grid-cols-3 gap-2">
+              <label className="text-xs">Operação<select className={field} value={op.nome} onChange={e=>editarOp(j,k,{nome:e.target.value})}><option value="">Selecione</option>{op.nome&&!nomesCatalogo.includes(op.nome)&&<option value={op.nome}>{op.nome} — sem cadastro</option>}{[...new Set(nomesCatalogo)].map(n=><option key={n}>{n}</option>)}</select></label>
+              <label className="text-xs">Tempo (min)<input className={field} type="number" min="0.01" step="any" value={op.tempo} onChange={e=>editarOp(j,k,{tempo:e.target.value})}/></label>
+              <label className="text-xs">Base<select className={field} value={op.base} onChange={e=>editarOp(j,k,{base:e.target.value as Op['base']})}><option value="">Selecione</option><option value="unitario">Por peça</option><option value="lote">Por lote</option></select></label>
+            </div>
+            {!nomesCatalogo.includes(op.nome)&&<p className="text-xs text-amber-800">Selecione um processo equivalente confirmado ou cadastre o custo/hora correto.</p>}
+            <button type="button" className="text-xs text-red-700" onClick={()=>editar(j,{ops:l.ops.filter((_,n)=>n!==k)})}>Remover operação desnecessária</button>
+          </div>)}
         </div><label className="flex gap-2 text-xs"><input type="checkbox" checked={l.cliente} onChange={e=>editar(j,{cliente:e.target.checked})}/>Material fornecido pelo cliente</label>
       </article>})}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -69,7 +89,7 @@ export default function SimulacaoAgente({itens}:{itens:Item[]}){
         {([{label:"Margem sobre custo (%)",v:margem,set:setMargem},{label:"IPI (%)",v:ipi,set:setIpi},{label:"Comissão (%)",v:comissao,set:setComissao}]).map(x=><label key={x.label} className="text-xs">{x.label}<input type="number" min="0" step="0.1" className={field} value={x.v} onChange={e=>{x.set(e.target.value);setResultado(null)}}/></label>)}
       </div>
       <p className="text-xs text-slate-500">A prévia segue a fórmula comercial vigente do SaaS, não a fórmula provisória 5% / 35% / 32% do prompt.</p>
-      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmado} onChange={e=>{setConfirmado(e.target.checked);setResultado(null)}}/>Conferi os desenhos, os perímetros, os processos e os preços por kg de chapa no cadastro. Confirmo que não há outros processos ou custos necessários nesta prévia.</label>
+      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmado} onChange={e=>{setConfirmado(e.target.checked);setResultado(null)}}/>Conferi os desenhos, dimensões do blank planificado, perímetros, roteiro, tempos (por peça ou lote) e preço de chapa. Confirmo que não faltam processos nem custos nesta prévia.</label>
       <button type="button" disabled={!valido||busy} onClick={simular} className="rounded-lg bg-teal-700 text-white px-4 py-2 disabled:opacity-40">{busy?"Calculando...":"Simular custos"}</button>
     </fieldset>}
     {resultado&&(!resultado.completo?<p className="text-sm text-amber-800">Arranjo incompleto. Confira dimensões e formatos de chapa; não há preço final.</p>:<div className="border-t pt-4 space-y-2 text-sm">
