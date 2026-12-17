@@ -91,3 +91,45 @@ def desativar_memoria(id: UUID, user: dict = Depends(get_current_user)):
     if not ok:
         raise HTTPException(404, 'Referência ativa não encontrada.')
     return {'desativado': True}
+
+
+def exigir_simulacao():
+    if not (os.getenv('AGENTE_IA_HABILITADO','').lower()=='true'
+            and os.getenv('AGENTE_IA_SIMULACAO_HABILITADA','').lower()=='true'):
+        raise HTTPException(503,'Simulação indisponível neste ambiente.')
+
+
+def carregar_catalogo():
+    from app.database import get_supabase_service_client
+    db=get_supabase_service_client()
+    return {
+        'materiais': db.table('materiais').select('id,nome,tipo,preco_kg,densidade').limit(1000).execute().data or [],
+        'chapas': db.table('medidas_chapas').select('id,descricao,largura,comprimento').limit(1000).execute().data or [],
+        'laser': db.table('parametros_laser').select('id,material,espessura,avanco,peck').limit(1000).execute().data or [],
+        'custos': db.table('custos_operacao').select('id,operacao,custo_hora').limit(1000).execute().data or [],
+    }
+
+
+@router.get('/catalogo')
+def catalogo(user: dict = Depends(get_current_user)):
+    exigir_simulacao()
+    try:
+        return carregar_catalogo()
+    except Exception:
+        raise HTTPException(503,'Cadastros indisponíveis.') from None
+
+
+from .catalogo import Simulacao, simular
+
+
+@router.post('/simular')
+def simular_orcamento(pedido: Simulacao, user: dict = Depends(get_current_user)):
+    exigir_simulacao()
+    try:
+        return simular(pedido,carregar_catalogo())
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    except Exception:
+        raise HTTPException(503,'Não foi possível calcular a prévia.') from None
