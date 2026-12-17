@@ -168,7 +168,7 @@ class ClienteInfo(BaseModel):
 # ---------------------------------------------------------------------------
 
 class OrcamentoCreate(BaseModel):
-    modo_cobranca_nesting: Optional[Literal['individual', 'chapa_inteira', 'retalho_arranjado']] = None
+    modo_cobranca_nesting: Optional[Literal['individual', 'chapa_inteira', 'retalho_arranjado', 'inteligente']] = None
     layout_revisao: Optional[List[Dict[str, Any]]] = None
     numero: Optional[str] = None
     cliente: ClienteInfo
@@ -187,7 +187,7 @@ class OrcamentoCreate(BaseModel):
 
 
 class OrcamentoUpdate(BaseModel):
-    modo_cobranca_nesting: Optional[Literal['individual', 'chapa_inteira', 'retalho_arranjado']] = None
+    modo_cobranca_nesting: Optional[Literal['individual', 'chapa_inteira', 'retalho_arranjado', 'inteligente']] = None
     layout_revisao: Optional[List[Dict[str, Any]]] = None
     simulation_fingerprint: Optional[str] = None
     numero: Optional[str] = None
