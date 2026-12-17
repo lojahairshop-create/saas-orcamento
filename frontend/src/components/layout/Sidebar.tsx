@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import {
-  BarChart3, FilePlus, ClipboardList, Layers, Settings, LogOut, Cpu, User as UserIcon, Database,
+  BarChart3, FilePlus, ClipboardList, Layers, Settings, LogOut, Cpu, User as UserIcon, Database, Sparkles,
 } from "lucide-react";
 
 export const Sidebar: React.FC = () => {
@@ -15,6 +15,7 @@ export const Sidebar: React.FC = () => {
   const navItems = [
     { label: "Dashboard", href: "/dashboard", icon: BarChart3 },
     { label: "Novo Orçamento", href: "/orcamentos/novo", icon: FilePlus },
+    ...(process.env.NEXT_PUBLIC_AGENTE_IA_HABILITADO === "true" ? [{ label: "Agente IA", href: "/agente-ia", icon: Sparkles }] : []),
     { label: "Orçamentos", href: "/orcamentos", icon: ClipboardList },
     { label: "Arranjo de Chapas", href: "/arranjo-chapas", icon: Layers },
     { label: "Estoque de Chapas", href: "/estoque", icon: Database },
