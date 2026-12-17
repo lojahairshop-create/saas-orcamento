@@ -926,6 +926,7 @@ async def update_status(
     orcamento_id: str,
     status: str,
     user_id: str,
+    prazo_op: Optional[str] = None,
 ) -> OrcamentoResponse:
     """Atualiza apenas o status do orçamento, processando estoque se aprovado."""
     supabase = get_supabase_service_client()
@@ -948,7 +949,16 @@ async def update_status(
     # Atualização condicional evita repetir a baixa de estoque em cliques concorrentes.
     if old_status == status:
         return await get_orcamento(orcamento_id, user_id)
-    alterado = supabase.table("orcamentos").update({"status": status}).eq(
+    alteracoes = {"status": status}
+    if status == "aprovado":
+        import os
+        from .prazo_op import validar_prazo_op
+        if os.getenv("ORDENS_PRODUCAO_HABILITADAS", "").lower() == "true":
+            try:
+                alteracoes["prazo_op"] = validar_prazo_op(prazo_op).isoformat()
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+    alterado = supabase.table("orcamentos").update(alteracoes).eq(
         "id", orcamento_id
     ).eq("created_by", user_id).eq("status", old_status).execute()
     if not alterado.data:

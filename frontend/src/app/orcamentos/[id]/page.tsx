@@ -8,6 +8,7 @@ import { Table, TableRow, TableCell } from "@/components/ui/Table";
 import { Badge } from "@/components/ui/Badge";
 import { api } from "@/lib/api";
 import { producao, producaoHabilitada, type Ordem } from "@/lib/producao";
+import PrazoOP from "@/components/orcamento/PrazoOP";
 import { Orcamento, OrcamentoStatus } from "@/types";
 import {
   FileDown,
@@ -37,6 +38,7 @@ export default function OrcamentoDetailPage() {
   const [ordem, setOrdem] = useState<Ordem | null>(null);
   const [statusErro, setStatusErro] = useState("");
   const statusLock = React.useRef(false);
+  const [pedirPrazo,setPedirPrazo] = useState(false);
   const [exibirProcessos, setExibirProcessos] = useState(true);
   const [activeTab, setActiveTab] = useState<"resumo" | "nesting">("resumo");
   const [nestingResults, setNestingResults] = useState<any[]>([]);
@@ -68,13 +70,14 @@ export default function OrcamentoDetailPage() {
     return ()=>{active=false};
   }, [orcamentoId, orcamento?.status]);
 
-  const handleUpdateStatus = async (newStatus: OrcamentoStatus) => {
+  const handleUpdateStatus = async (newStatus: OrcamentoStatus, prazo?: string) => {
     if(statusLock.current) return;
     statusLock.current=true;
     setStatusLoading(true);setStatusErro("");
     try {
-      const atualizado=await api.updateStatus(orcamentoId,newStatus);
+      const atualizado=await api.updateStatus(orcamentoId,newStatus,prazo);
       setOrcamento(atualizado);
+      setPedirPrazo(false);
     } catch (err) {
       setStatusErro(err instanceof Error?err.message:"Não foi possível atualizar o status. Confira antes de repetir.");
     } finally {
@@ -183,7 +186,7 @@ export default function OrcamentoDetailPage() {
               <React.Fragment>
                 <Button
                   variant="primary"
-                  onClick={() => handleUpdateStatus(OrcamentoStatus.APROVADO)}
+                  onClick={() => producaoHabilitada ? setPedirPrazo(true) : handleUpdateStatus(OrcamentoStatus.APROVADO)}
                   className="flex items-center gap-1.5"
                   loading={statusLoading}
                 >
@@ -202,6 +205,7 @@ export default function OrcamentoDetailPage() {
           </div>
         </div>
 
+        {pedirPrazo && <PrazoOP numero={orcamento.numero} busy={statusLoading} onCancel={()=>setPedirPrazo(false)} onConfirm={prazo=>handleUpdateStatus(OrcamentoStatus.APROVADO,prazo)}/>}
         {statusErro && <p role="alert" className="text-sm text-red-700">{statusErro}</p>}
         {producaoHabilitada && orcamento.status===OrcamentoStatus.APROVADO && <div className="rounded-xl bg-white border border-slate-200 p-4 flex flex-wrap justify-between items-center gap-2">
           <div><strong>Orçamento aprovado</strong><p className="text-sm text-slate-600">{ordem?ordem.numero+" · Aguardando conferência técnica":"Consulte a ordem gerada; aprovações anteriores à implantação não possuem OP automática."}</p></div>

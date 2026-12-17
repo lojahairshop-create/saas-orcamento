@@ -152,7 +152,7 @@ async def atualizar_status(
 ):
     """Atualiza apenas o status de um orçamento (ex: aprovado, reprovado)."""
     try:
-        return await service.update_status(orcamento_id, payload.status.value, current_user["id"])
+        return await service.update_status(orcamento_id, payload.status.value, current_user["id"], prazo_op=payload.prazo_op)
     except HTTPException:
         raise
     except Exception as exc:

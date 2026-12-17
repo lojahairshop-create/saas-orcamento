@@ -206,6 +206,7 @@ class OrcamentoUpdate(BaseModel):
 
 class StatusUpdate(BaseModel):
     status: StatusOrcamento
+    prazo_op: Optional[str] = Field(default=None, max_length=10)
 
 
 class OrcamentoResponse(BaseModel):

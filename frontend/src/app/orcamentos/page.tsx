@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { api } from "@/lib/api";
 import { producaoHabilitada } from "@/lib/producao";
+import PrazoOP from "@/components/orcamento/PrazoOP";
 import {
   Search,
   Plus,
@@ -31,6 +32,7 @@ export default function OrcamentosListPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [decidindoId, setDecidindoId] = useState<string | null>(null);
   const decisaoLock = useRef(false);
+  const [prazoAlvo,setPrazoAlvo] = useState<{id:string;numero:string}|null>(null);
   const [decisaoMsg, setDecisaoMsg] = useState("");
   const [decisaoErro, setDecisaoErro] = useState(false);
 
@@ -78,11 +80,12 @@ export default function OrcamentosListPage() {
     loadOrcamentos();
   }, [statusFilter, page, debouncedSearchTerm]);
 
-  const decidir = async (id: string, status: "aprovado" | "reprovado") => {
+  const decidir = async (id: string, status: "aprovado" | "reprovado", prazo?: string) => {
     if (decisaoLock.current) return;
     decisaoLock.current = true; setDecidindoId(id); setDecisaoMsg(""); setDecisaoErro(false);
     try {
-      const atual = await api.updateStatus(id, status);
+      const atual = await api.updateStatus(id, status, prazo);
+      setPrazoAlvo(null);
       setDecisaoMsg("Orçamento " + atual.numero + " " + atual.status + ". Consulte a ordem na área Produção quando aprovado.");
     } catch (e) {
       setDecisaoErro(true);
@@ -184,6 +187,7 @@ export default function OrcamentosListPage() {
           </div>
         </Card>
 
+        {prazoAlvo && <PrazoOP key={prazoAlvo.id} numero={prazoAlvo.numero} busy={!!decidindoId} onCancel={()=>setPrazoAlvo(null)} onConfirm={prazo=>decidir(prazoAlvo.id,"aprovado",prazo)}/>}
         {decisaoMsg && <p role="status" className={decisaoErro?"text-sm text-red-700":"text-sm text-teal-800"}>{decisaoMsg}</p>}
         {/* List Content */}
         <Card>
@@ -206,7 +210,7 @@ export default function OrcamentosListPage() {
                     </TableCell>
                     <TableCell className="flex flex-wrap items-center gap-2">
                       {producaoHabilitada && ["rascunho","pendente"].includes(orc.status) && <>
-                        <Button size="sm" variant="ghost" title="Aprovar e gerar ordem de produção" disabled={!!decidindoId} onClick={()=>decidir(orc.id,"aprovado")} className="text-teal-700"><Check className="h-4 w-4"/> Aprovar</Button>
+                        <Button size="sm" variant="ghost" title="Aprovar e gerar ordem de produção" disabled={!!decidindoId} onClick={()=>setPrazoAlvo({id:orc.id,numero:orc.numero})} className="text-teal-700"><Check className="h-4 w-4"/> Aprovar</Button>
                         <Button size="sm" variant="ghost" title="Reprovar sem gerar ordem" disabled={!!decidindoId} onClick={()=>decidir(orc.id,"reprovado")} className="text-red-700"><X className="h-4 w-4"/> Reprovar</Button>
                       </>}
                       <Link href={`/orcamentos/${orc.id}`}>

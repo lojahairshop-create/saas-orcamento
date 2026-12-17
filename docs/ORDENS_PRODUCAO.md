@@ -16,3 +16,6 @@ A baixa de estoque preexistente é posterior ao update e não é transacional co
 - Orçamento anterior à migração: não gera OP retroativa.
 - Conferir materiais, quantidades, processos, tempos, impressão e estoque. Testar reedição de aprovado; a OP preserva o snapshot inicial.
 - Executar build, regressão e validar RLS/grants em ambiente isolado.
+
+## Prazo operacional obrigatório
+Na aprovação, o operador informa manualmente a data de entrega (calendário, hoje ou futuro em America/Sao_Paulo). A confirmação envia status e prazo_op no mesmo update, e a OP guarda data_entrega; prazo_entrega comercial fica intacto. Cancelar o diálogo não altera status. Reprovar não pede data. A migração 013 ainda não foi aplicada; aplicar esta versão revisada apenas em homologação. Habilitar as flags de OP em conjunto com a migração. Testar falta de prazo, passado, data válida, cancelamento, concorrência e impressão.

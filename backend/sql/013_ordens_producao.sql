@@ -1,5 +1,7 @@
 -- Homologar antes de aplicar. Não cria ordens retroativas.
 begin;
+-- Prazo operacional independente do prazo comercial da proposta.
+alter table public.orcamentos add column if not exists prazo_op date;
 create table public.ordens_producao (
   id uuid primary key default gen_random_uuid(),
   orcamento_id uuid not null unique references public.orcamentos(id) on delete restrict,
@@ -7,7 +9,8 @@ create table public.ordens_producao (
   numero text not null unique,
   orcamento_numero text not null,
   cliente_nome text not null,
-  prazo_entrega text,
+  prazo_entrega text not null,
+  data_entrega date not null,
   status text not null default 'aguardando_conferencia' check (status in ('aguardando_conferencia')),
   itens jsonb not null check (jsonb_typeof(itens) = 'array' and jsonb_array_length(itens) > 0),
   pendencias jsonb not null default '[]'::jsonb,
@@ -36,6 +39,9 @@ begin
   end if;
   if new.created_by is null then
     raise exception 'Orçamento sem responsável.';
+  end if;
+  if new.prazo_op is null or new.prazo_op < (now() at time zone 'America/Sao_Paulo')::date then
+    raise exception 'Informe uma data de entrega válida para a OP.';
   end if;
   -- Evita aprovar orçamento vazio ou item sem quantidade válida.
   if not exists (select 1 from public.orcamento_itens where orcamento_id = new.id)
@@ -78,8 +84,8 @@ begin
   from jsonb_array_elements(v_itens) j
   where j->>'codigo' is null or j->>'revisao' is null or j->>'arquivo' is null;
 
-  insert into public.ordens_producao (orcamento_id,user_id,numero,orcamento_numero,cliente_nome,prazo_entrega,itens,pendencias)
-  values (new.id,new.created_by,'OP-' || new.numero,new.numero,new.cliente_nome,new.prazo_entrega,v_itens,v_pendencias)
+  insert into public.ordens_producao (orcamento_id,user_id,numero,orcamento_numero,cliente_nome,prazo_entrega,data_entrega,itens,pendencias)
+  values (new.id,new.created_by,'OP-' || new.numero,new.numero,new.cliente_nome,to_char(new.prazo_op,'DD/MM/YYYY'),new.prazo_op,v_itens,v_pendencias)
   on conflict (orcamento_id) do nothing;
   return new;
 end;

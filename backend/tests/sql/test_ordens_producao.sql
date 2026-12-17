@@ -17,7 +17,18 @@ begin
   if exists(select 1 from public.ordens_producao where orcamento_id in(a,r)) then
     raise exception 'Fixtures já possuem OP.';
   end if;
-  update public.orcamentos set status='aprovado' where id=a;
+  -- Sem prazo manual, a aprovação inteira deve falhar.
+  update public.orcamentos set prazo_op=null where id=a;
+  begin
+    update public.orcamentos set status='aprovado' where id=a;
+    raise exception 'TESTE: aprovação sem prazo foi aceita.';
+  exception when raise_exception then
+    if SQLERRM <> 'Informe uma data de entrega válida para a OP.' then raise; end if;
+  end;
+  update public.orcamentos set status='aprovado', prazo_op=(now() at time zone 'America/Sao_Paulo')::date+10 where id=a;
+  if (select data_entrega from public.ordens_producao where orcamento_id=a) is distinct from (now() at time zone 'America/Sao_Paulo')::date+10 then
+    raise exception 'Prazo operacional não registrado.';
+  end if;
   select count(*) into n from public.ordens_producao where orcamento_id=a;
   if n<>1 then raise exception 'Aprovação não gerou exatamente uma OP.'; end if;
   select itens into snapshot from public.ordens_producao where orcamento_id=a;
