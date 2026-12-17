@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useState,useRef} from "react";
+import ChatAgente,{type ContextoChat,type PropostaChat} from "./ChatAgente";
 
 type Sugestao={nome:string;evidencia:string;tempo_min:number|null;base:'unitario'|'lote'|null;justificativa:string};
 type Op={nome:string;tempo:string;base:'unitario'|'lote'|'';sugestao?:Sugestao};
@@ -7,7 +8,7 @@ type Item={codigo:string;quantidade:number|null;status:string;desenho:{material:
 type Material={id:string;nome:string;tipo:string;preco_kg:number;densidade:number};
 type Chapa={id:string;descricao:string;largura:number;comprimento:number};
 type Catalogo={materiais:Material[];chapas:Chapa[];custos:{operacao:string;custo_hora:number}[]};
-type Linha={material_id:string;chapa_id:string;perimetro:string;entradas:string;setup:string;cliente:boolean;ops:Op[]};
+type Linha={quantidade:number;material_id:string;chapa_id:string;perimetro:string;entradas:string;setup:string;cliente:boolean;ops:Op[]};
 type Resultado={completo:boolean;total_custo_mp?:number;total_fabricacao?:number;total_preco?:number;total_nf?:number;bins_utilizados?:{analise_cobranca?:{decisao:string;percentual_cobrado:number;custo_mp_chapa:number;motivo:string}}[]};
 const base=process.env.NEXT_PUBLIC_API_URL||"http://localhost:8000";
 const norm=(s:string)=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toUpperCase();
@@ -39,19 +40,36 @@ export default function SimulacaoAgente({itens}:{itens:Item[]}){
     req<Catalogo>("catalogo").then(c=>{
       if(!ativo)return;
       setCat(c);
-      setLinhas(itens.map(i=>{const ms=candidatos(i,c);return {material_id:ms.length===1?ms[0].id:"",chapa_id:"",perimetro:"",entradas:"",setup:"",cliente:false,ops:(i.desenho?.roteiro||[]).filter(s=>!separado(s.nome)).map(s=>({nome:nomeOp(s.nome),tempo:s.tempo_min!=null&&s.tempo_min>0?String(s.tempo_min):"",base:s.base||"",sugestao:s}))}}));
+      setLinhas(itens.map(i=>{const ms=candidatos(i,c);return {quantidade:i.quantidade??0,material_id:ms.length===1?ms[0].id:"",chapa_id:"",perimetro:"",entradas:"",setup:"",cliente:false,ops:(i.desenho?.roteiro||[]).filter(s=>!separado(s.nome)).map(s=>({nome:nomeOp(s.nome),tempo:s.tempo_min!=null&&s.tempo_min>0?String(s.tempo_min):"",base:s.base||"",sugestao:s}))}}));
     }).catch(e=>{if(ativo)setErro(e.message)});
     return()=>{ativo=false};
   },[itens]);
   function editar(i:number,patch:Partial<Linha>){setLinhas(a=>a.map((l,j)=>j===i?{...l,...patch}:l));setResultado(null);setConfirmado(false)}
   function editarOp(i:number,j:number,patch:Partial<Op>){editar(i,{ops:linhas[i].ops.map((op,k)=>j===k?{...op,...patch}:op)})}
   const nomesCatalogo=cat?.custos.filter(c=>!separado(c.operacao)&&Number(c.custo_hora)>0).map(c=>nomeOp(c.operacao))||[];
-  const valido=!!cat&&linhas.length===itens.length&&itens.length>0&&confirmado&&[margem,ipi,comissao].every(v=>v.trim()!==""&&Number.isFinite(Number(v))&&Number(v)>=0)&&linhas.every(l=>l.material_id&&l.chapa_id&&l.perimetro.trim()!==""&&Number(l.perimetro)>0&&l.entradas.trim()!==""&&Number.isInteger(Number(l.entradas))&&Number(l.entradas)>0&&l.setup.trim()!==""&&Number(l.setup)>=0&&l.ops.every(op=>nomesCatalogo.includes(op.nome)&&op.tempo.trim()!==""&&Number.isFinite(Number(op.tempo))&&Number(op.tempo)>0&&!!op.base)&&new Set(l.ops.map(op=>op.nome)).size===l.ops.length);
+  const valido=!!cat&&linhas.length===itens.length&&itens.length>0&&confirmado&&[margem,ipi,comissao].every(v=>v.trim()!==""&&Number.isFinite(Number(v))&&Number(v)>=0)&&linhas.reduce((s,l)=>s+l.quantidade,0)<=500&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0&&l.quantidade<=500&&l.material_id&&l.chapa_id&&l.perimetro.trim()!==""&&Number(l.perimetro)>0&&l.entradas.trim()!==""&&Number.isInteger(Number(l.entradas))&&Number(l.entradas)>0&&l.setup.trim()!==""&&Number(l.setup)>=0&&l.ops.every(op=>nomesCatalogo.includes(op.nome)&&op.tempo.trim()!==""&&Number.isFinite(Number(op.tempo))&&Number(op.tempo)>0&&!!op.base)&&new Set(l.ops.map(op=>op.nome)).size===l.ops.length);
+  const numOuNull=(s:string)=>s.trim()!==""&&Number.isFinite(Number(s))?Number(s):null;
+  const contextoChat:ContextoChat={margem_pct:numOuNull(margem),linhas:itens.map((i,j)=>({codigo:i.codigo,quantidade:linhas[j]?.quantidade??i.quantidade??0,material:i.desenho?.material||"",espessura:i.desenho?.espessura_mm??null,cliente:linhas[j]?.cliente??false,setup:numOuNull(linhas[j]?.setup??""),operacoes:(linhas[j]?.ops||[]).map(o=>({nome:o.nome,tempo:numOuNull(o.tempo),base:o.base||null}))}))};
+  function aplicarChat(propostas:PropostaChat[]){
+    setLinhas(prev=>prev.map((l,j)=>{
+      let atual={...l};
+      for(const p of propostas.filter(p=>p.codigo===itens[j].codigo)){
+        if(p.campo==="quantidade"&&p.numero!=null)atual={...atual,quantidade:p.numero};
+        else if(p.campo==="material_cliente"&&p.booleano!=null)atual={...atual,cliente:p.booleano};
+        else if(p.campo==="setup_lote_min"&&p.numero!=null)atual={...atual,setup:String(p.numero)};
+        else if(p.campo==="tempo_operacao"&&p.numero!=null&&p.base)atual={...atual,ops:atual.ops.map(o=>o.nome===p.operacao?{...o,tempo:String(p.numero),base:p.base!}:o)};
+      }
+      return atual;
+    }));
+    const m=propostas.find(p=>p.campo==="margem_pct");
+    if(m?.numero!=null)setMargem(String(m.numero));
+    setConfirmado(false);setResultado(null);
+  }
   async function simular(){
     if(!valido||lock.current)return;
     lock.current=true;setBusy(true);setErro("");setResultado(null);
     try{
-      const r=await req<Resultado>("simular",{estado,margem:Number(margem)/100,ipi:Number(ipi)/100,comissao:Number(comissao)/100,itens:itens.map((i,j)=>{const l=linhas[j],d=i.desenho!;return{codigo:i.codigo,descricao:d.descricao||i.codigo,material_desenho:d.material,material_id:l.material_id,chapa_id:l.chapa_id,espessura:d.espessura_mm,largura:d.largura_mm,comprimento:d.comprimento_mm,quantidade:i.quantidade,perimetro:Number(l.perimetro),entradas:Number(l.entradas),setup_lote_min:Number(l.setup),material_cliente:l.cliente,desenho_conferido:true,blank_retangular_conferido:true,operacoes:l.ops.map(op=>({nome:op.nome,tempo_min:Number(op.tempo),base:op.base})),preco_chapa_conferido:true}})});
+      const r=await req<Resultado>("simular",{estado,margem:Number(margem)/100,ipi:Number(ipi)/100,comissao:Number(comissao)/100,itens:itens.map((i,j)=>{const l=linhas[j],d=i.desenho!;return{codigo:i.codigo,descricao:d.descricao||i.codigo,material_desenho:d.material,material_id:l.material_id,chapa_id:l.chapa_id,espessura:d.espessura_mm,largura:d.largura_mm,comprimento:d.comprimento_mm,quantidade:l.quantidade,perimetro:Number(l.perimetro),entradas:Number(l.entradas),setup_lote_min:Number(l.setup),material_cliente:l.cliente,desenho_conferido:true,blank_retangular_conferido:true,operacoes:l.ops.map(op=>({nome:op.nome,tempo_min:Number(op.tempo),base:op.base})),preco_chapa_conferido:true}})});
       setResultado(r);
     }catch(e){setErro(e instanceof Error?e.message:"Falha na simulação.")}
     finally{lock.current=false;setBusy(false)}
@@ -60,10 +78,12 @@ export default function SimulacaoAgente({itens}:{itens:Item[]}){
     <h2 className="text-lg font-semibold">Prévia de custos</h2>
     <p className="text-sm text-slate-500">Chapas com blank retangular confirmado: corte laser, preparação e demais operações cadastradas. Sugestões de tempo precisam de conferência; nenhum orçamento será salvo.</p>
     {erro&&<p role="alert" className="text-sm text-red-700">{erro}</p>}
+    {process.env.NEXT_PUBLIC_AGENTE_IA_CHAT_HABILITADO==="true" && cat && linhas.length===itens.length && linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0&&l.quantidade<=500) && <ChatAgente contexto={contextoChat} aplicar={aplicarChat} disabled={busy}/>}
     {cat&&linhas.length===itens.length&&<fieldset disabled={busy} className="space-y-4">
       {itens.map((i,j)=>{const l=linhas[j],ms=candidatos(i,cat);return <article key={j} className="rounded-xl border border-slate-200 p-4 space-y-3">
-        <h3 className="font-medium">{i.codigo} · {i.quantidade} un.</h3>
+        <h3 className="font-medium">{i.codigo} · {l.quantidade} un.</h3>{l.quantidade!==i.quantidade&&<p className="text-xs text-amber-800">Quantidade comercial alterada: solicitação original {i.quantidade} un.</p>}
         <div className="grid sm:grid-cols-2 gap-3">
+          <label className="text-xs">Quantidade comercial<input type="number" min="1" max="500" step="1" className={field} value={l.quantidade||""} onChange={e=>editar(j,{quantidade:Number(e.target.value)})}/></label>
           <label className="text-xs">Material correspondente<select className={field} value={l.material_id} onChange={e=>editar(j,{material_id:e.target.value})}><option value="">Selecione</option>{ms.map(m=><option key={m.id} value={m.id}>{m.nome} {m.tipo} · {brl(m.preco_kg)}/kg</option>)}</select></label>
           <label className="text-xs">Chapa comercial<select className={field} value={l.chapa_id} onChange={e=>editar(j,{chapa_id:e.target.value})}><option value="">Selecione</option>{cat.chapas.map(c=><option key={c.id} value={c.id}>{c.largura} × {c.comprimento} mm</option>)}</select></label>
           {!ms.length&&<p className="text-xs text-amber-800">Nenhuma correspondência exata no cadastro de materiais.</p>}

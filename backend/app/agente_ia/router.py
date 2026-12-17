@@ -133,3 +133,25 @@ def simular_orcamento(pedido: Simulacao, user: dict = Depends(get_current_user))
         raise HTTPException(422,str(exc)) from None
     except Exception:
         raise HTTPException(503,'Não foi possível calcular a prévia.') from None
+
+
+from .chat import ChatRequest, conversar
+
+
+@router.post('/chat')
+async def chat_previa(ctx: ChatRequest, user: dict = Depends(get_current_user)):
+    exigir_simulacao()
+    if os.getenv('AGENTE_IA_CHAT_HABILITADO','').lower()!='true':
+        raise HTTPException(503,'Chat indisponível neste ambiente.')
+    chave=os.getenv('OPENAI_API_KEY')
+    modelo=os.getenv('AGENTE_IA_MODELO')
+    if not chave or not modelo:
+        raise HTTPException(503,'Provedor não configurado.')
+    if not ctx.mensagem.strip() or sum(l.quantidade for l in ctx.linhas)>500 or len({l.codigo for l in ctx.linhas})!=len(ctx.linhas):
+        raise HTTPException(422,'Confira a mensagem, códigos e quantidades.')
+    try:
+        return await conversar(modelo,chave,ctx)
+    except ValueError:
+        raise HTTPException(422,'Não foi possível validar a proposta. Nenhum dado foi alterado.') from None
+    except Exception:
+        raise HTTPException(502,'Chat temporariamente indisponível. Nenhum dado foi alterado.') from None
