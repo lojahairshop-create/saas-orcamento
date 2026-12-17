@@ -3,11 +3,13 @@
 import { useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
 import { FileText, Sparkles, AlertTriangle } from "lucide-react";
+import { RegistrarCorrecao, ReferenciasMemoria, CentralMemoria, type Referencia } from "@/components/orcamento/MemoriaAgente";
 
 type Drawing = { material: string | null; espessura_mm: number | null; largura_mm: number | null; comprimento_mm: number | null; evidencia: string; revisao: string | null };
-type Item = { codigo: string; quantidade: number | null; arquivo: string | null; desenho: Drawing | null; pendencias: string[]; status: string };
+type Item = { codigo: string; quantidade: number | null; arquivo: string | null; desenho: Drawing | null; pendencias: string[]; status: string; referencias_memoria?: Referencia[] };
 type Result = { itens: Item[]; pendencias: string[]; liberado_para_orcamento: boolean };
 const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const memoria = process.env.NEXT_PUBLIC_AGENTE_IA_MEMORIA_HABILITADA === "true";
 
 export default function AgenteIA() {
   const [pedido, setPedido] = useState("");
@@ -48,7 +50,8 @@ export default function AgenteIA() {
     </section>
     {resultado && <section className="space-y-3"><h2 className="text-xl font-semibold">Conferência técnica</h2><p className="text-sm text-slate-500">Pré-análise: nenhum preço foi calculado e nenhum orçamento foi gravado.</p>
       {resultado.pendencias.map((p,i)=><p key={i} className="flex gap-2 text-sm text-amber-800"><AlertTriangle size={16} className="shrink-0"/>{p}</p>)}
-      {resultado.itens.map((item,i)=><article key={i} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2"><div className="flex justify-between gap-2"><h3 className="font-semibold">{item.codigo} · {item.quantidade ?? "Quantidade pendente"}</h3><span className={item.status==="bloqueado"?"text-xs text-amber-800":"text-xs text-slate-500"}>{item.status==="bloqueado"?"Pendência":"Revisar extração"}</span></div>{item.desenho && <p className="text-sm">{item.desenho.material ?? "Material pendente"} · {item.desenho.espessura_mm ?? "?"} mm · {item.desenho.largura_mm ?? "?"} × {item.desenho.comprimento_mm ?? "?"} mm</p>}{item.pendencias.map((p,j)=><p key={j} className="text-sm text-amber-800">{p}</p>)}{item.desenho && <details className="text-xs text-slate-500"><summary className="cursor-pointer">Ver fonte</summary><p className="mt-2">{item.arquivo} · revisão {item.desenho.revisao ?? "não identificada"}</p><p>{item.desenho.evidencia}</p></details>}</article>)}
+      {resultado.itens.map((item,i)=><article key={i} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2"><div className="flex justify-between gap-2"><h3 className="font-semibold">{item.codigo} · {item.quantidade ?? "Quantidade pendente"}</h3><span className={item.status==="bloqueado"?"text-xs text-amber-800":"text-xs text-slate-500"}>{item.status==="bloqueado"?"Pendência":"Revisar extração"}</span></div>{item.desenho && <p className="text-sm">{item.desenho.material ?? "Material pendente"} · {item.desenho.espessura_mm ?? "?"} mm · {item.desenho.largura_mm ?? "?"} × {item.desenho.comprimento_mm ?? "?"} mm</p>}{item.pendencias.map((p,j)=><p key={j} className="text-sm text-amber-800">{p}</p>)}{item.desenho && <details className="text-xs text-slate-500"><summary className="cursor-pointer">Ver fonte</summary><p className="mt-2">{item.arquivo} · revisão {item.desenho.revisao ?? "não identificada"}</p><p>{item.desenho.evidencia}</p></details>}{memoria && <><ReferenciasMemoria referencias={item.referencias_memoria ?? []}/><RegistrarCorrecao item={item}/></>}</article>)}
     </section>}
+    {memoria && <CentralMemoria/>}
   </div></AppLayout>;
 }
