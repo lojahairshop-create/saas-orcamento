@@ -61,6 +61,8 @@ class BaixaNestingRequest(BaseModel):
 async def processar_dxf(
     file: UploadFile = File(...),
     split_parts: bool = False,
+    contorno: bool = False,
+    confirmar_mm: bool = False,
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -74,6 +76,16 @@ async def processar_dxf(
         )
 
     try:
+        if contorno:
+            import os
+            from fastapi.concurrency import run_in_threadpool
+            if os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true':
+                raise HTTPException(503,'Prévia geométrica indisponível.')
+            content=await file.read(2*1024*1024+1)
+            if len(content)>2*1024*1024:
+                raise HTTPException(413,'DXF acima de 2 MiB.')
+            resultado=await run_in_threadpool(DXFProcessor.processar_contorno,content,confirmar_mm)
+            return {**resultado,'filename':file.filename}
         content = await file.read()
         if split_parts:
             resultados = DXFProcessor.process_file_content_split(content)
@@ -85,6 +97,8 @@ async def processar_dxf(
             resultado = DXFProcessor.process_file_content(content)
             resultado["filename"] = file.filename
             return resultado
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -277,6 +291,7 @@ class PreviaContornoInput(BaseModel):
     # None = busca automática; informe ângulos permitidos para material direcional.
     rotacoes: Optional[List[float]] = Field(default=None,max_length=96)
     tolerancia_mm: float = Field(default=0.1,gt=0,le=1)
+    formatos: Optional[List[Tuple[float,float]]] = Field(default=None,min_length=1,max_length=4)
 
 
 @router.post('/nesting-contorno')
@@ -305,10 +320,13 @@ def previa_contorno(payload: PreviaContornoInput,current_user: dict = Depends(ge
             parts.append(CanonicalPartGeometry(id=f'{p.id}_{i}',outer=p.outer,holes=p.holes,
                 bounds=geom.bounds,area=geom.area,geometry_tolerance=payload.tolerancia_mm,
                 source_metadata={'codigo':p.id,'instancia':i}))
+    formatos=payload.formatos or [(payload.chapa_l,payload.chapa_c)]
+    if any(not all(math.isfinite(v) and 2*payload.gap<v<=20000 for v in f) for f in formatos):
+        raise HTTPException(422,'Formato de chapa inválido.')
     try:
         resultado=TrueShapeOrchestrator.execute([], (payload.chapa_l,payload.chapa_c),
-            payload.gap,rotations=payload.rotacoes,canonical_parts=parts)
+            payload.gap,rotations=payload.rotacoes,canonical_parts=parts,formatos=formatos)
     except Exception:
         raise HTTPException(503,'Falha na prévia de contornos.') from None
-    return {'resultado':resultado.model_dump(),'geometrias':[p.model_dump() for p in parts],
+    return {'resultado':resultado,'geometrias':[p.model_dump() for p in parts],
             'simulacao_apenas':True,'liberado_para_fabricacao':False}

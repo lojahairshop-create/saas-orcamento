@@ -110,3 +110,48 @@ class StrategyBNfp:
             rank=(-len(output),-sum(geometries[p.part_id].area for p in output),occupied)
             if best_rank is None or rank<best_rank: best_rank=rank;best=output
         return best
+
+
+def otimizar_formatos(parts, formatos, gap=5.0, rotations=None, timeout_budget=10.0):
+    """Compara lotes homogêneos em formatos alternativos; não reserva estoque.
+    Cada cenário usa exclusivamente um formato. Área comprada é o critério
+    de custo relativo, supondo preço/kg e espessura iguais.
+    """
+    if not parts or not formatos or not math.isfinite(timeout_budget) or timeout_budget<=0:
+        raise ValueError('Lote ou orçamento de tempo inválido')
+    from app.calculo.true_shape.validator import PlacementValidator
+    deadline=time.monotonic()+timeout_budget
+    cenarios=[]
+    for i,(w,h) in enumerate(formatos):
+        restante=list(parts)
+        chapas=[]
+        # Reserva uma parcela do tempo para cada formato concorrente.
+        fim=time.monotonic()+max(0,deadline-time.monotonic())/(len(formatos)-i)
+        while restante and time.monotonic()<fim:
+            tempo=fim-time.monotonic()
+            # Evita consumir todo o orçamento na primeira chapa de um lote grande.
+            area_restante=sum(p.area for p in restante)
+            estimativa=max(1,math.ceil(area_restante/max(1,w*h)))
+            janela=max(0.001,tempo/estimativa)
+            ps=StrategyBNfp(w,h,gap).execute(restante,rotations=rotations,timeout_budget=janela)
+            if not ps: break
+            validation=PlacementValidator(w,h,gap).validate(ps,restante)
+            if not validation.geometry_valid: raise ValueError('Validador rejeitou arranjo')
+            ids={p.part_id for p in ps}
+            area=sum(p.area for p in restante if p.id in ids)
+            chapas.append(dict(id=f'chapa-{len(chapas)+1}',dimensao=[w,h],
+                placements=[p.model_dump() for p in ps],area_liquida_mm2=area,
+                aproveitamento_percentual=100*area/(w*h)))
+            restante=[p for p in restante if p.id not in ids]
+        comprada=len(chapas)*w*h
+        area=sum(c['area_liquida_mm2'] for c in chapas)
+        cenarios.append(dict(formato=[w,h],chapas=chapas,completo=not restante,
+             faltantes=[p.id for p in restante],quantidade_chapas=len(chapas),
+             area_comprada_mm2=comprada,area_liquida_mm2=area,
+             aproveitamento_percentual=100*area/comprada if comprada else 0.0))
+    # Soluções parciais nunca ganham de completas.
+    melhor=min(range(len(cenarios)),key=lambda i:(not cenarios[i]['completo'],
+        len(cenarios[i]['faltantes']),cenarios[i]['area_comprada_mm2'],cenarios[i]['quantidade_chapas']))
+    return dict(melhor_indice=melhor,cenarios=cenarios,completo=cenarios[melhor]['completo'],
+                criterio='Menor área comprada entre soluções completas; preço/kg e espessura iguais.',
+                otimo_global_garantido=False)

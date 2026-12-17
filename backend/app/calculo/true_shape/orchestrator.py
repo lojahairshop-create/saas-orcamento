@@ -21,6 +21,7 @@ def _run_strategy_b_worker_pipe(
     soft_budget: float,
     result_queue: multiprocessing.Queue,
     rotations=None,
+    formatos=None,
 ):
     """
     Worker function to be run in a separate process via multiprocessing.Process.
@@ -30,6 +31,10 @@ def _run_strategy_b_worker_pipe(
         parts = [CanonicalPartGeometry(**p) for p in parts_data]
         start = time.time()
         
+        if formatos is not None:
+            from app.calculo.true_shape.strategy_b import otimizar_formatos
+            result_queue.put({"multi": otimizar_formatos(parts,formatos,clearance,rotations,soft_budget)})
+            return
         strategy = StrategyBNfp(sheet_w, sheet_h, clearance=clearance)
         
         placements = strategy.execute(parts, rotations=rotations, timeout_budget=soft_budget)
@@ -190,7 +195,8 @@ class TrueShapeOrchestrator:
         margem_corte: float = 5.0,
         rotations=None,
         canonical_parts=None,
-    ) -> NestingResult:
+        formatos=None,
+    ):
         """
         Executes True Shape Nesting with ProcessPoolExecutor isolation and Hard Timeout.
         """
@@ -214,6 +220,7 @@ class TrueShapeOrchestrator:
         placements_data = []
         validation_data = None
         error_msg = None
+        multi_result = None
         
         # Check capacity
         acquired = _concurrency_semaphore.acquire(blocking=False)
@@ -230,7 +237,7 @@ class TrueShapeOrchestrator:
                 
                 process = multiprocessing.Process(
                     target=_run_strategy_b_worker_pipe,
-                    args=(parts_data, sheet_w, sheet_h, margem_corte, TRUE_SHAPE_SOFT_BUDGET_SECONDS, q, rotations)
+                    args=(parts_data, sheet_w, sheet_h, margem_corte, TRUE_SHAPE_SOFT_BUDGET_SECONDS, q, rotations, formatos)
                 )
                 process.start()
                 child_pid = process.pid
@@ -243,6 +250,8 @@ class TrueShapeOrchestrator:
                     if "error" in result:
                         error_msg = result["error"]
                         print(f"DEBUG WORKER ERROR: {error_msg}")
+                    elif "multi" in result:
+                        multi_result = result["multi"]
                     else:
                         placements_data = result["placements"]
                         validation_data = result["validation"]
@@ -274,6 +283,11 @@ class TrueShapeOrchestrator:
                 
         duration_ms = (time.time() - start) * 1000
         
+        if formatos is not None:
+            if error_msg or multi_result is None:
+                raise RuntimeError('Não foi possível concluir a comparação geométrica.')
+            return multi_result
+
         # Evaluate result and return
         if error_msg:
             return NestingResult(
