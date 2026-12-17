@@ -78,3 +78,10 @@ def test_resposta_estruturada():
 def test_resposta_incompleta_ou_recusada():
     with pytest.raises(ValueError): ler_resposta({'status':'incomplete'})
     with pytest.raises(ValueError): ler_resposta({'status':'completed','output':[{'type':'message','content':[{'type':'refusal'}]}]})
+
+
+def test_schema_roteiro_obrigatorio_no_provedor():
+    from app.agente_ia.provedor import schema_estrito
+    d=schema_estrito()['$defs']['Desenho']
+    assert 'roteiro' in d['required']
+    assert d['additionalProperties'] is False

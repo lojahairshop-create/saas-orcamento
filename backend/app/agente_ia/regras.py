@@ -3,6 +3,7 @@ from decimal import Decimal
 from typing import Literal
 import unicodedata
 from pydantic import BaseModel, ConfigDict, Field
+from .roteiro import SugestaoOperacao
 
 
 class Estrito(BaseModel):
@@ -28,6 +29,7 @@ class Desenho(Estrito):
     comprimento_mm: float | None
     evidencia: str
     observacoes: list[str]
+    roteiro: list[SugestaoOperacao] = Field(default_factory=list)
 
 
 class Extracao(Estrito):

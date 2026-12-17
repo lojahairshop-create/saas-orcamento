@@ -50,3 +50,18 @@ def test_densidade_divergente():
 
 def test_tipo_generico_nao_seleciona_liga():
     assert candidatos('INOX',cat()['materiais'])==[]
+
+
+def test_operacoes_adicionais():
+    pedido=entrada(blank_retangular_conferido=True,operacoes=[dict(nome='DOBRA',tempo_min=2.,base='unitario'),
+        dict(nome='SOLDA',tempo_min=30.,base='lote')])
+    c=cat(); c['custos'] += [dict(operacao='DOBRA',custo_hora=100),dict(operacao='SOLDA',custo_hora=180)]
+    items,_,fontes=preparar(pedido,c,Engine())
+    assert [o['nome'] for o in items[0]['operacoes']]==['SET-UP','DOBRA','SOLDA']
+    assert items[0]['operacoes'][2]['tempo_min']==3.
+    assert fontes[0]['operacoes'][1]['custo_lote']==90
+
+
+def test_operacao_sem_blank_confirmado():
+    with pytest.raises(ValueError):
+        preparar(entrada(operacoes=[dict(nome='DOBRA',tempo_min=2.,base='unitario')]),cat(),Engine())

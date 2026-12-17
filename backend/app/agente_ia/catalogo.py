@@ -3,6 +3,7 @@ import math
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from .regras import material_norm
+from .roteiro import OperacaoConferida, preparar_operacoes
 
 UFS = {'AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'}
 
@@ -52,7 +53,10 @@ class PecaConferida(Estrito):
     setup_lote_min: float = Field(ge=0, le=10000)
     material_cliente: bool = False
     desenho_conferido: Literal[True]
-    chapa_plana_somente_laser: Literal[True]
+    # Compatibilidade com a prévia anterior; novo cliente confirma o blank.
+    chapa_plana_somente_laser: Literal[True] | None = None
+    blank_retangular_conferido: Literal[True] | None = None
+    operacoes: list[OperacaoConferida] = Field(default_factory=list, max_length=30)
     preco_chapa_conferido: Literal[True]
 
 
@@ -75,6 +79,10 @@ def preparar(pedido, catalogo, engine):
     laser = unico([r for r in catalogo['custos'] if r['operacao']=='CORTE LASER'], 'Cadastre um único custo/hora de corte laser.')
     custos['CORTE LASER'] = numero(laser['custo_hora'])
     for p in pedido.itens:
+        if not (p.blank_retangular_conferido or p.chapa_plana_somente_laser):
+            raise ValueError(f'{p.codigo}: confirme a geometria retangular planificada.')
+        if p.operacoes and not p.blank_retangular_conferido:
+            raise ValueError(f'{p.codigo}: confirme o blank antes de acrescentar processos.')
         m = unico([r for r in catalogo['materiais'] if str(r['id'])==p.material_id], 'Material não encontrado.')
         if m not in candidatos(p.material_desenho, catalogo['materiais']):
             raise ValueError(f'{p.codigo}: material do cadastro não corresponde à especificação escrita no desenho.')
@@ -96,12 +104,14 @@ def preparar(pedido, catalogo, engine):
             custos['SET-UP']=numero(setup['custo_hora'])
             # O engine multiplica tempo unitário pela quantidade: dividir o setup do lote uma vez.
             ops.append(dict(nome='SET-UP',tempo_min=p.setup_lote_min/p.quantidade,custo_hora=custos['SET-UP']))
+        adicionais, fontes_ops = preparar_operacoes(p.operacoes,p.quantidade,catalogo['custos'])
+        ops.extend(adicionais)
         items.append(dict(descricao=f'{p.codigo} - {p.descricao}',material=m['nome'],tipo_material=m['tipo'],
             espessura=p.espessura,largura=p.largura,comprimento=p.comprimento,perimetro=p.perimetro,num_entradas=p.entradas,
             quantidade=p.quantidade,chapa_l=w,chapa_c=h,preco_kg=preco,margem_lucro=pedido.margem,taxa_comissao=pedido.comissao,
             beneficiamento=p.material_cliente,origem_material='cliente' if p.material_cliente else 'chapa_inteira',operacoes=ops))
         fontes.append(dict(codigo=p.codigo,material_id=p.material_id,chapa_id=p.chapa_id,preco_kg=preco,densidade=densidade,
-                           parametro_laser_id=laser_p['id'],custo_hora_laser=custos['CORTE LASER'],setup_lote_min=p.setup_lote_min))
+                           parametro_laser_id=laser_p['id'],custo_hora_laser=custos['CORTE LASER'],setup_lote_min=p.setup_lote_min,operacoes=fontes_ops))
     cfg=dict(estado=pedido.estado,tipo_venda='pecas',ipi_rate=pedido.ipi,usar_nesting_2d=False,parametros_laser=params,custos_operacao=custos)
     return items,cfg,fontes
 
