@@ -18,6 +18,60 @@ class Pedido(Estrito):
     evidencia: str
 
 
+class DobraCotada(Estrito):
+    angulo_dobra_graus: float | None
+    raio_interno_mm: float | None
+    evidencia: str
+
+
+class GeometriaChapa(Estrito):
+    tipo: Literal['plana','dobrada','conjunto','outra','desconhecida']
+    blank_retangular: bool | None
+    largura_blank_mm: float | None
+    comprimento_blank_mm: float | None
+    evidencia_blank: str
+    # Desenvolvimento inicial: perfil prismático de largura constante,
+    # dobras cilíndricas paralelas, sem recortes, com retas entre tangências.
+    perfil_simples: bool | None
+    largura_constante_mm: float | None
+    trechos_tangentes_mm: list[float]
+    dobras: list[DobraCotada]
+    fator_k: float | None
+    evidencia_fator_k: str
+
+
+def avaliar_blank(g, espessura):
+    """Não confunde cota final com dimensão de corte. Sem K presumido."""
+    import math
+    if g is None:
+        return {'status':'pendente','motivo':'Tipo de geometria e blank não confirmados.'}
+    if g.tipo not in ('plana','dobrada') or g.blank_retangular is not True:
+        return {'status':'pendente','motivo':'Contorno não retangular, conjunto ou geometria desconhecida exige análise própria.'}
+    if positivo(g.largura_blank_mm) and positivo(g.comprimento_blank_mm) and g.evidencia_blank.strip():
+        return {'status':'conferir','origem':'cota_explicita','largura_mm':g.largura_blank_mm,
+                'comprimento_mm':g.comprimento_blank_mm,'evidencia':g.evidencia_blank}
+    if g.tipo!='dobrada' or g.perfil_simples is not True:
+        return {'status':'pendente','motivo':'Dimensões planificadas explícitas não disponíveis.'}
+    if not positivo(espessura) or not positivo(g.largura_constante_mm) or not g.evidencia_blank.strip():
+        return {'status':'pendente','motivo':'Espessura, largura constante ou evidência da seção pendente.'}
+    if g.fator_k is None or not 0<=g.fator_k<=0.5 or not g.evidencia_fator_k.strip():
+        return {'status':'pendente','motivo':'Fator K documentado para material, raio e ferramenta necessário; não será presumido.'}
+    if not g.dobras or len(g.dobras)>20 or len(g.trechos_tangentes_mm)!=len(g.dobras)+1 or any(v<0 or not math.isfinite(v) for v in g.trechos_tangentes_mm):
+        return {'status':'pendente','motivo':'Confirme todos os trechos retos entre tangências.'}
+    arcos=[]
+    for d in g.dobras:
+        a,ri=d.angulo_dobra_graus,d.raio_interno_mm
+        if a is None or not 0<a<180 or ri is None or ri<0 or not d.evidencia.strip():
+            return {'status':'pendente','motivo':'Ângulo de dobra, raio interno ou evidência ausente.'}
+        arcos.append(math.radians(a)*(ri+g.fator_k*espessura))
+    comprimento=sum(g.trechos_tangentes_mm)+sum(arcos)
+    if not positivo(comprimento) or not math.isfinite(comprimento):
+        return {'status':'pendente','motivo':'Comprimento desenvolvido inválido.'}
+    return {'status':'conferir','origem':'desenvolvimento_tangente','largura_mm':g.largura_constante_mm,
+            'comprimento_mm':comprimento,'fator_k':g.fator_k,'arcos_neutros_mm':arcos,
+            'evidencia':g.evidencia_blank,'evidencia_fator_k':g.evidencia_fator_k}
+
+
 class Desenho(Estrito):
     arquivo_id: str
     codigo: str | None
@@ -30,6 +84,7 @@ class Desenho(Estrito):
     evidencia: str
     observacoes: list[str]
     roteiro: list[SugestaoOperacao] = Field(default_factory=list)
+    geometria: GeometriaChapa | None = None
 
 
 class Extracao(Estrito):
@@ -86,6 +141,7 @@ def conferir(extracao: Extracao, arquivos: dict[str, str]):
             problemas.extend(d.observacoes)
         itens.append({'codigo': p.codigo, 'quantidade': p.quantidade, 'pedido': p.model_dump(),
                       'desenho': d.model_dump() if d else None,
+                      'blank': avaliar_blank(d.geometria,d.espessura_mm) if d else None,
                       'arquivo': arquivos[d.arquivo_id] if d else None,
                       'pendencias': problemas, 'status': 'bloqueado' if problemas else 'revisar_extracao'})
     codigos = {norm(p.codigo) for p in extracao.pedidos if norm(p.codigo)}
