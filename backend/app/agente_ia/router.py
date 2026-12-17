@@ -1,10 +1,14 @@
 """Fase 1: pré-análise protegida e somente leitura; sem criação de orçamento."""
 import os
 from pathlib import PurePath
+from uuid import UUID
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from app.auth.dependencies import get_current_user
 from .provedor import extrair
 from .regras import conferir
+from .memoria import Correcao
+from .memoria_store import MemoriaStore
 
 router = APIRouter()
 MAX_TOTAL = 12 * 1024 * 1024
@@ -33,9 +37,57 @@ async def analisar(solicitacao: str = Form(...), autorizacao: bool = Form(False)
             documentos.append((f'A{i}', nome, dados))
         try:
             resultado = await extrair(modelo, chave, solicitacao, documentos)
-            return conferir(resultado, {aid: nome for aid, nome, _ in documentos})
+            resposta = conferir(resultado, {aid: nome for aid, nome, _ in documentos})
+            if memoria_habilitada():
+                try:
+                    await run_in_threadpool(lambda: MemoriaStore(user["id"]).anexar_referencias(resposta))
+                except Exception:
+                    resposta['pendencias'].append('Memória temporariamente indisponível; referências anteriores não consultadas.')
+            return resposta
         except Exception:
             # Não expor corpo da resposta, documentos ou segredos do provedor.
             raise HTTPException(502, 'Não foi possível concluir a extração. Nenhum orçamento foi criado.') from None
     finally:
         for arq in arquivos: await arq.close()
+
+
+def memoria_habilitada():
+    return (os.getenv('AGENTE_IA_HABILITADO', '').lower() == 'true'
+            and os.getenv('AGENTE_IA_MEMORIA_HABILITADA', '').lower() == 'true')
+
+
+def exigir_memoria():
+    if not memoria_habilitada():
+        raise HTTPException(503, 'Memória desabilitada neste ambiente.')
+
+
+@router.get('/memoria')
+def listar_memoria(offset: int = 0, user: dict = Depends(get_current_user)):
+    exigir_memoria()
+    if not 0 <= offset <= 100000:
+        raise HTTPException(400, 'Página inválida.')
+    try:
+        return MemoriaStore(user['id']).listar(offset=offset)
+    except Exception:
+        raise HTTPException(503, 'Memória indisponível.') from None
+
+
+@router.post('/memoria', status_code=201)
+def registrar_memoria(correcao: Correcao, user: dict = Depends(get_current_user)):
+    exigir_memoria()
+    try:
+        return MemoriaStore(user['id']).criar(correcao)
+    except Exception:
+        raise HTTPException(503, 'Não foi possível confirmar o registro da correção.') from None
+
+
+@router.post('/memoria/{id}/desativar')
+def desativar_memoria(id: UUID, user: dict = Depends(get_current_user)):
+    exigir_memoria()
+    try:
+        ok = MemoriaStore(user['id']).desativar(id)
+    except Exception:
+        raise HTTPException(503, 'Não foi possível desativar a referência.') from None
+    if not ok:
+        raise HTTPException(404, 'Referência ativa não encontrada.')
+    return {'desativado': True}
