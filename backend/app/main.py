@@ -12,6 +12,7 @@ from app.dashboard.router import router as dashboard_router
 from app.engenharia.router import router as engenharia_router
 from app.estoque.router import router as estoque_router
 from app.agente_ia.router import router as agente_ia_router
+from app.orcamentos.producao import router as producao_router
 
 app = FastAPI(
     title="SaaS Orçamentos Metalúrgicos - API",
@@ -43,6 +44,7 @@ app.include_router(dashboard_router, prefix="/dashboard", tags=["Dashboard"])
 app.include_router(engenharia_router, prefix="/engenharia", tags=["Engenharia"])
 app.include_router(estoque_router, prefix="/estoque", tags=["Estoque"])
 app.include_router(agente_ia_router, prefix="/agente-ia", tags=["Agente IA"])
+app.include_router(producao_router, prefix="/producao", tags=["Produção"])
 
 
 # ---------------------------------------------------------------------------

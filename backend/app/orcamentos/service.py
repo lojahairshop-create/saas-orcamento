@@ -945,10 +945,17 @@ async def update_status(
 
     old_status = orc_res.data["status"]
 
-    # Atualizar o status
-    supabase.table("orcamentos").update({"status": status}).eq(
+    # Atualização condicional evita repetir a baixa de estoque em cliques concorrentes.
+    if old_status == status:
+        return await get_orcamento(orcamento_id, user_id)
+    alterado = supabase.table("orcamentos").update({"status": status}).eq(
         "id", orcamento_id
-    ).eq("created_by", user_id).execute()
+    ).eq("created_by", user_id).eq("status", old_status).execute()
+    if not alterado.data:
+        atual = await get_orcamento(orcamento_id, user_id)
+        if atual.status == status:
+            return atual
+        raise HTTPException(409, "Status alterado em outra sessão. Confira o orçamento.")
 
     # Lógica de estoque ao aprovar o orçamento
     if old_status != "aprovado" and status == "aprovado":
@@ -992,9 +999,7 @@ async def update_status(
                         supabase.table("estoque_chapas").update({"quantidade": new_qty}).eq("id", sheet["id"]).execute()
                         qtd_restante -= deduct
 
-                # Os retalhos gerados e consumidos já são gerenciados pelo Trigger reverter_retalhos_trigger
-                # quando o status do orçamento muda para 'Aprovado'. Nenhuma lógica manual é necessária aqui.ravar aprovação
-                    print(f"Erro ao processar retalho para item {item['id']}: {e}")
+                # O fluxo de retalhos existente permanece separado da baixa de chapas inteiras.
 
             elif origem.startswith("retalho_"):
                 # Subtrair/consumir o retalho específico do estoque

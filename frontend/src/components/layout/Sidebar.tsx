@@ -17,6 +17,7 @@ export const Sidebar: React.FC = () => {
     { label: "Novo Orçamento", href: "/orcamentos/novo", icon: FilePlus },
     ...(process.env.NEXT_PUBLIC_AGENTE_IA_HABILITADO === "true" ? [{ label: "Agente IA", href: "/agente-ia", icon: Sparkles }] : []),
     { label: "Orçamentos", href: "/orcamentos", icon: ClipboardList },
+    ...(process.env.NEXT_PUBLIC_ORDENS_PRODUCAO_HABILITADAS === "true" ? [{label:"Produção",href:"/producao",icon:Layers}] : []),
     { label: "Arranjo de Chapas", href: "/arranjo-chapas", icon: Layers },
     { label: "Estoque de Chapas", href: "/estoque", icon: Database },
     { label: "Configurações", href: "/configuracoes", icon: Settings },
