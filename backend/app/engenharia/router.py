@@ -277,7 +277,7 @@ from app.calculo.true_shape.orchestrator import TrueShapeOrchestrator
 class ContornoInput(BaseModel):
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
     id: str = Field(min_length=1,max_length=100)
-    outer: List[Tuple[float,float]] = Field(min_length=3,max_length=300)
+    outer: List[Tuple[float,float]] = Field(min_length=3,max_length=3000)
     holes: List[List[Tuple[float,float]]] = Field(default_factory=list,max_length=30)
     quantidade: int = Field(default=1,ge=1,le=60)
 
@@ -309,7 +309,7 @@ def previa_contorno(payload: PreviaContornoInput,current_user: dict = Depends(ge
         raise HTTPException(422,'Contornos excedem o limite desta prévia.')
     parts=[]
     for p in payload.itens:
-        if any(len(h)<3 or len(h)>300 for h in p.holes):
+        if any(len(h)<3 or len(h)>3000 for h in p.holes):
             raise HTTPException(422,'Contorno interno inválido.')
         if any(not math.isfinite(v) or abs(v)>1000000 for ring in [p.outer,*p.holes] for xy in ring for v in xy):
             raise HTTPException(422,'Coordenadas inválidas.')

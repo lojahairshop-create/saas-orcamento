@@ -5,12 +5,14 @@ import { useNestingStore } from "@/store/nestingStore";
 import dynamic from "next/dynamic";
 const NestingCanvas = dynamic(() => import("./NestingCanvas"), { ssr: false });
 import { PartConfig } from "@/types/nesting";
+import type { CanonicalNestingDocument } from "@/types/nestingCanonical";
 import NestingVisualizer from "@/components/orcamento/NestingVisualizer";
 import { adaptBudgetNesting } from "@/utils/nestingAdapters";
 
 interface NestingViewerAdapterProps {
   isPreviewMode?: boolean;
   nesting: any[];
+  contornos?: CanonicalNestingDocument;
   itens?: any[];
   sheet?: any;
   readOnly?: boolean;
@@ -20,18 +22,18 @@ const ENABLE_NEW_CANVAS = true;
 
 import { SimplePreviewCanvas } from "./SimplePreviewCanvas";
 
-export default function NestingViewerAdapter({ nesting, itens = [], readOnly = false, isPreviewMode = false }: NestingViewerAdapterProps) {
+export default function NestingViewerAdapter({ nesting, itens = [], readOnly = false, isPreviewMode = false, contornos }: NestingViewerAdapterProps) {
   const setSheet = useNestingStore((state) => state.setSheet);
 
   const [selectedSheetIndex, setSelectedSheetIndex] = useState<number>(0);
 
   // Derive Canonical Document
   const canonicalDoc = useMemo(() => {
-    return adaptBudgetNesting(nesting, itens);
-  }, [nesting, itens]);
+    return contornos || adaptBudgetNesting(nesting, itens);
+  }, [nesting, itens, contornos]);
 
   useEffect(() => {
-    if (isPreviewMode) return; // Se for preview mode, ignora zustand
+    if (isPreviewMode || contornos) return; // Se for preview mode, ignora zustand
     if (!ENABLE_NEW_CANVAS) return;
     if (!canonicalDoc || !canonicalDoc.sheets || canonicalDoc.sheets.length === 0) {
       useNestingStore.setState({ parts: [] });
@@ -87,7 +89,8 @@ export default function NestingViewerAdapter({ nesting, itens = [], readOnly = f
         polygon: peca.polygon ? {
           id: peca.polygon.id || `poly-${peca.id}`,
           closed: true as true,
-          points: peca.polygon.points
+          points: peca.polygon.points,
+          holes: peca.polygon.holes
         } : undefined
       };
 
@@ -96,9 +99,9 @@ export default function NestingViewerAdapter({ nesting, itens = [], readOnly = f
 
     useNestingStore.setState({ parts: newParts });
 
-  }, [canonicalDoc, selectedSheetIndex, readOnly]);
+  }, [canonicalDoc, selectedSheetIndex, readOnly, isPreviewMode, contornos, setSheet]);
 
-  if (isPreviewMode) {
+  if (isPreviewMode || contornos) {
     if (!canonicalDoc || !canonicalDoc.sheets || canonicalDoc.sheets.length === 0) return null;
     const safeIndex = selectedSheetIndex >= canonicalDoc.sheets.length ? 0 : selectedSheetIndex;
     const sheetData = canonicalDoc.sheets[safeIndex];
@@ -130,7 +133,8 @@ export default function NestingViewerAdapter({ nesting, itens = [], readOnly = f
         polygon: peca.polygon ? {
           id: peca.polygon.id || `poly-${peca.id}`,
           closed: true as true,
-          points: peca.polygon.points
+          points: peca.polygon.points,
+          holes: peca.polygon.holes
         } : undefined
       };
       return part;
@@ -139,7 +143,7 @@ export default function NestingViewerAdapter({ nesting, itens = [], readOnly = f
     return (
       <div className="w-full h-full relative flex flex-col">
         {canonicalDoc.sheets.length > 1 && (
-          <div className="absolute top-4 left-4 z-10 flex gap-2">
+          <div className="flex flex-wrap gap-2 p-2">
             {canonicalDoc.sheets.map((_, idx) => (
               <button
                 key={idx}
@@ -155,6 +159,7 @@ export default function NestingViewerAdapter({ nesting, itens = [], readOnly = f
           <SimplePreviewCanvas
             sheet={{ width: sheetData.width, height: sheetData.height }}
             parts={newParts}
+            contourMode={!!contornos}
           />
         </div>
       </div>
