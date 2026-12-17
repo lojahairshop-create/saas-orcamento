@@ -4,32 +4,6 @@ from app.calculo.true_shape.orchestrator import TrueShapeOrchestrator, TRUE_SHAP
 
 class Nesting2DEngine:
     @staticmethod
-    def _map_true_shape_to_legacy(ts_result, pecas_individuais, chapa_w, chapa_h):
-        # Build positioned pieces
-        pecas_posicionadas = []
-        placed_ids = set()
-        
-        # map placements
-        for pl in ts_result.placements:
-            # Reconstruct original dict info
-            # Our ID was original_id + _ + index. 
-            # E.g. "peca_1" from "peca" index 1.
-            orig_id = pl.part_id.rsplit('_', 1)[0]
-            
-            # Find the first matching peca that hasn't been placed yet
-            # It's a bit tricky because we lost the original reference.
-            # But we can just use the original pecas_individuais list
-            # We'll match by the exact part_id we sent.
-            for original_p in pecas_individuais:
-                p_id = str(original_p.get("id", "0"))
-                # To match correctly, we would need to know the exact generated ID.
-                pass
-                
-        # Actually, let's just do a simpler mapping.
-        # It's better to inject it carefully.
-        pass
-
-    @staticmethod
     def otimizar_chapa_single_bin(
         pecas: List[Dict[str, Any]], 
         chapa_dim: Tuple[float, float],
@@ -43,7 +17,9 @@ class Nesting2DEngine:
         
         if TRUE_SHAPE_ENABLED:
             print("[TRUE SHAPE] Feature flag ON. Tentando TrueShapeOrchestrator...")
-            ts_res = TrueShapeOrchestrator.execute(pecas, chapa_dim, margem_corte)
+            # Legacy contract supports only nonrotated rectangles. The canonical preview handles contours.
+            retangulos = [{**p, 'source_metadata': None} for p in pecas]
+            ts_res = TrueShapeOrchestrator.execute(retangulos, chapa_dim, margem_corte, rotations=[0.0])
             
             if ts_res.status == "SUCCESS":
                 print(f"[TRUE SHAPE] Sucesso! Placements: {len(ts_res.placements)}")

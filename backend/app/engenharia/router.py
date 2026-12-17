@@ -251,3 +251,64 @@ async def dar_baixa_nesting(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erro ao dar baixa no estoque: {str(exc)}",
         )
+
+
+# Prévia canônica de contornos para homologação. Usa o motor True Shape existente.
+from pydantic import ConfigDict
+from typing import Tuple
+from app.calculo.true_shape.models import CanonicalPartGeometry
+from app.calculo.true_shape.orchestrator import TrueShapeOrchestrator
+
+
+class ContornoInput(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    id: str = Field(min_length=1,max_length=100)
+    outer: List[Tuple[float,float]] = Field(min_length=3,max_length=300)
+    holes: List[List[Tuple[float,float]]] = Field(default_factory=list,max_length=30)
+    quantidade: int = Field(default=1,ge=1,le=60)
+
+
+class PreviaContornoInput(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    itens: List[ContornoInput] = Field(min_length=1,max_length=60)
+    chapa_l: float = Field(gt=0,le=20000)
+    chapa_c: float = Field(gt=0,le=20000)
+    gap: float = Field(default=5,ge=0,le=100)
+    # None = busca automática; informe ângulos permitidos para material direcional.
+    rotacoes: Optional[List[float]] = Field(default=None,max_length=96)
+    tolerancia_mm: float = Field(default=0.1,gt=0,le=1)
+
+
+@router.post('/nesting-contorno')
+def previa_contorno(payload: PreviaContornoInput,current_user: dict = Depends(get_current_user)):
+    import os
+    import math
+    from shapely.geometry import Polygon
+    if os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true':
+        raise HTTPException(503,'Prévia geométrica indisponível.')
+    if sum(p.quantidade for p in payload.itens)>60 or len({p.id for p in payload.itens})!=len(payload.itens):
+        raise HTTPException(422,'Limite de 60 peças e códigos únicos.')
+    if payload.rotacoes is not None and (not payload.rotacoes or any(not math.isfinite(a) or not 0<=a<360 for a in payload.rotacoes)):
+        raise HTTPException(422,'Informe ângulos permitidos de 0 a menos de 360 graus.')
+    if sum(p.quantidade*(len(p.outer)+sum(map(len,p.holes))) for p in payload.itens)>3000:
+        raise HTTPException(422,'Contornos excedem o limite desta prévia.')
+    parts=[]
+    for p in payload.itens:
+        if any(len(h)<3 or len(h)>300 for h in p.holes):
+            raise HTTPException(422,'Contorno interno inválido.')
+        if any(not math.isfinite(v) or abs(v)>1000000 for ring in [p.outer,*p.holes] for xy in ring for v in xy):
+            raise HTTPException(422,'Coordenadas inválidas.')
+        geom=Polygon(p.outer,p.holes)
+        if geom.is_empty or not geom.is_valid or geom.area<=0:
+            raise HTTPException(422,'Geometria inválida: '+p.id)
+        for i in range(p.quantidade):
+            parts.append(CanonicalPartGeometry(id=f'{p.id}_{i}',outer=p.outer,holes=p.holes,
+                bounds=geom.bounds,area=geom.area,geometry_tolerance=payload.tolerancia_mm,
+                source_metadata={'codigo':p.id,'instancia':i}))
+    try:
+        resultado=TrueShapeOrchestrator.execute([], (payload.chapa_l,payload.chapa_c),
+            payload.gap,rotations=payload.rotacoes,canonical_parts=parts)
+    except Exception:
+        raise HTTPException(503,'Falha na prévia de contornos.') from None
+    return {'resultado':resultado.model_dump(),'geometrias':[p.model_dump() for p in parts],
+            'simulacao_apenas':True,'liberado_para_fabricacao':False}

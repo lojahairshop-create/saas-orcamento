@@ -19,7 +19,8 @@ def _run_strategy_b_worker_pipe(
     sheet_h: float, 
     clearance: float, 
     soft_budget: float,
-    result_queue: multiprocessing.Queue
+    result_queue: multiprocessing.Queue,
+    rotations=None,
 ):
     """
     Worker function to be run in a separate process via multiprocessing.Process.
@@ -29,7 +30,6 @@ def _run_strategy_b_worker_pipe(
         parts = [CanonicalPartGeometry(**p) for p in parts_data]
         start = time.time()
         
-        rotations = [0.0]
         strategy = StrategyBNfp(sheet_w, sheet_h, clearance=clearance)
         
         placements = strategy.execute(parts, rotations=rotations, timeout_budget=soft_budget)
@@ -167,8 +167,10 @@ class TrueShapeOrchestrator:
             outer = new_outer
             holes = new_holes
             
-        bounds = (0.0, 0.0, w, h)
-        area = w * h
+        from shapely.geometry import Polygon
+        actual = Polygon(outer, holes)
+        bounds = actual.bounds
+        area = actual.area
         
         return CanonicalPartGeometry(
             id=pid,
@@ -185,7 +187,9 @@ class TrueShapeOrchestrator:
         cls, 
         pecas: List[Dict[str, Any]], 
         chapa_dim: Tuple[float, float],
-        margem_corte: float = 5.0
+        margem_corte: float = 5.0,
+        rotations=None,
+        canonical_parts=None,
     ) -> NestingResult:
         """
         Executes True Shape Nesting with ProcessPoolExecutor isolation and Hard Timeout.
@@ -201,7 +205,8 @@ class TrueShapeOrchestrator:
                 cp["id"] = f"{p.get('id', 'peca')}_{i}"
                 pecas_individuais.append(cp)
                 
-        canonical_parts = [cls._create_canonical_part(p) for p in pecas_individuais]
+        if canonical_parts is None:
+            canonical_parts = [cls._create_canonical_part(p) for p in pecas_individuais]
         parts_data = [p.dict() for p in canonical_parts]
         sheet_w, sheet_h = chapa_dim
         
@@ -225,7 +230,7 @@ class TrueShapeOrchestrator:
                 
                 process = multiprocessing.Process(
                     target=_run_strategy_b_worker_pipe,
-                    args=(parts_data, sheet_w, sheet_h, margem_corte, TRUE_SHAPE_SOFT_BUDGET_SECONDS, q)
+                    args=(parts_data, sheet_w, sheet_h, margem_corte, TRUE_SHAPE_SOFT_BUDGET_SECONDS, q, rotations)
                 )
                 process.start()
                 child_pid = process.pid
@@ -233,7 +238,7 @@ class TrueShapeOrchestrator:
                 
                 try:
                     result = q.get(timeout=TRUE_SHAPE_HARD_TIMEOUT_SECONDS)
-                    process.join()
+                    process.join(timeout=1.0)
                     
                     if "error" in result:
                         error_msg = result["error"]
