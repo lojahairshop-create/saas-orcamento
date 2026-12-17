@@ -177,6 +177,8 @@ def _item_create_to_dict(item, taxa_comissao: float) -> dict:
 async def create_orcamento(
     data: OrcamentoCreate,
     user_id: str,
+    *,
+    agente_contexto: Optional[dict] = None,
 ) -> OrcamentoResponse:
     """Cria um orçamento, calcula todos os itens e persiste no banco."""
     supabase = get_supabase_service_client()
@@ -201,6 +203,13 @@ async def create_orcamento(
 
     # Converter itens para dicts
     items_dicts = [_item_create_to_dict(item, data.taxa_comissao) for item in data.itens]
+    if agente_contexto is not None:
+        if data.modo_cobranca_nesting != 'inteligente' or not data.comparison_validation_required:
+            raise HTTPException(422, 'Prévia do agente precisa de revisão inteligente.')
+        items_dicts = copy.deepcopy(agente_contexto['itens'])
+        config = copy.deepcopy(agente_contexto['config'])
+        usar_nesting_2d = False
+
 
     # =========================================================================
     # VALIDAÇÃO ANTES DA ESCRITA
@@ -219,7 +228,9 @@ async def create_orcamento(
 
     if data.modo_cobranca_nesting:
         resultado = calculate_review(items_dicts, config, data.modo_cobranca_nesting, data.layout_revisao)
-        if not simulation_fingerprint or resultado['fingerprint'] != simulation_fingerprint:
+        if not resultado.get('completo'):
+            raise HTTPException(422, 'Arranjo incompleto.')
+        if not simulation_fingerprint or resultado.get('fingerprint') != simulation_fingerprint:
             raise HTTPException(409, 'O arranjo ou os custos mudaram. Confirme novamente na revisão.')
         if not resultado['completo']:
             raise HTTPException(422, 'Arranjo incompleto.')
@@ -386,6 +397,8 @@ async def create_orcamento(
             "observacoes": item_response.observacoes,
         }
 
+        if agente_contexto is not None:
+            item_db["source_metadata"] = item_input.get("source_metadata")
         item_rows.append(item_db)
         items_responses.append(item_response)
 
@@ -412,6 +425,22 @@ async def create_orcamento(
         total_fabricacao=resultado["total_fabricacao"],
         nesting_json=resultado.get("bins_utilizados", []),
     )
+
+    if agente_contexto is not None:
+        try:
+            saved = supabase.rpc("salvar_rascunho_agente", {
+                "p_user_id": user_id,
+                "p_chave": agente_contexto["chave"],
+                "p_hash": agente_contexto["hash"],
+                "p_cabecalho": orc_data,
+                "p_itens": item_rows,
+            }).execute().data
+        except Exception:
+            # Nunca apagar em caso de timeout: a transação pode ter sido concluída.
+            raise HTTPException(503, "Não foi possível confirmar o salvamento. Repita com a mesma solicitação.") from None
+        if not isinstance(saved, str):
+            raise HTTPException(503, "Resposta de salvamento não confirmada.")
+        return await get_orcamento(saved, user_id)
 
     try:
         supabase.table("orcamentos").insert(orc_data).execute()

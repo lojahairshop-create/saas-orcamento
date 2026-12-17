@@ -155,3 +155,21 @@ async def chat_previa(ctx: ChatRequest, user: dict = Depends(get_current_user)):
         raise HTTPException(422,'Não foi possível validar a proposta. Nenhum dado foi alterado.') from None
     except Exception:
         raise HTTPException(502,'Chat temporariamente indisponível. Nenhum dado foi alterado.') from None
+
+
+from .rascunho import CriarRascunho, criar
+
+
+@router.post('/rascunho', status_code=201)
+async def criar_rascunho(pedido: CriarRascunho, user: dict = Depends(get_current_user)):
+    exigir_simulacao()
+    if os.getenv('AGENTE_IA_RASCUNHO_HABILITADO','').lower()!='true':
+        raise HTTPException(503,'Criação de rascunho indisponível neste ambiente.')
+    try:
+        return await criar(pedido,user['id'],carregar_catalogo)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    except Exception:
+        raise HTTPException(503,'Não foi possível confirmar a criação. Repita com a mesma solicitação.') from None

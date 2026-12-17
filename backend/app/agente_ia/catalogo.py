@@ -42,6 +42,8 @@ class PecaConferida(Estrito):
     codigo: str = Field(min_length=1, max_length=120)
     descricao: str = Field(min_length=1, max_length=250)
     material_desenho: str = Field(min_length=1, max_length=120)
+    revisao: str | None = Field(default=None, max_length=80)
+    arquivo: str | None = Field(default=None, max_length=180)
     material_id: str = Field(min_length=1, max_length=100)
     chapa_id: str = Field(min_length=1, max_length=100)
     espessura: float = Field(gt=0, le=100)
@@ -109,7 +111,8 @@ def preparar(pedido, catalogo, engine):
         items.append(dict(descricao=f'{p.codigo} - {p.descricao}',material=m['nome'],tipo_material=m['tipo'],
             espessura=p.espessura,largura=p.largura,comprimento=p.comprimento,perimetro=p.perimetro,num_entradas=p.entradas,
             quantidade=p.quantidade,chapa_l=w,chapa_c=h,preco_kg=preco,margem_lucro=pedido.margem,taxa_comissao=pedido.comissao,
-            beneficiamento=p.material_cliente,origem_material='cliente' if p.material_cliente else 'chapa_inteira',operacoes=ops))
+            beneficiamento=p.material_cliente,origem_material='cliente' if p.material_cliente else 'chapa_inteira',operacoes=ops,
+            source_metadata=dict(codigo=p.codigo,revisao=p.revisao,arquivo=p.arquivo,origem='agente_ia',conferencia='operador')))
         fontes.append(dict(codigo=p.codigo,material_id=p.material_id,chapa_id=p.chapa_id,preco_kg=preco,densidade=densidade,
                            parametro_laser_id=laser_p['id'],custo_hora_laser=custos['CORTE LASER'],setup_lote_min=p.setup_lote_min,operacoes=fontes_ops))
     cfg=dict(estado=pedido.estado,tipo_venda='pecas',ipi_rate=pedido.ipi,usar_nesting_2d=False,parametros_laser=params,custos_operacao=custos)

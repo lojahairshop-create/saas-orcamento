@@ -1,15 +1,16 @@
 "use client";
 import {useEffect,useState,useRef} from "react";
+import SalvarRascunhoAgente from "./SalvarRascunhoAgente";
 import ChatAgente,{type ContextoChat,type PropostaChat} from "./ChatAgente";
 
 type Sugestao={nome:string;evidencia:string;tempo_min:number|null;base:'unitario'|'lote'|null;justificativa:string};
 type Op={nome:string;tempo:string;base:'unitario'|'lote'|'';sugestao?:Sugestao};
-type Item={codigo:string;quantidade:number|null;status:string;desenho:{material:string|null;espessura_mm:number|null;largura_mm:number|null;comprimento_mm:number|null;descricao?:string|null;roteiro?:Sugestao[]}|null};
+type Item={codigo:string;quantidade:number|null;status:string;arquivo?:string|null;desenho:{material:string|null;espessura_mm:number|null;largura_mm:number|null;comprimento_mm:number|null;descricao?:string|null;revisao?:string|null;roteiro?:Sugestao[]}|null};
 type Material={id:string;nome:string;tipo:string;preco_kg:number;densidade:number};
 type Chapa={id:string;descricao:string;largura:number;comprimento:number};
 type Catalogo={materiais:Material[];chapas:Chapa[];custos:{operacao:string;custo_hora:number}[]};
 type Linha={quantidade:number;material_id:string;chapa_id:string;perimetro:string;entradas:string;setup:string;cliente:boolean;ops:Op[]};
-type Resultado={completo:boolean;total_custo_mp?:number;total_fabricacao?:number;total_preco?:number;total_nf?:number;bins_utilizados?:{analise_cobranca?:{decisao:string;percentual_cobrado:number;custo_mp_chapa:number;motivo:string}}[]};
+type Resultado={completo:boolean;fingerprint?:string;total_custo_mp?:number;total_fabricacao?:number;total_preco?:number;total_nf?:number;bins_utilizados?:{analise_cobranca?:{decisao:string;percentual_cobrado:number;custo_mp_chapa:number;motivo:string}}[]};
 const base=process.env.NEXT_PUBLIC_API_URL||"http://localhost:8000";
 const norm=(s:string)=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toUpperCase();
 const candidatos=(i:Item,c:Catalogo)=>c.materiais.filter(m=>[norm(m.tipo),norm(m.nome+" "+m.tipo)].includes(norm(i.desenho?.material||"")));
@@ -35,6 +36,8 @@ export default function SimulacaoAgente({itens}:{itens:Item[]}){
   const [busy,setBusy]=useState(false),[erro,setErro]=useState("");
   const [resultado,setResultado]=useState<Resultado|null>(null);
   const lock=useRef(false);
+  const [simulacaoConfirmada,setSimulacaoConfirmada]=useState<unknown>(null);
+  const [salvamentoBloqueia,setSalvamentoBloqueia]=useState(false);
   useEffect(()=>{
     let ativo=true;
     req<Catalogo>("catalogo").then(c=>{
@@ -69,17 +72,19 @@ export default function SimulacaoAgente({itens}:{itens:Item[]}){
     if(!valido||lock.current)return;
     lock.current=true;setBusy(true);setErro("");setResultado(null);
     try{
-      const r=await req<Resultado>("simular",{estado,margem:Number(margem)/100,ipi:Number(ipi)/100,comissao:Number(comissao)/100,itens:itens.map((i,j)=>{const l=linhas[j],d=i.desenho!;return{codigo:i.codigo,descricao:d.descricao||i.codigo,material_desenho:d.material,material_id:l.material_id,chapa_id:l.chapa_id,espessura:d.espessura_mm,largura:d.largura_mm,comprimento:d.comprimento_mm,quantidade:l.quantidade,perimetro:Number(l.perimetro),entradas:Number(l.entradas),setup_lote_min:Number(l.setup),material_cliente:l.cliente,desenho_conferido:true,blank_retangular_conferido:true,operacoes:l.ops.map(op=>({nome:op.nome,tempo_min:Number(op.tempo),base:op.base})),preco_chapa_conferido:true}})});
+      const payload={estado,margem:Number(margem)/100,ipi:Number(ipi)/100,comissao:Number(comissao)/100,itens:itens.map((i,j)=>{const l=linhas[j],d=i.desenho!;return{codigo:i.codigo,descricao:d.descricao||i.codigo,material_desenho:d.material,revisao:d.revisao??null,arquivo:i.arquivo??null,material_id:l.material_id,chapa_id:l.chapa_id,espessura:d.espessura_mm,largura:d.largura_mm,comprimento:d.comprimento_mm,quantidade:l.quantidade,perimetro:Number(l.perimetro),entradas:Number(l.entradas),setup_lote_min:Number(l.setup),material_cliente:l.cliente,desenho_conferido:true,blank_retangular_conferido:true,operacoes:l.ops.map(op=>({nome:op.nome,tempo_min:Number(op.tempo),base:op.base})),preco_chapa_conferido:true}})};
+      const r=await req<Resultado>("simular",payload);
+      setSimulacaoConfirmada(r.completo&&r.fingerprint?payload:null);
       setResultado(r);
     }catch(e){setErro(e instanceof Error?e.message:"Falha na simulação.")}
     finally{lock.current=false;setBusy(false)}
   }
   return <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
     <h2 className="text-lg font-semibold">Prévia de custos</h2>
-    <p className="text-sm text-slate-500">Chapas com blank retangular confirmado: corte laser, preparação e demais operações cadastradas. Sugestões de tempo precisam de conferência; nenhum orçamento será salvo.</p>
+    <p className="text-sm text-slate-500">Chapas com blank retangular confirmado: corte laser, preparação e demais operações cadastradas. Sugestões de tempo precisam de conferência. Calcule a prévia antes de gerar o rascunho.</p>
     {erro&&<p role="alert" className="text-sm text-red-700">{erro}</p>}
-    {process.env.NEXT_PUBLIC_AGENTE_IA_CHAT_HABILITADO==="true" && cat && linhas.length===itens.length && linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0&&l.quantidade<=500) && <ChatAgente contexto={contextoChat} aplicar={aplicarChat} disabled={busy}/>}
-    {cat&&linhas.length===itens.length&&<fieldset disabled={busy} className="space-y-4">
+    {process.env.NEXT_PUBLIC_AGENTE_IA_CHAT_HABILITADO==="true" && cat && linhas.length===itens.length && linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0&&l.quantidade<=500) && <ChatAgente contexto={contextoChat} aplicar={aplicarChat} disabled={busy||salvamentoBloqueia}/>}
+    {cat&&linhas.length===itens.length&&<fieldset disabled={busy||salvamentoBloqueia} className="space-y-4">
       {itens.map((i,j)=>{const l=linhas[j],ms=candidatos(i,cat);return <article key={j} className="rounded-xl border border-slate-200 p-4 space-y-3">
         <h3 className="font-medium">{i.codigo} · {l.quantidade} un.</h3>{l.quantidade!==i.quantidade&&<p className="text-xs text-amber-800">Quantidade comercial alterada: solicitação original {i.quantidade} un.</p>}
         <div className="grid sm:grid-cols-2 gap-3">
@@ -116,5 +121,6 @@ export default function SimulacaoAgente({itens}:{itens:Item[]}){
       <p>Matéria-prima: {brl(resultado.total_custo_mp??0)}</p><p>Fabricação: {brl(resultado.total_fabricacao??0)}</p><p>Venda estimada: {brl(resultado.total_preco??0)}</p><p className="text-xl font-semibold">Total NF estimado: {brl(resultado.total_nf??0)}</p>
       {resultado.bins_utilizados?.map((b,j)=>b.analise_cobranca&&<p key={j} className="text-xs text-slate-600">Chapa {j+1}: {b.analise_cobranca.percentual_cobrado.toFixed(2)}% · {b.analise_cobranca.motivo}</p>)}
     </div>)}
+    {process.env.NEXT_PUBLIC_AGENTE_IA_RASCUNHO_HABILITADO==="true" && resultado?.completo && resultado.fingerprint && simulacaoConfirmada!=null && valido && <SalvarRascunhoAgente key={resultado.fingerprint} fingerprint={resultado.fingerprint} simulacao={simulacaoConfirmada} bloqueio={setSalvamentoBloqueia} desatualizar={()=>{setResultado(null);setSimulacaoConfirmada(null);setConfirmado(false);setSalvamentoBloqueia(false)}}/>}
   </section>
 }
