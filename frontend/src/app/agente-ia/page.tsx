@@ -3,6 +3,7 @@
 import { useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
 import { FileText, Sparkles, AlertTriangle } from "lucide-react";
+import SimulacaoAgente from "@/components/orcamento/SimulacaoAgente";
 import { RegistrarCorrecao, ReferenciasMemoria, CentralMemoria, type Referencia } from "@/components/orcamento/MemoriaAgente";
 
 type Drawing = { material: string | null; espessura_mm: number | null; largura_mm: number | null; comprimento_mm: number | null; evidencia: string; revisao: string | null };
@@ -52,6 +53,7 @@ export default function AgenteIA() {
       {resultado.pendencias.map((p,i)=><p key={i} className="flex gap-2 text-sm text-amber-800"><AlertTriangle size={16} className="shrink-0"/>{p}</p>)}
       {resultado.itens.map((item,i)=><article key={i} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2"><div className="flex justify-between gap-2"><h3 className="font-semibold">{item.codigo} · {item.quantidade ?? "Quantidade pendente"}</h3><span className={item.status==="bloqueado"?"text-xs text-amber-800":"text-xs text-slate-500"}>{item.status==="bloqueado"?"Pendência":"Revisar extração"}</span></div>{item.desenho && <p className="text-sm">{item.desenho.material ?? "Material pendente"} · {item.desenho.espessura_mm ?? "?"} mm · {item.desenho.largura_mm ?? "?"} × {item.desenho.comprimento_mm ?? "?"} mm</p>}{item.pendencias.map((p,j)=><p key={j} className="text-sm text-amber-800">{p}</p>)}{item.desenho && <details className="text-xs text-slate-500"><summary className="cursor-pointer">Ver fonte</summary><p className="mt-2">{item.arquivo} · revisão {item.desenho.revisao ?? "não identificada"}</p><p>{item.desenho.evidencia}</p></details>}{memoria && <><ReferenciasMemoria referencias={item.referencias_memoria ?? []}/><RegistrarCorrecao item={item}/></>}</article>)}
     </section>}
+    {process.env.NEXT_PUBLIC_AGENTE_IA_SIMULACAO_HABILITADA === "true" && resultado && resultado.pendencias.length===0 && resultado.itens.length>0 && resultado.itens.every(i=>i.status==="revisar_extracao" && i.desenho && i.pendencias.length===0) && <SimulacaoAgente itens={resultado.itens}/>}
     {memoria && <CentralMemoria/>}
   </div></AppLayout>;
 }
