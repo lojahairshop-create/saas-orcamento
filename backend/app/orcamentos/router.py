@@ -144,6 +144,12 @@ async def atualizar_orcamento(
         )
 
 
+@router.get("/{orcamento_id}/plano-reserva")
+def plano_reserva(orcamento_id: str, current_user: dict = Depends(get_current_user)):
+    from app.estoque.reservas import consultar_plano
+    return consultar_plano(orcamento_id, current_user["id"])
+
+
 @router.patch("/{orcamento_id}/status", response_model=OrcamentoResponse)
 async def atualizar_status(
     orcamento_id: str,
@@ -152,7 +158,7 @@ async def atualizar_status(
 ):
     """Atualiza apenas o status de um orçamento (ex: aprovado, reprovado)."""
     try:
-        return await service.update_status(orcamento_id, payload.status.value, current_user["id"], prazo_op=payload.prazo_op)
+        return await service.update_status(orcamento_id, payload.status.value, current_user["id"], prazo_op=payload.prazo_op, plano_estoque=payload.plano_estoque)
     except HTTPException:
         raise
     except Exception as exc:

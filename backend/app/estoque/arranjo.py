@@ -23,6 +23,7 @@ class ArranjoEstoqueInput(BaseModel):
     confirmar_lote: Literal[True]
     estoque_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=MAX_REGISTROS)
     formatos_compra: list[tuple[float,float]] = Field(default_factory=list, max_length=4)
+    formatos_compra_ids: list[str] | None = Field(default=None, max_length=4)
     gap: float = Field(ge=.1, le=100)
     rotacoes: list[float] | None = Field(default=None, max_length=96)
     tolerancia_mm: float = Field(default=.05, gt=0, le=1)
@@ -33,6 +34,13 @@ class ArranjoEstoqueInput(BaseModel):
     def conferir_valorizacao(self):
         if bool(self.material_id) != bool(self.confirmar_material_proprio):
             raise ValueError('Confirme estoque próprio e selecione o cadastro de reposição.')
+        if self.formatos_compra_ids is not None:
+            if len(self.formatos_compra_ids) != len(self.formatos_compra):
+                raise ValueError('Identificadores dos formatos de compra divergem da lista de formatos.')
+            if any(not str(cid).strip() for cid in self.formatos_compra_ids):
+                raise ValueError('Identificador de formato de compra inválido.')
+            if len(set(self.formatos_compra_ids)) != len(self.formatos_compra_ids):
+                raise ValueError('Identificadores de formatos de compra repetidos.')
         return self
 
     @field_validator('material', 'tipo_material')
@@ -59,7 +67,8 @@ def preparar_candidatos(pedido, rows, user_id):
         id_=str(row['id'])
         if (id_ in encontrados or str(row.get('created_by'))!=str(user_id)
                 or row['material']!=pedido.material or row.get('tipo_material')!=pedido.tipo_material
-                or float(row['espessura'])!=pedido.espessura):
+                or float(row['espessura'])!=pedido.espessura
+                or row.get('status') != 'disponivel' or row.get('orcamento_id') is not None):
             raise ValueError('Registro de estoque indisponível ou incompatível.')
         encontrados.add(id_)
         if pedido.estoque_ids and id_ not in ids_esperados:
@@ -79,10 +88,12 @@ def preparar_candidatos(pedido, rows, user_id):
         raise ValueError('Registro de estoque indisponível ou incompatível.')
     if len(set(pedido.formatos_compra))!=len(pedido.formatos_compra):
         raise ValueError('Formatos de compra repetidos.')
-    for i,(w,h) in enumerate(pedido.formatos_compra):
+    compra_ids = pedido.formatos_compra_ids or [None] * len(pedido.formatos_compra)
+    for i,((w,h),cid) in enumerate(zip(pedido.formatos_compra, compra_ids)):
         if not all(math.isfinite(v) and 2*pedido.gap<v<=20000 for v in (w,h)):
             raise ValueError('Formato de compra inválido.')
         candidatos.append(dict(id=f'compra-{i+1}',origem='compra',tipo_registro='inteira',
+                              chapa_id=str(cid) if cid is not None else None,
                               largura=w,comprimento=h,quantidade=60))
     return candidatos, pequenos
 

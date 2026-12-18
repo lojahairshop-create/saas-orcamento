@@ -88,6 +88,7 @@ async def obter_sugestao_estoque(
         .eq("espessura", espessura)
         .eq("created_by", user_id)
         .gt("quantidade", 0)
+        .eq("status", "disponivel").is_("orcamento_id", "null")
         .execute()
     )
     
@@ -145,9 +146,10 @@ def consultar_estoque_arranjo(user_id: str, material: str, tipo_material: str, e
         raise ValueError('Usuário obrigatório.')
     client=get_supabase_service_client()
     query=(client.table('estoque_chapas')
-           .select('id,created_by,material,tipo_material,espessura,largura,comprimento,quantidade,tipo_registro')
+           .select('id,created_by,material,tipo_material,espessura,largura,comprimento,quantidade,tipo_registro,status,orcamento_id')
            .eq('created_by',user_id).eq('material',material)
-           .eq('tipo_material',tipo_material).eq('espessura',espessura).gt('quantidade',0))
+           .eq('tipo_material',tipo_material).eq('espessura',espessura).gt('quantidade',0)
+           .eq('status','disponivel').is_('orcamento_id','null'))
     if ids is not None:
         query=query.in_('id',[str(id_) for id_ in ids])
     return query.order('id').limit(MAX_REGISTROS+1).execute().data or []
@@ -161,3 +163,30 @@ def consultar_material_reposicao(material_id):
     if len(rows) != 1:
         raise ValueError('Material de reposição não encontrado.')
     return rows[0]
+
+
+def consultar_estoque_por_ids(user_id: str, ids: list[str]):
+    """Consulta somente leitura de registros específicos do estoque do usuário (sem reserva/baixa)."""
+    if not user_id or not str(user_id).strip():
+        raise ValueError('Usuário obrigatório.')
+    unicos = sorted({str(x) for x in ids if str(x).strip()})
+    if not unicos:
+        return []
+    client = get_supabase_service_client()
+    rows = []
+    # Lotes seguros para evitar truncamento em listas maiores.
+    for inicio in range(0, len(unicos), 50):
+        lote = unicos[inicio:inicio + 50]
+        res = (
+            client.table('estoque_chapas')
+            .select('id,created_by,material,tipo_material,espessura,largura,comprimento,quantidade,tipo_registro,status,orcamento_id')
+            .eq('created_by', str(user_id))
+            .in_('id', lote)
+            .gt('quantidade', 0)
+            .eq('status', 'disponivel').is_('orcamento_id', 'null')
+            .execute()
+            .data
+            or []
+        )
+        rows.extend(res)
+    return rows

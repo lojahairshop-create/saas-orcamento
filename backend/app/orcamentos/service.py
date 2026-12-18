@@ -246,6 +246,9 @@ async def create_orcamento(
             raise HTTPException(422, 'Arranjo incompleto.')
         usar_nesting_2d = False
     elif usar_nesting_2d:
+        from app.estoque.reservas import habilitada
+        if habilitada():
+            raise HTTPException(422, "Use a revisão comercial inteligente; o arranjo legado reserva retalhos antes da aprovação.")
         for attempt in range(3):
             retalhos_res = supabase.table("estoque_chapas").select("*").eq("status", "disponivel").eq("tipo_registro", "retalho").execute()
             config["retalhos_disponiveis"] = retalhos_res.data
@@ -832,6 +835,9 @@ async def update_orcamento(
             if not resultado['completo']:
                 raise HTTPException(422, 'Arranjo incompleto.')
         elif usar_nesting_2d:
+            from app.estoque.reservas import habilitada
+            if habilitada():
+                raise HTTPException(422, "Use a revisão comercial inteligente; o arranjo legado reserva retalhos antes da aprovação.")
             for attempt in range(3):
                 retalhos_res = supabase.table("estoque_chapas").select("*").eq("status", "disponivel").eq("tipo_registro", "retalho").execute()
                 config["retalhos_disponiveis"] = retalhos_res.data
@@ -967,14 +973,27 @@ async def update_status(
     status: str,
     user_id: str,
     prazo_op: Optional[str] = None,
+    plano_estoque=None,
 ) -> OrcamentoResponse:
     """Atualiza apenas o status do orçamento, processando estoque se aprovado."""
     supabase = get_supabase_service_client()
 
+    from app.estoque import reservas
+    if status == "aprovado" and reservas.habilitada():
+        from .prazo_op import validar_prazo_op
+        try:
+            prazo = validar_prazo_op(prazo_op).isoformat()
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        reservas.aprovar(orcamento_id, user_id, prazo, plano_estoque)
+        return await get_orcamento(orcamento_id, user_id)
+    if plano_estoque is not None:
+        raise HTTPException(503, "Reserva de produção indisponível.")
+
     # Buscar status atual do orçamento
     orc_res = (
         supabase.table("orcamentos")
-        .select("status")
+        .select("status,nesting_json")
         .eq("id", orcamento_id)
         .eq("created_by", user_id)
         .single()
@@ -991,6 +1010,11 @@ async def update_status(
         return await get_orcamento(orcamento_id, user_id)
     alteracoes = {"status": status}
     if status == "aprovado":
+        # O layout comercial já identifica cada chapa física. Nunca caia na
+        # baixa antiga por item quando a reserva por OP não estiver habilitada.
+        if any(isinstance(b, dict) and (b.get("origem") in ("estoque", "compra", "cliente") or b.get("estoque_id"))
+               for b in (orc_res.data.get("nesting_json") or [])):
+            raise HTTPException(503, "Habilite a reserva de produção para aprovar este arranjo comercial; nenhuma baixa realizada.")
         import os
         from .prazo_op import validar_prazo_op
         if os.getenv("ORDENS_PRODUCAO_HABILITADAS", "").lower() == "true":
