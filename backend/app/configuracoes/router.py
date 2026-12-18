@@ -7,6 +7,7 @@ from typing import List, Optional
 from uuid import UUID
 
 from app.auth.dependencies import get_current_user
+from app.calculo.planificacao import decimal_exato_dobra
 from app.database import get_supabase_service_client
 from app.configuracoes.dobras_store import (
     ParametroDobraDuplicadoError,
@@ -317,10 +318,18 @@ def obter_dobras_store(user_id: str) -> ParametrosDobraStore:
 @router.get("/parametros-dobra", response_model=List[ParametroDobraResponse])
 def listar_parametros_dobra(
     material: Optional[str] = Query(default=None, max_length=120),
-    espessura_mm: Optional[float] = Query(default=None, gt=0, le=100),
+    espessura_mm: Optional[float] = Query(default=None, ge=0.0001, le=100),
     current_user: dict = Depends(get_current_user),
 ):
-    """Lista os parâmetros calibrados de dobra cadastrados pelo usuário autenticado."""
+    """Lista todos os parâmetros calibrados de dobra cadastrados pelo usuário autenticado."""
+    if espessura_mm is not None:
+        try:
+            decimal_exato_dobra(espessura_mm, "espessura_mm")
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from None
     try:
         return obter_dobras_store(current_user["id"]).listar(
             material=material,

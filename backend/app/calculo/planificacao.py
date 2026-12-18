@@ -11,11 +11,65 @@ Suporta:
 """
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 import math
 import unicodedata
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+CASAS_DECIMAIS_DOBRA = 4
+QUANTUM_DECIMAL_DOBRA = Decimal('0.0001')
+ESPESSURA_MIN_MM = Decimal('0.0001')
+ESPESSURA_MAX_MM = Decimal('100')
+RAIO_INTERNO_MIN_MM = Decimal('0')
+RAIO_INTERNO_MAX_MM = Decimal('500')
+FATOR_K_MIN = Decimal('0')
+FATOR_K_MAX = Decimal('0.5')
+MATRIZ_V_MIN_MM = Decimal('0.0001')
+MATRIZ_V_MAX_MM = Decimal('500')
+DEDUCAO_90_MIN_MM = Decimal('0')
+DEDUCAO_90_MAX_MM = Decimal('500')
+
+
+def _para_decimal(valor: float) -> Optional[Decimal]:
+    if isinstance(valor, bool) or valor is None:
+        return None
+    if not isinstance(valor, (int, float, Decimal)):
+        return None
+    if isinstance(valor, float) and not math.isfinite(valor):
+        return None
+    try:
+        dec = valor if isinstance(valor, Decimal) else Decimal(str(valor))
+    except InvalidOperation:
+        return None
+    if not dec.is_finite():
+        return None
+    return Decimal('0') if dec == 0 else dec
+
+
+def decimal_exato_dobra(valor: float, campo: str) -> Decimal:
+    """Converte número para Decimal garantindo no máximo 4 casas decimais sem arredondar."""
+    dec = _para_decimal(valor)
+    if dec is None:
+        raise ValueError(f'{campo} deve ser um número finito válido.')
+    quantizado = dec.quantize(QUANTUM_DECIMAL_DOBRA)
+    if dec != quantizado:
+        raise ValueError(
+            f'{campo} aceita no máximo {CASAS_DECIMAIS_DOBRA} casas decimais '
+            '(valores não são arredondados silenciosamente).'
+        )
+    return Decimal('0') if dec == 0 else dec
+
+
+def decimal_compativel_dobra(valor: float) -> Optional[Decimal]:
+    """Retorna Decimal exato se compatível com a escala de calibração (<= 4 casas), ou None."""
+    dec = _para_decimal(valor)
+    if dec is None:
+        return None
+    if dec != dec.quantize(QUANTUM_DECIMAL_DOBRA):
+        return None
+    return Decimal('0') if dec == 0 else dec
 
 
 def _norm_key(value: Optional[str]) -> str:
@@ -30,11 +84,11 @@ class _Estrito(BaseModel):
 class CondicaoDobra(_Estrito):
     """Entrada calibrada de dobra para uma combinação específica de processo."""
     material: str = Field(min_length=1, max_length=120)
-    espessura_mm: float = Field(gt=0, le=100)
+    espessura_mm: float = Field(ge=0.0001, le=100)
     raio_interno_mm: float = Field(ge=0, le=500)
     ferramenta: str = Field(min_length=1, max_length=120)
     fator_k: float = Field(ge=0, le=0.5)
-    matriz_v_mm: Optional[float] = Field(default=None, gt=0, le=500)
+    matriz_v_mm: Optional[float] = Field(default=None, ge=0.0001, le=500)
     deducao_dobra_90_mm: Optional[float] = Field(default=None, ge=0, le=500)
     metodo: Literal['air_bending', 'bottoming', 'coining'] = 'air_bending'
     origem_calibracao: str = Field(min_length=1, max_length=250)
@@ -47,10 +101,45 @@ class CondicaoDobra(_Estrito):
             raise ValueError('Campo de texto obrigatório não pode ficar em branco.')
         return limpo
 
+    @field_validator('espessura_mm', 'raio_interno_mm', 'fator_k', 'matriz_v_mm', 'deducao_dobra_90_mm')
+    @classmethod
+    def _precisao_exata_sem_arredondamento(cls, v: Optional[float], info) -> Optional[float]:
+        if v is None:
+            return None
+        dec = decimal_exato_dobra(v, info.field_name)
+        return float(dec)
+
+    @model_validator(mode='after')
+    def _validar_consistencia_fisica(self) -> 'CondicaoDobra':
+        esp = decimal_exato_dobra(self.espessura_mm, 'espessura_mm')
+        raio = decimal_exato_dobra(self.raio_interno_mm, 'raio_interno_mm')
+        k = decimal_exato_dobra(self.fator_k, 'fator_k')
+        if not (ESPESSURA_MIN_MM <= esp <= ESPESSURA_MAX_MM):
+            raise ValueError('espessura_mm fora do intervalo válido [0.0001, 100].')
+        if not (RAIO_INTERNO_MIN_MM <= raio <= RAIO_INTERNO_MAX_MM):
+            raise ValueError('raio_interno_mm fora do intervalo válido [0, 500].')
+        if not (FATOR_K_MIN <= k <= FATOR_K_MAX):
+            raise ValueError('fator_k fora do intervalo válido [0, 0.5].')
+        if self.matriz_v_mm is not None:
+            mv = decimal_exato_dobra(self.matriz_v_mm, 'matriz_v_mm')
+            if not (MATRIZ_V_MIN_MM <= mv <= MATRIZ_V_MAX_MM):
+                raise ValueError('matriz_v_mm fora do intervalo válido [0.0001, 500].')
+        if self.deducao_dobra_90_mm is not None:
+            bd = decimal_exato_dobra(self.deducao_dobra_90_mm, 'deducao_dobra_90_mm')
+            if not (DEDUCAO_90_MIN_MM <= bd <= DEDUCAO_90_MAX_MM):
+                raise ValueError('deducao_dobra_90_mm fora do intervalo válido [0, 500].')
+            limite_fisico = Decimal('2') * (raio + esp)
+            if bd >= limite_fisico:
+                raise ValueError(
+                    'deducao_dobra_90_mm deve ser estritamente menor que 2 × (raio_interno_mm + espessura_mm) '
+                    f'({limite_fisico} mm) para manter arco neutro positivo a 90°.'
+                )
+        return self
+
 
 class TabelaDobra(_Estrito):
     """Conjunto de condições calibradas de dobra cadastradas pelo operador/fábrica."""
-    condicoes: list[CondicaoDobra] = Field(default_factory=list, max_length=500)
+    condicoes: list[CondicaoDobra] = Field(default_factory=list)
 
     def buscar_correspondencias(
         self,
@@ -59,18 +148,20 @@ class TabelaDobra(_Estrito):
         raio_interno_mm: float,
         ferramenta: Optional[str] = None,
     ) -> list[CondicaoDobra]:
-        """Retorna todas as correspondências exatas (sem interpolar nem presumir)."""
+        """Retorna todas as correspondências exatas (sem interpolar, arredondar nem presumir)."""
         mat_k = _norm_key(material)
-        if not mat_k or not math.isfinite(espessura_mm) or not math.isfinite(raio_interno_mm):
+        esp_dec = decimal_compativel_dobra(espessura_mm)
+        raio_dec = decimal_compativel_dobra(raio_interno_mm)
+        if not mat_k or esp_dec is None or raio_dec is None:
             return []
         ferr_k = _norm_key(ferramenta) if ferramenta else ''
         matches = []
         for c in self.condicoes:
             if _norm_key(c.material) != mat_k:
                 continue
-            if not math.isclose(c.espessura_mm, espessura_mm, rel_tol=0.0, abs_tol=1e-4):
+            if _para_decimal(c.espessura_mm) != esp_dec:
                 continue
-            if not math.isclose(c.raio_interno_mm, raio_interno_mm, rel_tol=0.0, abs_tol=1e-4):
+            if _para_decimal(c.raio_interno_mm) != raio_dec:
                 continue
             if ferr_k and _norm_key(c.ferramenta) != ferr_k:
                 continue

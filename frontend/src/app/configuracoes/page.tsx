@@ -9,6 +9,10 @@ import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { api } from "@/lib/api";
 import {
+  formatarNumeroCalibrado,
+  validarParametroDobraForm,
+} from "@/utils/parametrosDobra";
+import {
   ConfigGlobais,
   ImpostoEstado,
   Material,
@@ -289,55 +293,10 @@ export default function ConfiguracoesPage() {
   };
 
   // Parâmetros Calibrados de Dobra CRUD
-  const parseDobraPayload = () => {
-    const material = dobraForm.material.trim();
-    const ferramenta = dobraForm.ferramenta.trim();
-    const origem = dobraForm.origem_calibracao.trim();
-    const espessura = Number(dobraForm.espessura_mm);
-    const raio = Number(dobraForm.raio_interno_mm);
-    const fatorK = Number(dobraForm.fator_k);
-    const matrizV = dobraForm.matriz_v_mm.trim() === "" ? null : Number(dobraForm.matriz_v_mm);
-    const deducao90 =
-      dobraForm.deducao_dobra_90_mm.trim() === "" ? null : Number(dobraForm.deducao_dobra_90_mm);
-
-    if (!material) return { error: "Informe o material (ex.: AÇO CARBONO SAE 1020)." };
-    if (!Number.isFinite(espessura) || espessura <= 0 || espessura > 100) {
-      return { error: "Espessura deve ser maior que 0 e no máximo 100 mm." };
-    }
-    if (dobraForm.raio_interno_mm.trim() === "" || !Number.isFinite(raio) || raio < 0 || raio > 500) {
-      return { error: "Raio interno deve estar entre 0 e 500 mm." };
-    }
-    if (!ferramenta) return { error: "Informe a ferramenta/punção-matriz (ex.: V16-P3)." };
-    if (dobraForm.fator_k.trim() === "" || !Number.isFinite(fatorK) || fatorK < 0 || fatorK > 0.5) {
-      return { error: "Fator K deve estar entre 0 e 0,5." };
-    }
-    if (matrizV !== null && (!Number.isFinite(matrizV) || matrizV <= 0 || matrizV > 500)) {
-      return { error: "Abertura da matriz V deve ser maior que 0 e no máximo 500 mm." };
-    }
-    if (deducao90 !== null && (!Number.isFinite(deducao90) || deducao90 < 0 || deducao90 > 500)) {
-      return { error: "Dedução de dobra 90° deve estar entre 0 e 500 mm." };
-    }
-    if (!origem) return { error: "Informe a origem da calibração (ensaio, ficha técnica ou máquina)." };
-
-    return {
-      payload: {
-        material,
-        espessura_mm: espessura,
-        raio_interno_mm: raio,
-        ferramenta,
-        fator_k: fatorK,
-        metodo: dobraForm.metodo,
-        matriz_v_mm: matrizV,
-        deducao_dobra_90_mm: deducao90,
-        origem_calibracao: origem,
-      },
-    };
-  };
-
   const handleSaveDobra = async () => {
     setDobraError(null);
     setDobraSuccess(null);
-    const parsed = parseDobraPayload();
+    const parsed = validarParametroDobraForm(dobraForm);
     if ("error" in parsed) {
       setDobraError(parsed.error || "Confira os campos informados.");
       return;
@@ -846,8 +805,8 @@ export default function ConfiguracoesPage() {
                 <Input
                   label="Espessura (mm)"
                   type="number"
-                  step="0.01"
-                  min="0.01"
+                  step="0.0001"
+                  min="0.0001"
                   max="100"
                   placeholder="Ex: 2.0"
                   value={dobraForm.espessura_mm}
@@ -856,7 +815,7 @@ export default function ConfiguracoesPage() {
                 <Input
                   label="Raio Interno (mm)"
                   type="number"
-                  step="0.01"
+                  step="0.0001"
                   min="0"
                   max="500"
                   placeholder="Ex: 3.0"
@@ -872,7 +831,7 @@ export default function ConfiguracoesPage() {
                 <Input
                   label="Fator K (0 a 0,5)"
                   type="number"
-                  step="0.001"
+                  step="0.0001"
                   min="0"
                   max="0.5"
                   placeholder="Ex: 0.38"
@@ -894,8 +853,8 @@ export default function ConfiguracoesPage() {
                 <Input
                   label="Abertura Matriz V (mm) — opcional"
                   type="number"
-                  step="0.1"
-                  min="0.1"
+                  step="0.0001"
+                  min="0.0001"
                   max="500"
                   placeholder="Ex: 16.0"
                   value={dobraForm.matriz_v_mm}
@@ -904,7 +863,7 @@ export default function ConfiguracoesPage() {
                 <Input
                   label="Dedução Dobra 90° (mm) — opcional"
                   type="number"
-                  step="0.01"
+                  step="0.0001"
                   min="0"
                   max="500"
                   placeholder="Ex: 3.60"
@@ -984,19 +943,21 @@ export default function ConfiguracoesPage() {
                       }
                     >
                       <TableCell className="font-bold text-slate-800">{item.material}</TableCell>
-                      <TableCell>{item.espessura_mm.toFixed(2)}</TableCell>
-                      <TableCell>{item.raio_interno_mm.toFixed(2)}</TableCell>
+                      <TableCell>{formatarNumeroCalibrado(item.espessura_mm)}</TableCell>
+                      <TableCell>{formatarNumeroCalibrado(item.raio_interno_mm)}</TableCell>
                       <TableCell className="font-medium">{item.ferramenta}</TableCell>
-                      <TableCell className="font-mono font-semibold">{item.fator_k.toFixed(4)}</TableCell>
+                      <TableCell className="font-mono font-semibold">
+                        {formatarNumeroCalibrado(item.fator_k, 4)}
+                      </TableCell>
                       <TableCell>{METODO_DOBRA_LABELS[item.metodo] || item.metodo}</TableCell>
                       <TableCell>
                         {item.matriz_v_mm !== null && item.matriz_v_mm !== undefined
-                          ? item.matriz_v_mm.toFixed(2)
+                          ? formatarNumeroCalibrado(item.matriz_v_mm)
                           : "—"}
                       </TableCell>
                       <TableCell>
                         {item.deducao_dobra_90_mm !== null && item.deducao_dobra_90_mm !== undefined
-                          ? item.deducao_dobra_90_mm.toFixed(2)
+                          ? formatarNumeroCalibrado(item.deducao_dobra_90_mm)
                           : "—"}
                       </TableCell>
                       <TableCell className="max-w-xs truncate" title={item.origem_calibracao}>
