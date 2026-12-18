@@ -231,7 +231,10 @@ class TrueShapeOrchestrator:
             try:
                 import multiprocessing
                 import queue
-                import psutil
+                try:
+                    import psutil
+                except ImportError:
+                    psutil = None
                 
                 q = multiprocessing.Queue()
                 
@@ -271,9 +274,11 @@ class TrueShapeOrchestrator:
                     if process.is_alive():
                         print(f"DEBUG: Process {child_pid} resisted terminate. Killing...")
                         try:
-                            # In Windows process.kill() is same as terminate(), but we can use psutil to enforce
-                            p = psutil.Process(child_pid)
-                            p.kill()
+                            if psutil is not None:
+                                p = psutil.Process(child_pid)
+                                p.kill()
+                            else:
+                                process.kill()
                         except Exception:
                             process.kill()
                         process.join(timeout=1.0)
