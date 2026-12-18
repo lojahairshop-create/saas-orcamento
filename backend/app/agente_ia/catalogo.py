@@ -112,7 +112,7 @@ def conferir_planificacao_comercial(peca, resolver):
     return calculado
 
 
-def preparar(pedido, catalogo, engine, *, geometrias=None, resolver_planificacao=None):
+def preparar(pedido, catalogo, engine, *, geometrias=None, resolver_planificacao=None, chapa_referencia=None):
     # geometrias só pode vir do serviço de contornos já validado, não do
     # payload da prévia retangular nem do fluxo de salvamento existente.
     contorno = geometrias is not None
@@ -147,8 +147,13 @@ def preparar(pedido, catalogo, engine, *, geometrias=None, resolver_planificacao
         m = unico([r for r in catalogo['materiais'] if str(r['id'])==p.material_id], 'Material não encontrado.')
         if m not in candidatos(p.material_desenho, catalogo['materiais']):
             raise ValueError(f'{p.codigo}: material do cadastro não corresponde à especificação escrita no desenho.')
-        chapa = unico([r for r in catalogo['chapas'] if str(r['id'])==p.chapa_id], 'Formato de chapa não encontrado.')
-        w,h = numero(chapa['largura']),numero(chapa['comprimento'])
+        if contorno and p.chapa_id is None:
+            if chapa_referencia is None:
+                raise ValueError('Formato de chapa não encontrado.')
+            w, h = numero(chapa_referencia[0]), numero(chapa_referencia[1])
+        else:
+            chapa = unico([r for r in catalogo['chapas'] if str(r['id'])==p.chapa_id], 'Formato de chapa não encontrado.')
+            w,h = numero(chapa['largura']),numero(chapa['comprimento'])
         preco = 0.0 if p.material_cliente else numero(m['preco_kg'])
         densidade = numero(m['densidade'])
         # O motor legado ainda calcula densidade por categoria; não permitir divergência silenciosa.
