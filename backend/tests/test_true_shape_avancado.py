@@ -3,6 +3,7 @@ for backend/app/calculo/true_shape/.
 """
 import math
 import random
+import time
 
 import pytest
 from shapely import constrained_delaunay_triangles
@@ -13,10 +14,12 @@ from shapely.ops import unary_union
 from app.calculo.true_shape.models import Placement
 from app.calculo.true_shape.nfp_real import RealNfpProvider
 from app.calculo.true_shape.orchestrator import TrueShapeOrchestrator
-from app.calculo.true_shape.strategy_b import StrategyBNfp, otimizar_formatos
+from app.calculo.true_shape.rotation_fit import angular_candidates
+from app.calculo.true_shape.strategy_b import StrategyBNfp, otimizar_formatos, otimizar_estoque
 from app.calculo.true_shape.validator import PlacementValidator
 from benchmark_true_shape import (
     make_disc,
+    make_oblique_hole_frame,
     make_frame,
     make_l_shape,
     make_part,
@@ -235,3 +238,88 @@ def test_otimizar_formatos_prefere_menor_area_cobrada_com_retalho():
     assert res["cenarios"][0]["area_credito_retalho_mm2"] == 0.0
     assert res["cenarios"][1]["area_credito_retalho_mm2"] > 0.0
     assert res["cenarios"][1]["area_cobrada_mm2"] < res["cenarios"][0]["area_cobrada_mm2"]
+
+# Regressions for continuous orientation and exact-contact placements.
+
+def test_continuous_rotation_finds_narrow_feasible_sheet_interval():
+    parts = [make_rect("bar", 1080, 10)]
+    w, h, gap = 1000, 500, 2
+    engine = StrategyBNfp(w, h, gap)
+    placements = engine.execute(parts, timeout_budget=5)
+    assert PlacementValidator(w, h, gap).validate(placements, parts).complete
+    angle = placements[0].rotation
+    assert abs(angle / 15 - round(angle / 15)) > 1e-3
+    assert engine.execute(parts, rotations=list(range(0, 360, 15)), timeout_budget=5) == []
+    assert engine.execute(parts, rotations=[0, 90], timeout_budget=5) == []
+
+
+@pytest.mark.parametrize("hole_w,hole_h,angle,insert_w,insert_h", [
+    (220, 28, 23, 210, 20),
+    (220, 110, 17, 225, 18),
+])
+def test_continuous_rotation_nests_inside_oblique_hole(hole_w, hole_h, angle, insert_w, insert_h):
+    parts = [make_oblique_hole_frame("frame", 300, hole_w, hole_h, angle),
+             make_rect("insert", insert_w, insert_h)]
+    engine = StrategyBNfp(318, 318, 2)
+    placements = engine.execute(parts, timeout_budget=5)
+    assert PlacementValidator(318, 318, 2).validate(placements, parts).complete
+    by_id = {p.id: Polygon(p.outer, p.holes) for p in parts}
+    positioned = {p.part_id: translate(rotate(by_id[p.part_id], p.rotation, origin=(0, 0)), p.x, p.y)
+                  for p in placements}
+    assert Polygon(positioned["frame"].interiors[0]).covers(positioned["insert"])
+    restricted = engine.execute(parts, rotations=list(range(0, 360, 15)), timeout_budget=5)
+    assert not PlacementValidator(318, 318, 2).validate(restricted, parts).complete
+    assert all(p.rotation % 15 == 0 for p in restricted)
+
+
+@pytest.mark.parametrize("sheet_w,sheet_h,gap,part_w,part_h", [
+    (204, 104, 2, 99, 100),
+    (200, 100, 0, 100, 100),
+])
+def test_exact_contact_does_not_discard_legal_placements(sheet_w, sheet_h, gap, part_w, part_h):
+    parts = [make_rect("a", part_w, part_h), make_rect("b", part_w, part_h)]
+    pls = StrategyBNfp(sheet_w, sheet_h, gap).execute(parts, rotations=[0], timeout_budget=5)
+    assert PlacementValidator(sheet_w, sheet_h, gap).validate(pls, parts).complete
+    # Slightly reducing the sheet width must not introduce overlaps or violate gap.
+    impossible = StrategyBNfp(sheet_w-0.1, sheet_h, gap).execute(parts, rotations=[0], timeout_budget=5)
+    val = PlacementValidator(sheet_w-0.1, sheet_h, gap).validate(impossible, parts)
+    assert not val.complete and val.geometry_valid
+
+
+def test_angular_candidates_cover_random_known_feasible_windows():
+    rng = random.Random(53721)
+    for _ in range(50):
+        poly = MultiPoint([(rng.uniform(-60, 60), rng.uniform(-8, 8))
+                           for _ in range(12)]).convex_hull
+        known = rotate(poly, rng.uniform(0, 360), origin=(0, 0))
+        x0, y0, x1, y1 = known.bounds
+        w, h = x1-x0+1e-5, y1-y0+1e-5
+        angles = angular_candidates(poly, w, h, time.monotonic()+1)
+        assert angles
+        for angle in angles:
+            a, b, c, d = rotate(poly, angle, origin=(0, 0)).bounds
+            assert c-a <= w+2e-6 and d-b <= h+2e-6
+
+
+def test_angular_candidates_respect_deadline_and_impossible_geometry():
+    poly = Polygon(make_rect("bar", 1080, 10).outer)
+    assert angular_candidates(poly, 1000, 500, time.monotonic()-1) is None
+    assert angular_candidates(poly, 100, 100, time.monotonic()+1) == []
+
+
+def test_adaptive_rotation_reused_by_format_and_stock_optimization():
+    parts = [make_rect("bar", 1080, 10)]
+    formats = otimizar_formatos(parts, [(1000, 500), (1200, 500)], gap=2, timeout_budget=5)
+    assert all(c["completo"] for c in formats["cenarios"])
+    for c in formats["cenarios"]:
+        placements = [Placement(**p) for p in c["chapas"][0]["placements"]]
+        assert PlacementValidator(*c["formato"], 2).validate(placements, parts).complete
+    stock = [dict(id="stock", origem="estoque", tipo_registro="retalho", quantidade=1,
+                  largura=1000, comprimento=500)]
+    res = otimizar_estoque(parts, stock, gap=2, timeout_budget=5)
+    best = res["cenarios"][res["melhor_indice"]]
+    assert best["completo"] and best["area_compra_mm2"] == 0
+    chapa = best["chapas"][0]
+    assert chapa["estoque_id"] == "stock"
+    assert PlacementValidator(*chapa["dimensao"], 2).validate(
+        [Placement(**p) for p in chapa["placements"]], parts).complete
