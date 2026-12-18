@@ -137,7 +137,7 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
   }
   function serializarChapas(chapas:ChapaComercialPayload[]){
     return chapas.map(ch=>({
-      placements:ch.placements.map(p=>({part_id:p.part_id,x:p.x,y:p.y,rotation:p.rotation,mirror_x:false,mirror_y:false})),
+      placements:ch.placements.map(p=>({part_id:p.part_id,x:p.x,y:p.y,rotation:p.rotation,mirror_x:Boolean(p.mirror_x),mirror_y:Boolean(p.mirror_y)})),
       ...(ch.origem?{origem:ch.origem}:{}),
       ...(ch.estoque_id?{estoque_id:ch.estoque_id}:{}),
       ...(ch.origem==="compra"&&ch.chapa_id?{chapa_id:ch.chapa_id}:{}),
@@ -230,7 +230,7 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
         <label className="text-xs">UF<select className={field} value={estado} onChange={e=>{setEstado(e.target.value);invalidar()}}>{["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"].map(v=><option key={v}>{v}</option>)}</select></label>
         {([{label:"Margem sobre custo (%)",v:margem,set:setMargem},{label:"IPI (%)",v:ipi,set:setIpi},{label:"Comissão (%)",v:comissao,set:setComissao}]).map(x=><label key={x.label} className="text-xs">{x.label}<input type="number" min="0" step="0.1" className={field} value={x.v} onChange={e=>{x.set(e.target.value);invalidar()}}/></label>)}
       </div>
-      <p className="text-xs text-slate-500">A prévia segue a fórmula comercial vigente do SaaS, não a fórmula provisória 5% / 35% / 32% do prompt.</p>
+      <p className="text-xs text-slate-500">A prévia aplica a fórmula comercial, impostos e parâmetros vigentes cadastrados no sistema.</p>
       <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmado} disabled={!!arranjo&&!arranjo.completo} onChange={e=>{setConfirmacao(e.target.checked?chavePrevia:null);setPrevia(null);if(!e.target.checked)setComparacao(null)}}/>Conferi as quantidades comerciais, desenhos, dimensões do blank planificado, perímetros, roteiro, tempos (por peça ou lote) e preço de chapa. Confirmo que não faltam processos nem custos nesta prévia.</label>
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={!valido||busy} onClick={simular} className="rounded-lg bg-teal-700 text-white px-4 py-2 disabled:opacity-40">{busy?"Calculando...":"Simular custos"}</button>

@@ -30,6 +30,14 @@ const moeda=(v:number)=>v.toLocaleString("pt-BR",{style:"currency",currency:"BRL
 const normMaterial=(v:string)=>v.trim().toUpperCase().normalize("NFKD").replace(/\p{M}/gu,"");
 const m2=(mm2:number)=>(mm2/1e6).toFixed(3)+" m²";
 const base=process.env.NEXT_PUBLIC_API_URL||"http://localhost:8000";
+function gerarCodigoPeca(filename:string,existentes:Iterable<string>):string{
+  const usados=new Set(existentes);
+  const semExt=filename.replace(/\.(dxf|pdf)(?=\s|·|$)/gi,"").replace(/·\s*p\.\s*(\d+)/i,"_P$1");
+  const limpo=semExt.normalize("NFKD").replace(/\p{M}/gu,"").replace(/[^A-Za-z0-9]+/g,"-").replace(/^-+|-+$/g,"").toUpperCase().slice(0,32)||"PECA";
+  let candidato=limpo,n=2;
+  while(usados.has(candidato)){candidato=`${limpo.slice(0,28)}-${n++}`;}
+  return candidato;
+}
 async function request<T>(path:string,body:FormData|string,prefixo="engenharia"):Promise<T>{
   const token=localStorage.getItem("token");
   if(!token)throw new Error("Sessão expirada.");
@@ -86,11 +94,14 @@ export default function ImportarContornos(){
     lock.current=true;setBusy(true);setErro("");invalidar();setHomogeneo(false);
     try{
       const novas:Linha[]=[];
+      const usados=new Set(linhas.map(l=>l.id));
       for(const f of arquivos){
         if(f.size>2*1024*1024||!f.name.toLowerCase().endsWith(".dxf"))throw new Error(f.name+": envie DXF de até 2 MiB.");
         const form=new FormData();form.append("file",f);
         const c=await request<Contorno>("processar-dxf?contorno=true&confirmar_mm="+mm,form);
-        novas.push({...c,id:crypto.randomUUID(),quantidade:1});
+        const id=gerarCodigoPeca(c.filename||f.name,usados);
+        usados.add(id);
+        novas.push({...c,id,quantidade:1});
       }
       setLinhas(l=>[...l,...novas]);
     }catch(e){setErro(e instanceof Error?e.message:"Falha na leitura do DXF.")}
@@ -176,7 +187,7 @@ export default function ImportarContornos(){
     <fieldset disabled={bloqueado} className="space-y-3">
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mm} onChange={e=>setMm(e.target.checked)}/>Confirmo milímetros quando o DXF não informa unidade.</label>
       <label className="block rounded-lg border border-dashed p-3 text-sm">Adicionar desenhos DXF<input type="file" accept=".dxf" multiple className="block mt-2 max-w-full" onChange={e=>{const fs=Array.from(e.target.files||[]);e.target.value="";importar(fs)}}/></label>
-      <ImportarPdf onBusy={v=>{lock.current=v;setBusy(v)}} onAdicionar={c=>{setLinhas(a=>[...a,{...c,id:crypto.randomUUID(),quantidade:1}]);setHomogeneo(false);invalidar()}} limite={linhas.length>=20}/>
+      <ImportarPdf onBusy={v=>{lock.current=v;setBusy(v)}} onAdicionar={c=>{setLinhas(a=>[...a,{...c,id:gerarCodigoPeca(c.filename,a.map(x=>x.id)),quantidade:1}]);setHomogeneo(false);invalidar()}} limite={linhas.length>=20}/>
       {linhas.map(l=><div key={l.id} className="flex flex-wrap gap-3 items-center border-b pb-2 text-sm"><div className="flex-1 min-w-40"><strong>{l.filename}</strong><p className="text-xs text-slate-500">{l.largura.toFixed(2)} × {l.comprimento.toFixed(2)} mm · {l.holes.length} recortes internos</p>{l.origem==="pdf_vetorial_calibrado"&&<p className="text-xs text-teal-800">PDF calibrado · divergência das cotas {l.divergencia_cotas_mm?.toFixed(3)} mm · perímetro {l.perimetro?.toFixed(2)} mm</p>}</div><label className="text-xs">Qtd.<input type="number" min="1" max="60" step="1" value={l.quantidade||""} className="block border rounded p-1 w-20" onChange={e=>{setLinhas(a=>a.map(i=>i.id===l.id?{...i,quantidade:Number(e.target.value)}:i));invalidar()}}/></label><button type="button" className="text-xs text-red-700" onClick={()=>{setLinhas(a=>a.filter(i=>i.id!==l.id));invalidar()}}>Remover</button></div>)}
       <p className="text-xs text-slate-500">{qtd} peças · {vertices} vértices expandidos (limites: 60 e 3.000).</p>
       {estoqueHabilitado&&<div className="rounded-lg border p-3 space-y-3">

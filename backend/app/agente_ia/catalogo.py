@@ -157,8 +157,12 @@ def preparar(pedido, catalogo, engine, *, geometrias=None, resolver_planificacao
         preco = 0.0 if p.material_cliente else numero(m['preco_kg'])
         densidade = numero(m['densidade'])
         # O motor legado ainda calcula densidade por categoria; não permitir divergência silenciosa.
-        if not contorno and not math.isclose(engine.get_densidade(m['nome']), densidade, abs_tol=.00001):
-            raise ValueError(f'{p.codigo}: densidade cadastrada diverge do motor legado. Corrigir antes de simular.')
+        densidade_motor = engine.get_densidade(m['nome'])
+        if not contorno and not math.isclose(densidade_motor, densidade, abs_tol=.00001):
+            raise ValueError(
+                f'{p.codigo}: densidade cadastrada ({densidade:g}) diverge do motor legado ({densidade_motor:g}). '
+                'Corrigir em Configurações > Materiais antes de simular.'
+            )
         if not contorno and not (planificacao and p.planificacao_conferida.recortes_completos) and perimetro < 2*(largura+comprimento):
             raise ValueError(f'{p.codigo}: perímetro incompatível com a peça retangular confirmada.')
         laser_p = unico([r for r in catalogo['laser'] if r['material']==m['nome'] and float(r['espessura'])==p.espessura],
