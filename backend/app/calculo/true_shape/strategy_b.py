@@ -978,7 +978,8 @@ def otimizar_estoque(parts, candidatos, gap=5.0, rotations=None, timeout_budget=
             disponivel[c['id']]-=1
             chapas.append(dict(id=f'chapa-{len(chapas)+1}',**chapa,
                                origem=c['origem'],tipo_registro=c['tipo_registro'],
-                               estoque_id=c['id'] if c['origem']=='estoque' else None))
+                               estoque_id=c['id'] if c['origem']=='estoque' else None,
+                               chapa_id=c.get('chapa_id') if c['origem']=='compra' else None))
             restante=[p for p in restante if p.id not in ids]
         compra=sum(ch['dimensao'][0]*ch['dimensao'][1] for ch in chapas if ch['origem']=='compra')
         estoque=sum(ch['dimensao'][0]*ch['dimensao'][1] for ch in chapas if ch['origem']=='estoque')

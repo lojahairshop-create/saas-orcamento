@@ -1,5 +1,13 @@
 import {describe, expect, it} from "vitest";
-import {contextosPrecificacao, formatoDoCenario, valorVigente} from "./simulacaoComercial";
+import {
+  contextosPrecificacao,
+  converterChapasEstoqueComercial,
+  formatoDoCenario,
+  montarCenariosEstoqueEconomicos,
+  nomePoliticaEstoque,
+  resolverChapaIdCompra,
+  valorVigente,
+} from "./simulacaoComercial";
 
 const dados = {
   material: "AC-1020", espessura: 3, cliente: false, uf: "SP", margem: 30,
@@ -78,5 +86,59 @@ describe("Vínculo entre formato comercial e cenário geométrico",()=>{
     expect(formatoDoCenario(formatos,0,[1500,3000])).toBeUndefined();
     expect(formatoDoCenario(formatos,2,[3000,1500])).toBeUndefined();
     expect(formatoDoCenario(formatos,3,[1000,2000])).toBeUndefined();
+  });
+});
+
+describe("Integração comercial de cenários de estoque, retalhos e compra nova",()=>{
+  const formatos=[
+    {id:"F1",largura:1000,comprimento:2000},
+    {id:"F2",largura:1200,comprimento:3000},
+    {id:"F3",largura:1200,comprimento:3000}, // formato duplicado com mesmo tamanho para testar ambiguidade
+  ];
+  const plac=[{part_id:"P1_0",x:5,y:5,rotation:0}];
+
+  it("resolve chapa_id exato de compra nova sem adivinhar quando há formato ambíguo",()=>{
+    expect(resolverChapaIdCompra({chapa_id:"F2",dimensao:[1200,3000]},formatos)).toBe("F2");
+    expect(resolverChapaIdCompra({chapa_id:null,dimensao:[1000,2000]},formatos)).toBe("F1");
+    expect(resolverChapaIdCompra({chapa_id:null,dimensao:[1200,3000]},formatos)).toBeUndefined();
+    expect(resolverChapaIdCompra({chapa_id:"F2",dimensao:[1000,2000]},formatos)).toBe("F1");
+  });
+
+  it("converte cenário misto de retalho, chapa inteira de estoque e compra nova mantendo origens",()=>{
+    const chapas=converterChapasEstoqueComercial([
+      {dimensao:[500,400],origem:"estoque",tipo_registro:"retalho",estoque_id:"est-1",placements:plac},
+      {dimensao:[1000,2000],origem:"estoque",tipo_registro:"inteira",estoque_id:"est-2",placements:plac},
+      {dimensao:[1000,2000],origem:"compra",tipo_registro:"inteira",estoque_id:null,chapa_id:"F1",placements:plac},
+    ],formatos);
+    expect(chapas).toHaveLength(3);
+    expect(chapas![0]).toMatchObject({origem:"estoque",tipo_registro:"retalho",estoque_id:"est-1",chapa_id:null});
+    expect(chapas![1]).toMatchObject({origem:"estoque",tipo_registro:"inteira",estoque_id:"est-2",chapa_id:null});
+    expect(chapas![2]).toMatchObject({origem:"compra",tipo_registro:"inteira",estoque_id:null,chapa_id:"F1"});
+  });
+
+  it("rejeita chapa de estoque sem estoque_id e monta apenas cenários completos para comparação",()=>{
+    expect(converterChapasEstoqueComercial([
+      {dimensao:[500,400],origem:"estoque",tipo_registro:"retalho",estoque_id:null,placements:plac},
+    ],formatos)).toBeNull();
+
+    const lista=montarCenariosEstoqueEconomicos([
+      {politica:"reaproveitamento",completo:true,chapas:[{dimensao:[500,400],origem:"estoque",tipo_registro:"retalho",estoque_id:"est-1",placements:plac}]},
+      {politica:"compacto",completo:false,chapas:[]},
+      {politica:"compra",completo:true,chapas:[{dimensao:[1000,2000],origem:"compra",tipo_registro:"inteira",estoque_id:null,chapa_id:"F1",placements:plac}]},
+    ],formatos);
+
+    expect(lista).toHaveLength(2);
+    expect(lista[0].nome).toBe(nomePoliticaEstoque("reaproveitamento"));
+    expect(lista[0].chapa_id).toBeNull();
+    expect(lista[1].nome).toBe("Somente compra");
+    expect(lista[1].chapa_id).toBe("F1");
+
+    // Alternar entre cenários de estoque invalida prévia mas preserva comparação
+    const arr0={...base,indice:0,chapas:lista[0].chapas};
+    const arr1={...base,indice:2,chapas:lista[1].chapas};
+    const k0=contextosPrecificacao(dados,arr0,lista);
+    const k1=contextosPrecificacao(dados,arr1,lista);
+    expect(k0.comparacao).toBe(k1.comparacao);
+    expect(k0.previa).not.toBe(k1.previa);
   });
 });
