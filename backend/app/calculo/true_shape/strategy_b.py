@@ -791,15 +791,18 @@ class StrategyBNfp:
 
 def otimizar_formatos(parts, formatos, gap=5.0, rotations=None, timeout_budget=10.0):
     """Compara lotes homogêneos em formatos alternativos; não reserva estoque.
-    Cada cenário usa exclusivamente um formato. Área comprada é o critério
-    de custo relativo, supondo preço/kg e espessura iguais.
+    Cada cenário usa exclusivamente um formato. Considera área efetivamente cobrada
+    após crédito conservador de retalhos externos aproveitáveis (avaliar_chapa),
+    supondo preço/kg e espessura iguais, mantendo transparência da área bruta comprada.
     """
     if not parts or not formatos or not math.isfinite(timeout_budget) or timeout_budget <= 0:
         raise ValueError('Lote ou orçamento de tempo inválido')
+    from app.calculo.cobranca_inteligente import avaliar_chapa
     from app.calculo.true_shape.validator import PlacementValidator
 
     deadline = time.monotonic() + timeout_budget
     shared_cache = _GeometryCache(gap)
+    part_polys = {p.id: Polygon(p.outer, p.holes) for p in parts}
     cenarios = []
 
     for i, (w, h) in enumerate(formatos):
@@ -823,17 +826,36 @@ def otimizar_formatos(parts, formatos, gap=5.0, rotations=None, timeout_budget=1
                 raise ValueError('Validador rejeitou arranjo')
             ids = {p.part_id for p in ps}
             area = sum(p.area for p in restante if p.id in ids)
+
+            caixas = []
+            for p in ps:
+                g = translate(rotate(part_polys[p.part_id], p.rotation, origin=(0, 0)), p.x, p.y)
+                gx0, gy0, gx1, gy1 = g.bounds
+                gx0, gy0 = max(0.0, gx0), max(0.0, gy0)
+                gx1, gy1 = min(float(w), gx1), min(float(h), gy1)
+                caixas.append(dict(x=gx0, y=gy0, w=gx1 - gx0, h=gy1 - gy0))
+            analise = avaliar_chapa((w, h), caixas)
+            area_cobrada_chapa = float(analise['area_cobrada_mm2'])
+            area_credito_chapa = float(analise['area_credito_mm2'])
+
             chapas.append(dict(
                 id=f'chapa-{len(chapas) + 1}',
                 dimensao=[w, h],
                 placements=[p.model_dump() for p in ps],
                 area_liquida_mm2=area,
+                area_credito_retalho_mm2=area_credito_chapa,
+                area_cobrada_mm2=area_cobrada_chapa,
+                retalhos_candidatos=analise['retalhos_candidatos'],
                 aproveitamento_percentual=100 * area / (w * h),
+                aproveitamento_efetivo_percentual=100 * area / area_cobrada_chapa if area_cobrada_chapa > 0 else 0.0,
             ))
             restante = [p for p in restante if p.id not in ids]
 
         comprada = len(chapas) * w * h
         area = sum(c['area_liquida_mm2'] for c in chapas)
+        area_credito = sum(c['area_credito_retalho_mm2'] for c in chapas)
+        area_cobrada = sum(c['area_cobrada_mm2'] for c in chapas)
+        retalhos_cnt = sum(len(c['retalhos_candidatos']) for c in chapas)
         cenarios.append(dict(
             formato=[w, h],
             chapas=chapas,
@@ -842,23 +864,41 @@ def otimizar_formatos(parts, formatos, gap=5.0, rotations=None, timeout_budget=1
             quantidade_chapas=len(chapas),
             area_comprada_mm2=comprada,
             area_liquida_mm2=area,
+            area_credito_retalho_mm2=area_credito,
+            area_cobrada_mm2=area_cobrada,
+            retalhos_aproveitaveis_count=retalhos_cnt,
             aproveitamento_percentual=100 * area / comprada if comprada else 0.0,
+            aproveitamento_efetivo_percentual=100 * area / area_cobrada if area_cobrada else 0.0,
         ))
 
-    # Soluções parciais nunca ganham de completas.
+    # Soluções parciais nunca ganham de completas; entre completas, menor área efetivamente cobrada.
     melhor = min(
         range(len(cenarios)),
         key=lambda i: (
             not cenarios[i]['completo'],
             len(cenarios[i]['faltantes']),
-            cenarios[i]['area_comprada_mm2'],
+            round(cenarios[i]['area_cobrada_mm2'], 2),
+            round(cenarios[i]['area_comprada_mm2'], 2),
+            cenarios[i]['quantidade_chapas'],
+        ),
+    )
+    melhor_bruta = min(
+        range(len(cenarios)),
+        key=lambda i: (
+            not cenarios[i]['completo'],
+            len(cenarios[i]['faltantes']),
+            round(cenarios[i]['area_comprada_mm2'], 2),
             cenarios[i]['quantidade_chapas'],
         ),
     )
     return dict(
         melhor_indice=melhor,
+        melhor_indice_area_bruta=melhor_bruta,
         cenarios=cenarios,
         completo=cenarios[melhor]['completo'],
-        criterio='Menor área comprada entre soluções completas; preço/kg e espessura iguais.',
+        criterio=(
+            'Menor área efetivamente cobrada após crédito conservador de retalhos externos '
+            'entre soluções completas; preço/kg e espessura iguais.'
+        ),
         otimo_global_garantido=False,
     )

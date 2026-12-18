@@ -221,3 +221,17 @@ def test_orchestrator_end_to_end_single_and_multi():
     )
     assert res_multi["completo"]
     assert res_multi["melhor_indice"] == 0
+
+
+def test_otimizar_formatos_prefere_menor_area_cobrada_com_retalho():
+    """Formato maior (1200x1200) com retalhos externos >= 200mm gera menor área efetivamente
+    cobrada do que formato menor (700x700) que deixa faixas < 200mm sem crédito.
+    """
+    parts = [make_rect("p0", 520, 520)]
+    res = otimizar_formatos(parts, [(700.0, 700.0), (1200.0, 1200.0)], gap=5.0, rotations=[0.0], timeout_budget=5.0)
+    assert res["completo"] is True
+    assert res["melhor_indice_area_bruta"] == 0
+    assert res["melhor_indice"] == 1
+    assert res["cenarios"][0]["area_credito_retalho_mm2"] == 0.0
+    assert res["cenarios"][1]["area_credito_retalho_mm2"] > 0.0
+    assert res["cenarios"][1]["area_cobrada_mm2"] < res["cenarios"][0]["area_cobrada_mm2"]
