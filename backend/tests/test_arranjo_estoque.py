@@ -27,7 +27,7 @@ def pedido(**kw):
 
 def row(id_=A, q=1, w=80.,h=60., **kw):
     return dict(id=id_,created_by=USER,material='AÇO CARBONO',tipo_material='SAE 1020',
-                espessura=3.,largura=w,comprimento=h,quantidade=q,tipo_registro='retalho')|kw
+                espessura=3.,largura=w,comprimento=h,quantidade=q,tipo_registro='retalho',status='disponivel',orcamento_id=None)|kw
 
 
 def melhor(p,rows):
@@ -118,7 +118,7 @@ def test_consulta_de_estoque_filtrada_sem_escrita(monkeypatch):
     class Query:
         def __init__(self): self.ops=[];self.data=[row()]
         def __getattr__(self,n):
-            assert n in ('table','select','eq','gt','in_','order','limit','execute'),n
+            assert n in ('table','select','eq','gt','in_','is_','order','limit','execute'),n
             def step(*a):
                 self.ops.append((n,a))
                 return self
@@ -127,7 +127,7 @@ def test_consulta_de_estoque_filtrada_sem_escrita(monkeypatch):
     monkeypatch.setattr(service,'get_supabase_service_client',lambda:q)
     assert service.consultar_estoque_arranjo(USER,'AÇO CARBONO','SAE 1020',3.,[UUID(A)])==[row()]
     for e in [('eq',('created_by',USER)),('eq',('tipo_material','SAE 1020')),
-              ('eq',('espessura',3.)),('gt',('quantidade',0)),('in_',('id',[A])),('limit',(13,))]:
+              ('eq',('espessura',3.)),('gt',('quantidade',0)),('eq',('status','disponivel')),('is_',('orcamento_id','null')),('in_',('id',[A])),('limit',(13,))]:
         assert e in q.ops
 
 

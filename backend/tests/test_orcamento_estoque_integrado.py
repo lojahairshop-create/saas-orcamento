@@ -60,6 +60,8 @@ def estoque_row(id_: str, *, w: float, h: float, q: int = 1, tipo: str = 'retalh
         'comprimento': h,
         'quantidade': q,
         'tipo_registro': tipo,
+        'status': 'disponivel',
+        'orcamento_id': None,
         **kw,
     }
 
@@ -106,10 +108,8 @@ def _client_app(monkeypatch, *, catalogo_fn=catalogo_base, estoque_rows=None, us
     return TestClient(app)
 
 
-def test_integracao_true_shape_rotacao_miolo_retalho_estoque_e_chapa_nova_no_orcamento(monkeypatch):
-    """Fluxo ponta a ponta: True Shape com rotação + encaixe em miolo + retalho + chapa de estoque + chapa nova
-    integrado ao CalculoEngine (laser, setup, dobra, impostos, margem, comissão) sem reservar/baixar estoque.
-    """
+def cenario_misto_real():
+    """Mesmo cenário industrial sintético usado pela regressão comercial e pela produção."""
     moldura = [[0.0, 0.0], [180.0, 0.0], [180.0, 180.0], [0.0, 180.0]]
     furo_miolo = [[[25.0, 25.0], [155.0, 25.0], [155.0, 155.0], [25.0, 155.0]]]
     inserto = [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]]
@@ -186,6 +186,11 @@ def test_integracao_true_shape_rotacao_miolo_retalho_estoque_e_chapa_nova_no_orc
         ],
     }
 
+    return payload, rows
+
+
+def test_integracao_true_shape_rotacao_miolo_retalho_estoque_e_chapa_nova_no_orcamento(monkeypatch):
+    payload, rows = cenario_misto_real()
     client = _client_app(monkeypatch, estoque_rows=rows)
     res = client.post('/agente-ia/simular-contorno', json=payload)
     assert res.status_code == 200, res.text
@@ -326,6 +331,9 @@ def test_material_cliente_cobra_somente_servicos_e_bloqueia_estoque_proprio(monk
     assert d['custo_mp_compra_nova'] == 0.0
     assert d['desembolso_compra_bruto'] == 0.0
     assert d['total_peso_cobrado_kg'] == 0.0
+    assert d['bins_utilizados'][0]['origem'] == 'cliente'
+    assert d['area_compra_nova_mm2'] == 0.0
+    assert d['area_cliente_mm2'] == 400*300
     assert d['total_fabricacao'] > 0
     assert d['total_nf'] > 0
 
@@ -351,6 +359,9 @@ def test_material_cliente_cobra_somente_servicos_e_bloqueia_estoque_proprio(monk
     'mutacao_row,esperado',
     [
         ({'created_by': 'outro-usuario'}, 'indisponível'),
+        ({'status': 'reservado'}, 'quantidade'),
+        ({'status': 'consumido'}, 'quantidade'),
+        ({'orcamento_id': str(uuid4())}, 'quantidade'),
         ({'tipo_material': 'A 316L'}, 'diverge'),
         ({'material': 'ALUMINIO'}, 'diverge'),
         ({'espessura': 4.0}, 'diverge'),
@@ -486,7 +497,7 @@ def test_consulta_estoque_por_ids_somente_leitura_e_isolada(monkeypatch):
             self.data = [estoque_row(EST_RETALHO, w=300.0, h=300.0, q=2)]
 
         def __getattr__(self, nome):
-            assert nome in ('table', 'select', 'eq', 'in_', 'gt', 'execute'), f'Escrita proibida: {nome}'
+            assert nome in ('table', 'select', 'eq', 'in_', 'gt', 'is_', 'execute'), f'Escrita proibida: {nome}'
             def step(*args):
                 self.ops.append((nome, args))
                 return self
@@ -498,4 +509,6 @@ def test_consulta_estoque_por_ids_somente_leitura_e_isolada(monkeypatch):
     assert len(res) == 1
     assert ('eq', ('created_by', USER_A)) in q.ops
     assert ('gt', ('quantidade', 0)) in q.ops
+    assert ('eq', ('status', 'disponivel')) in q.ops
+    assert ('is_', ('orcamento_id', 'null')) in q.ops
     assert ('in_', ('id', [EST_RETALHO])) in q.ops

@@ -27,6 +27,7 @@ create table public.op_reserva_chapas (
   indice integer not null check (indice >= 0),
   origem text not null check (origem in ('estoque','compra','cliente')),
   estoque_id uuid,
+  tipo_registro_estoque text check (tipo_registro_estoque in ('inteira','retalho')),
   material text not null, tipo_material text,
   espessura numeric not null check (espessura > 0),
   largura numeric not null check (largura > 0),
@@ -36,7 +37,8 @@ create table public.op_reserva_chapas (
   confirmacao jsonb,
   atualizado_em timestamptz not null default now(),
   unique(op_id,indice),
-  check ((origem = 'estoque') = (estoque_id is not null))
+  check ((origem = 'estoque') = (estoque_id is not null)),
+  check (origem='estoque' or tipo_registro_estoque is null)
 );
 alter table public.op_reserva_chapas enable row level security;
 revoke all on public.op_reserva_chapas from public, anon, authenticated;
@@ -121,7 +123,7 @@ begin
     if v_op is not null and exists(select 1 from public.op_reserva_chapas where op_id=v_op)
        and v_o.prazo_op=p_prazo
        and (select jsonb_agg(jsonb_build_object('indice',indice,'origem',origem,'estoque_id',estoque_id,
-          'material',material,'tipo_material',tipo_material,'espessura',espessura,'largura',largura,
+          'material',material,'tipo_material',tipo_material,'tipo_registro_estoque',tipo_registro_estoque,'espessura',espessura,'largura',largura,
           'comprimento',comprimento,'candidatos',candidatos) order by indice)
           from public.op_reserva_chapas where op_id=v_op)=p_chapas then return v_op; end if;
     raise exception 'Orçamento já aprovado com outro plano ou pelo fluxo anterior';
@@ -145,6 +147,7 @@ begin
       select * into v_stock from public.estoque_chapas where id=v_id and created_by=p_user;
       if not found or v_stock.status<>'disponivel' or v_stock.quantidade<1
         or v_stock.orcamento_id is not null or v_stock.tipo_registro not in ('inteira','retalho')
+        or (v_c->>'tipo_registro_estoque' is not null and v_stock.tipo_registro is distinct from v_c->>'tipo_registro_estoque')
         or v_stock.material is distinct from v_c->>'material'
         or v_stock.tipo_material is distinct from v_c->>'tipo_material'
         or v_stock.espessura is distinct from (v_c->>'espessura')::numeric
@@ -158,10 +161,10 @@ begin
   end loop;
   update public.orcamentos set status='aprovado',prazo_op=p_prazo where id=p_orcamento;
   select id into strict v_op from public.ordens_producao where orcamento_id=p_orcamento and user_id=p_user;
-  insert into public.op_reserva_chapas(op_id,user_id,indice,origem,estoque_id,material,tipo_material,espessura,largura,comprimento,candidatos,estado)
-  select v_op,p_user,c.indice,c.origem,c.estoque_id,c.material,c.tipo_material,c.espessura,c.largura,c.comprimento,c.candidatos,
+  insert into public.op_reserva_chapas(op_id,user_id,indice,origem,estoque_id,material,tipo_material,tipo_registro_estoque,espessura,largura,comprimento,candidatos,estado)
+  select v_op,p_user,c.indice,c.origem,c.estoque_id,c.material,c.tipo_material,c.tipo_registro_estoque,c.espessura,c.largura,c.comprimento,c.candidatos,
     case c.origem when 'estoque' then 'reservada' when 'compra' then 'compra_pendente' else 'cliente' end
-  from jsonb_to_recordset(p_chapas) c(indice integer,origem text,estoque_id uuid,material text,tipo_material text,espessura numeric,largura numeric,comprimento numeric,candidatos jsonb);
+  from jsonb_to_recordset(p_chapas) c(indice integer,origem text,estoque_id uuid,material text,tipo_material text,tipo_registro_estoque text,espessura numeric,largura numeric,comprimento numeric,candidatos jsonb);
   perform set_config('metalcut.movimento_op','off',true);
   return v_op;
 end;

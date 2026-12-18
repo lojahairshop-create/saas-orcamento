@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from postgrest.exceptions import APIError
 
 from app.database import get_supabase_service_client
+from app.agente_ia.regras import material_norm
 
 
 def habilitada():
@@ -132,9 +133,27 @@ def montar_chapas(s):
             if origem not in (None, "compra", "estoque", "cliente") or (origem == "estoque") != bool(estoque_id):
                 raise ValueError()
             if origem is not None and (origem == "cliente") != cliente:
-                raise ValueError()
+                # Rascunho transitório do PR #11: o formato era rotulado compra, mas
+                # os itens e a análise já confirmavam fornecimento pelo cliente.
+                if cliente and origem == "compra" and estoque_id is None:
+                    origem = "cliente"
+                else:
+                    raise ValueError()
+            tipo_registro_estoque = None
+            if origem == "estoque":
+                identidade = b["identidade_estoque"]
+                if (material_norm(identidade["material"]) != material_norm(material)
+                        or material_norm(identidade["tipo_material"]) != material_norm(liga)):
+                    raise ValueError()
+                # Usa a grafia exata da linha revalidada: a RPC compara sob lock,
+                # inclusive a classificação, sem reconsultar/aceitar mudança silenciosa.
+                material, liga = identidade["material"], identidade["tipo_material"]
+                tipo_registro_estoque = b["tipo_registro"]
+                if tipo_registro_estoque not in ("inteira", "retalho"):
+                    raise ValueError()
             resultado.append(dict(indice=n, material=material, tipo_material=liga, espessura=esp,
                                   largura=largura, comprimento=comprimento,
+                                  tipo_registro_estoque=tipo_registro_estoque,
                                   candidatos=[] if cliente else analise["retalhos_candidatos"],
                                   origem_fixa="cliente" if cliente else origem,
                                   estoque_id_fixo=estoque_id))
@@ -153,7 +172,7 @@ def _opcoes(db, chapa, uid):
     for k in ("material", "tipo_material", "espessura", "largura", "comprimento"):
         q = q.is_(k, "null") if chapa[k] is None else q.eq(k, chapa[k])
     if chapa["estoque_id_fixo"]:
-        q = q.eq("id", chapa["estoque_id_fixo"])
+        q = q.eq("id", chapa["estoque_id_fixo"]).eq("tipo_registro", chapa["tipo_registro_estoque"])
     rows, offset = [], 0
     while True:
         page = q.order("id").range(offset, offset + 199).execute().data or []
@@ -172,7 +191,7 @@ def consultar_plano(oid, uid):
     chapas = montar_chapas(snapshot)
     cache = {}
     for c in chapas:
-        k = tuple(c[x] for x in ("material", "tipo_material", "espessura", "largura", "comprimento", "origem_fixa", "estoque_id_fixo"))
+        k = tuple(c[x] for x in ("material", "tipo_material", "espessura", "largura", "comprimento", "origem_fixa", "estoque_id_fixo", "tipo_registro_estoque"))
         if k not in cache:
             cache[k] = _opcoes(db, c, uid)
         c["opcoes"] = cache[k]

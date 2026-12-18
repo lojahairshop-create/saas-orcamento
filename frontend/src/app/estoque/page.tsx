@@ -20,6 +20,8 @@ import {
   Layers,
 } from "lucide-react";
 
+import { saldoDisponivel, reservaHabilitada } from "@/lib/reservaProducao";
+
 interface EstoqueItem {
   id: string;
   material: string;
@@ -29,6 +31,8 @@ interface EstoqueItem {
   comprimento: number;
   quantidade: number;
   quantidade_reservada?: number;
+  status?: string;
+  orcamento_id?: string | null;
   tipo_registro: string;
   created_at: string;
 }
@@ -152,11 +156,11 @@ export default function EstoquePage() {
   // Calcular métricas rápidas
   const totalInteiras = estoque
     .filter((i) => i.tipo_registro === "inteira")
-    .reduce((acc, i) => acc + i.quantidade, 0);
+    .reduce((acc, i) => acc + saldoDisponivel(i), 0);
 
   const totalRetalhos = estoque
     .filter((i) => i.tipo_registro === "retalho")
-    .reduce((acc, i) => acc + i.quantidade, 0);
+    .reduce((acc, i) => acc + saldoDisponivel(i), 0);
 
   return (
     <AppLayout>
@@ -169,7 +173,7 @@ export default function EstoquePage() {
               Controle de Estoque de Chapas
             </h1>
             <p className="text-sm text-slate-600 mt-2">
-              Gerencie chapas inteiras e retalhos. Os consumos e sobras úteis serão atualizados automaticamente na aprovação de ordens de produção.
+              {reservaHabilitada ? "A aprovação reserva material. A baixa e o cadastro de sobras ocorrem após conferir o corte." : "Consulte chapas inteiras, retalhos e saldos disponíveis."}
             </p>
           </div>
         </div>
@@ -387,7 +391,8 @@ export default function EstoquePage() {
                           {item.largura.toFixed(0)} x {item.comprimento.toFixed(0)} mm
                         </TableCell>
                         <TableCell className="py-4 text-center font-mono text-slate-700 font-bold">
-                          {item.quantidade} un
+                          {saldoDisponivel(item)} un
+                          {(item.status==="reservado"||item.status==="consumido"||item.orcamento_id)&&<span className="block text-xs font-normal text-amber-700">{item.status==="consumido"?"Consumido no legado":"Vinculado a orçamento legado"}</span>}
                           {!!item.quantidade_reservada&&<span className="block text-xs font-normal text-amber-700">{item.quantidade_reservada} reservadas · {(item.quantidade+item.quantidade_reservada)} físicas</span>}
                         </TableCell>
                         <TableCell className="py-4 text-right pr-4">

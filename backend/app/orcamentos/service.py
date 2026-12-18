@@ -993,7 +993,7 @@ async def update_status(
     # Buscar status atual do orçamento
     orc_res = (
         supabase.table("orcamentos")
-        .select("status")
+        .select("status,nesting_json")
         .eq("id", orcamento_id)
         .eq("created_by", user_id)
         .single()
@@ -1010,6 +1010,11 @@ async def update_status(
         return await get_orcamento(orcamento_id, user_id)
     alteracoes = {"status": status}
     if status == "aprovado":
+        # O layout comercial já identifica cada chapa física. Nunca caia na
+        # baixa antiga por item quando a reserva por OP não estiver habilitada.
+        if any(isinstance(b, dict) and (b.get("origem") in ("estoque", "compra", "cliente") or b.get("estoque_id"))
+               for b in (orc_res.data.get("nesting_json") or [])):
+            raise HTTPException(503, "Habilite a reserva de produção para aprovar este arranjo comercial; nenhuma baixa realizada.")
         import os
         from .prazo_op import validar_prazo_op
         if os.getenv("ORDENS_PRODUCAO_HABILITADAS", "").lower() == "true":

@@ -87,7 +87,8 @@ def test_aprovacao_layout_alterado_nao_movimenta(monkeypatch):
 def test_preserva_origem_e_id_fixos_do_arranjo_misto(monkeypatch):
     s=snapshot()
     eid=str(uuid4())
-    s["nesting"][0].update(origem="estoque",estoque_id=eid)
+    s["nesting"][0].update(origem="estoque",estoque_id=eid,tipo_registro="retalho",
+                           identidade_estoque={"material":"Inox","tipo_material":"304"})
     chamadas=preparar_mock(monkeypatch,s)
     for origem,id_ in (("compra",None),("estoque",str(uuid4()))):
         p=reservas.PlanoReserva(fingerprint=reservas._fingerprint(s),chapas=[dict(indice=0,origem=origem,estoque_id=id_)])

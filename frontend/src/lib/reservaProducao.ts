@@ -24,3 +24,10 @@ export const reservas={
   chapas:(id:string)=>request<ChapaOP[]>("/producao/"+encodeURIComponent(id)+"/chapas"),
   confirmar:(id:string,chapa:string,body:Confirmacao)=>request<ChapaOP>("/producao/"+encodeURIComponent(id)+"/chapas/"+encodeURIComponent(chapa)+"/confirmar",body),
 };
+
+// A coluna quantidade é saldo livre no fluxo novo; o fluxo legado marcava
+// a linha inteira como reservada/consumida ou vinculava um orçamento.
+export function saldoDisponivel(item:{quantidade:number;status?:string;orcamento_id?:string|null}):number {
+  return (item.status===undefined||item.status==="disponivel")&&!item.orcamento_id
+    ? Math.max(0,item.quantidade) : 0;
+}

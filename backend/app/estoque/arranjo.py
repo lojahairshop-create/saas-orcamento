@@ -67,7 +67,8 @@ def preparar_candidatos(pedido, rows, user_id):
         id_=str(row['id'])
         if (id_ in encontrados or str(row.get('created_by'))!=str(user_id)
                 or row['material']!=pedido.material or row.get('tipo_material')!=pedido.tipo_material
-                or float(row['espessura'])!=pedido.espessura):
+                or float(row['espessura'])!=pedido.espessura
+                or row.get('status') != 'disponivel' or row.get('orcamento_id') is not None):
             raise ValueError('Registro de estoque indisponível ou incompatível.')
         encontrados.add(id_)
         if pedido.estoque_ids and id_ not in ids_esperados:

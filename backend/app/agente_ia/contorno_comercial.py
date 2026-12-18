@@ -130,7 +130,8 @@ def _resolver_chapas_e_revalidar_estoque(pedido, catalogo, material_row, *, esto
                 raise ValueError('Registro de estoque diverge do material, liga ou espessura confirmados.')
             tipo_reg = row.get('tipo_registro')
             qtd_disp = row.get('quantidade')
-            if tipo_reg not in ('inteira', 'retalho') or type(qtd_disp) is not int or qtd_disp <= 0:
+            if (tipo_reg not in ('inteira', 'retalho') or type(qtd_disp) is not int or qtd_disp <= 0
+                    or row.get('status') != 'disponivel' or row.get('orcamento_id') is not None):
                 raise ValueError('Quantidade ou tipo de registro de estoque inválido.')
             w, h = numero(row.get('largura')), numero(row.get('comprimento'))
             if min(w, h) <= 2 * pedido.gap or max(w, h) > 20000:
@@ -146,6 +147,9 @@ def _resolver_chapas_e_revalidar_estoque(pedido, catalogo, material_row, *, esto
                 estoque_id=str(ch.estoque_id),
                 chapa_id=None,
                 disponivel_na_consulta=qtd_disp,
+                # Identidade exata da linha, preservada no fingerprint e no rascunho.
+                # A equivalência com o catálogo já foi validada acima.
+                identidade_estoque=dict(material=row['material'], tipo_material=row.get('tipo_material')),
             ))
         else:
             if ch.estoque_id is not None:
@@ -163,7 +167,7 @@ def _resolver_chapas_e_revalidar_estoque(pedido, catalogo, material_row, *, esto
             chapas_resolvidas.append(dict(
                 w=w,
                 h=h,
-                origem='compra',
+                origem='cliente' if material_cliente else 'compra',
                 tipo_registro='inteira',
                 estoque_id=None,
                 chapa_id=str(cid),
@@ -238,6 +242,7 @@ def simular_contorno_com_contexto(pedido, catalogo, *, estoque_rows=None, user_i
     custo_mp_compra = 0.0
     area_compra_bruta = 0.0
     area_estoque_bruta = 0.0
+    area_cliente_bruta = 0.0
 
     for n, (chapa, meta) in enumerate(zip(pedido.chapas, chapas_resolvidas)):
         w, h = meta['w'], meta['h']
@@ -298,9 +303,11 @@ def simular_contorno_com_contexto(pedido, catalogo, *, estoque_rows=None, user_i
                 custo_mp_retalho += custo
             else:
                 custo_mp_chapa_estoque += custo
-        else:
+        elif meta['origem'] == 'compra':
             area_compra_bruta += w * h
             custo_mp_compra += custo
+        else:
+            area_cliente_bruta += w * h
 
         for id in ids:
             fonte = mapa[id]
@@ -313,6 +320,7 @@ def simular_contorno_com_contexto(pedido, catalogo, *, estoque_rows=None, user_i
             tipo_registro=meta['tipo_registro'],
             estoque_id=meta['estoque_id'],
             chapa_id=meta['chapa_id'],
+            **({'identidade_estoque': meta['identidade_estoque']} if meta['origem'] == 'estoque' else {}),
             area_liquida_mm2=area_liquida,
             aproveitamento_percentual=100 * area_liquida / (w * h),
             placements=[p.model_dump() for p in ps],
@@ -370,6 +378,7 @@ def simular_contorno_com_contexto(pedido, catalogo, *, estoque_rows=None, user_i
         desembolso_compra_bruto=round(desembolso_compra_bruto, 2),
         area_estoque_mm2=round(area_estoque_bruta, 2),
         area_compra_nova_mm2=round(area_compra_bruta, 2),
+        area_cliente_mm2=round(area_cliente_bruta, 2),
         consumo_estoque_previsto=consumo_estoque,
     )
     return resultado, items, cfg
@@ -417,7 +426,7 @@ def _resumir_cenario_economico(cen: CenarioFormatoContorno, sim: dict, chave_cen
 
     area_bruta_total = sum(float(b['dimensao'][0]) * float(b['dimensao'][1]) for b in bins)
     area_estoque = sum(float(b['dimensao'][0]) * float(b['dimensao'][1]) for b in bins if b.get('origem') == 'estoque')
-    area_compra = sum(float(b['dimensao'][0]) * float(b['dimensao'][1]) for b in bins if b.get('origem') != 'estoque')
+    area_compra = sum(float(b['dimensao'][0]) * float(b['dimensao'][1]) for b in bins if b.get('origem') == 'compra')
     area_liquida = sum(float(b.get('area_liquida_mm2', 0.0)) for b in bins)
     area_credito = sum(float((b.get('analise_cobranca') or {}).get('area_credito_mm2', 0.0)) for b in bins)
     area_cobrada = sum(float((b.get('analise_cobranca') or {}).get('area_cobrada_mm2', 0.0)) for b in bins)
@@ -428,7 +437,9 @@ def _resumir_cenario_economico(cen: CenarioFormatoContorno, sim: dict, chave_cen
     ]
     chapas_est_int = sum(1 for b in bins if b.get('origem') == 'estoque' and b.get('tipo_registro') == 'inteira')
     chapas_est_ret = sum(1 for b in bins if b.get('origem') == 'estoque' and b.get('tipo_registro') == 'retalho')
-    chapas_novas = sum(1 for b in bins if b.get('origem') != 'estoque')
+    chapas_novas = sum(1 for b in bins if b.get('origem') == 'compra')
+    area_cliente = sum(float(b['dimensao'][0]) * float(b['dimensao'][1]) for b in bins if b.get('origem') == 'cliente')
+    chapas_cliente = sum(1 for b in bins if b.get('origem') == 'cliente')
     aprov_liq = (100.0 * area_liquida / area_bruta_total) if area_bruta_total > 0 else 0.0
     aprov_cob = (100.0 * area_liquida / area_cobrada) if area_cobrada > 0 else 0.0
 
@@ -444,10 +455,12 @@ def _resumir_cenario_economico(cen: CenarioFormatoContorno, sim: dict, chave_cen
         'chapas_estoque_inteiras': chapas_est_int,
         'chapas_estoque_retalhos': chapas_est_ret,
         'chapas_compra_nova': chapas_novas,
+        'chapas_cliente': chapas_cliente,
         'area_comprada_mm2': round(area_bruta_total, 2),
         'area_bruta_total_mm2': round(area_bruta_total, 2),
         'area_estoque_mm2': round(area_estoque, 2),
         'area_compra_nova_mm2': round(area_compra, 2),
+        'area_cliente_mm2': round(area_cliente, 2),
         'area_liquida_mm2': round(area_liquida, 2),
         'area_credito_retalho_mm2': round(area_credito, 2),
         'area_cobrada_mm2': round(area_cobrada, 2),
