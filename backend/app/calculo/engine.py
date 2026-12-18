@@ -230,8 +230,8 @@ class CalculoEngine:
 
         area_contorno = item_data.get("area_liquida_mm2")
         if area_contorno is not None:
-            # Apenas o serviço de revisão geométrica, após validar o arranjo,
-            # fornece área líquida e rateio de custo. Outros fluxos não mudam.
+            # Apenas serviços internos de revisão geométrica ou planificação
+            # conferida fornecem área líquida e rateio de custo. Outros fluxos não mudam.
             area_contorno=float(area_contorno)
             densidade=float(item_data.get("densidade_contorno", 0))
             custo_confirmado=item_data.get("custo_mp_override")

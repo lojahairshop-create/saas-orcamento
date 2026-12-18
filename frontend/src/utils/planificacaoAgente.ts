@@ -5,6 +5,7 @@ import {
   PlanificacaoRequestPayload,
   PlanificacaoResultado,
   RecorteFuroBlankInput,
+  RevisaoPlanificacaoComercialPayload,
   TipoGeometriaChapa,
   TipoRecorteBlank,
 } from "@/types";
@@ -104,6 +105,7 @@ export interface ItemAgentePlanificavel {
   revisao_planificacao?: {
     confirmado_em: string;
     correcoes: string[];
+    comercial?: RevisaoPlanificacaoComercialPayload;
   } | null;
 }
 
@@ -113,6 +115,7 @@ export interface RevisaoPlanificacaoConfirmada {
   espessura_mm: number;
   confirmadoPorHumano: boolean;
   resumoCorrecoes?: string[];
+  comercial?: RevisaoPlanificacaoComercialPayload;
 }
 
 export const PENDENCIAS_EXTRAIVEIS_RESOLVIVEIS = new Set([
@@ -654,6 +657,7 @@ export function aplicarRevisaoPlanificacaoNoItem<T extends ItemAgentePlanificave
     revisao_planificacao: {
       confirmado_em: new Date().toISOString(),
       correcoes,
+      ...(revisao.comercial ? { comercial: revisao.comercial } : {}),
     },
   };
 }
@@ -709,6 +713,9 @@ export function chaveIntegracaoSimulacao(
     bo: i.blank?.origem ?? null,
     bk: i.blank?.fator_k ?? null,
     rev: i.revisao_planificacao?.confirmado_em ?? null,
+    plano: i.revisao_planificacao?.comercial ?? null,
+    per: i.blank?.perimetro_blank_mm ?? null,
+    ent: i.blank?.entradas_laser ?? null,
   }));
   return `v${versaoPlanificacao}:${JSON.stringify(assinatura)}`;
 }
@@ -739,4 +746,21 @@ export function rotuloOrigemK(origemK?: string): string {
     default:
       return origemK || "Origem não informada";
   }
+}
+
+
+/** Valores comerciais vindos do cálculo confirmado, não uma estimativa de furos. */
+export function cortePlanificadoConfirmado(
+  blank: PlanificacaoResultado | null | undefined,
+  revisao: RevisaoPlanificacaoComercialPayload | undefined
+): { perimetro: string; entradas: string } | null {
+  if (!revisao?.recortes_completos || !revisao.confirmado || blank?.status !== "conferir" || revisao.fingerprint_planificacao !== blank.fingerprint_planificacao) return null;
+  const w = blank.largura_mm, h = blank.comprimento_mm;
+  if (w == null || h == null || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
+  const semRecortes = revisao.pedido.recortes_furos.length === 0;
+  const p = semRecortes ? Math.round(2 * (w + h) * 10000) / 10000 : blank.perimetro_blank_mm;
+  const n = semRecortes ? 1 : blank.entradas_laser;
+  if (p == null || !Number.isFinite(p) || p <= 0 || p > 1000000 ||
+      n == null || !Number.isInteger(n) || n <= 0 || n > 10000) return null;
+  return { perimetro: String(p), entradas: String(n) };
 }

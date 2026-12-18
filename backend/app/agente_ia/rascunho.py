@@ -24,10 +24,10 @@ class CriarRascunho(BaseModel):
 def hash_pedido(pedido):
     return hashlib.sha256(json.dumps(pedido.model_dump(mode='json'),sort_keys=True,ensure_ascii=False,allow_nan=False).encode()).hexdigest()
 
-def montar(pedido,catalogo,engine):
+def montar(pedido,catalogo,engine, *, resolver_planificacao=None):
     if not all(x.strip() for x in (pedido.cliente_nome,pedido.condicao_pagamento,pedido.prazo_entrega)):
         raise ValueError('Preencha os dados comerciais.')
-    itens,cfg,_=preparar(pedido.simulacao,catalogo,engine)
+    itens,cfg,_=preparar(pedido.simulacao,catalogo,engine,resolver_planificacao=resolver_planificacao)
     data=OrcamentoCreate(
         cliente=ClienteInfo(nome=pedido.cliente_nome.strip(),estado=pedido.simulacao.estado),
         itens=[ItemCreate(**it) for it in itens],tipo_venda='pecas',ipi_rate=pedido.simulacao.ipi,
@@ -37,7 +37,7 @@ def montar(pedido,catalogo,engine):
         frete=pedido.frete,validade=pedido.validade,usar_nesting_2d=False)
     return data,dict(itens=itens,config=cfg,chave=str(pedido.chave),hash=hash_pedido(pedido))
 
-async def criar(pedido,user_id,carregar_catalogo):
+async def criar(pedido,user_id,carregar_catalogo, *, resolver_planificacao=None):
     from app.database import get_supabase_service_client
     from app.calculo.engine import CalculoEngine
     from app.orcamentos import service
@@ -48,7 +48,7 @@ async def criar(pedido,user_id,carregar_catalogo):
         if rows[0]['payload_hash']!=hash_pedido(pedido) or not rows[0]['orcamento_id']:
             raise HTTPException(409,'Solicitação já utilizada ou orçamento excluído.')
         return await service.get_orcamento(rows[0]['orcamento_id'],user_id)
-    data,ctx=montar(pedido,carregar_catalogo(),CalculoEngine())
+    data,ctx=montar(pedido,carregar_catalogo(),CalculoEngine(),resolver_planificacao=resolver_planificacao)
     return await service.create_orcamento(data,user_id,agente_contexto=ctx)
 
 

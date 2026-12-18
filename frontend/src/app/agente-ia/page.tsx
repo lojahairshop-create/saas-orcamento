@@ -12,7 +12,7 @@ import {
 } from "@/components/orcamento/MemoriaAgente";
 import PlanificacaoAvancada from "@/components/orcamento/PlanificacaoAvancada";
 import { api } from "@/lib/api";
-import { ParametroDobra, PlanificacaoResultado } from "@/types";
+import { ParametroDobra, PlanificacaoResultado, RevisaoPlanificacaoComercialPayload } from "@/types";
 import { formatarNumeroCalibrado } from "@/utils/parametrosDobra";
 import {
   aplicarRevisaoPlanificacaoNoItem,
@@ -56,6 +56,7 @@ type Item = {
   revisao_planificacao?: {
     confirmado_em: string;
     correcoes: string[];
+    comercial?: RevisaoPlanificacaoComercialPayload;
   } | null;
 };
 
@@ -85,6 +86,7 @@ export default function AgenteIA() {
   // Controle de revisão humana e invalidação de prévias anteriores
   const [itensEmEdicao, setItensEmEdicao] = useState<Set<number>>(new Set());
   const [versaoPlanificacao, setVersaoPlanificacao] = useState(0);
+  const [bloqueioComercial, setBloqueioComercial] = useState(false);
   const [avisoInvalidacao, setAvisoInvalidacao] = useState<string | null>(null);
 
   useEffect(() => {
@@ -123,7 +125,7 @@ export default function AgenteIA() {
   }
 
   async function analisar() {
-    if (!valido || busy) return;
+    if (!valido || busy || bloqueioComercial) return;
     setBusy(true);
     setErro("");
     limparAnalise();
@@ -246,7 +248,7 @@ export default function AgenteIA() {
           <label className="block text-sm font-medium">
             Solicitação do cliente (opcional)
             <textarea
-              disabled={busy}
+              disabled={busy || bloqueioComercial}
               value={pedido}
               maxLength={20000}
               onChange={(e) => {
@@ -265,7 +267,7 @@ export default function AgenteIA() {
               type="file"
               accept=".pdf,application/pdf"
               multiple
-              disabled={busy}
+              disabled={busy || bloqueioComercial}
               onChange={(e) => {
                 setArquivos(Array.from(e.target.files || []));
                 limparAnalise();
@@ -292,14 +294,14 @@ export default function AgenteIA() {
             <input
               type="checkbox"
               checked={consentimento}
-              disabled={busy}
+              disabled={busy || bloqueioComercial}
               onChange={(e) => setConsentimento(e.target.checked)}
             />
             Tenho autorização para enviar estes documentos ao provedor externo de IA (OpenAI).
           </label>
           <button
             type="button"
-            disabled={!valido || busy}
+            disabled={!valido || busy || bloqueioComercial}
             onClick={analisar}
             className="rounded-xl bg-teal-700 text-white px-5 py-3 text-sm font-medium disabled:opacity-40"
           >
@@ -468,6 +470,7 @@ export default function AgenteIA() {
 
                   {/* Planificação avançada integrada ao item */}
                   {item.desenho && (
+                    <fieldset disabled={busy || bloqueioComercial} className="min-w-0">
                     <PlanificacaoAvancada
                       key={`${item.codigo}-${item.arquivo ?? i}-${resultadoOriginal ? "orig" : "none"}`}
                       titulo="Planificação avançada — revisar cotas, dobras, ferramenta e confirmar blank"
@@ -482,6 +485,7 @@ export default function AgenteIA() {
                       onRestaurarOriginal={() => restaurarItemOriginal(i)}
                       onEditarNaoConfirmado={(emEdicao) => marcarItemEmEdicao(i, emEdicao)}
                     />
+                    </fieldset>
                   )}
 
                   {item.pendencias.map((p, j) => (
@@ -537,7 +541,7 @@ export default function AgenteIA() {
         )}
 
         {simulacaoLiberada && resultado && (
-          <SimulacaoAgente key={chaveSimulacao} itens={resultado.itens} />
+          <SimulacaoAgente key={chaveSimulacao} itens={resultado.itens} onBloqueio={setBloqueioComercial} />
         )}
 
         {/* Planificação direta calibrada (sem necessidade de envio de PDF à IA externa) */}

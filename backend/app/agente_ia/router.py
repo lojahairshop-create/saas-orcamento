@@ -1,5 +1,7 @@
 """Fase 1: pré-análise protegida e somente leitura; sem criação de orçamento."""
 import os
+import hashlib
+import json
 from pathlib import PurePath
 from uuid import UUID
 from fastapi.concurrency import run_in_threadpool
@@ -143,7 +145,7 @@ from .catalogo import Simulacao, simular
 def simular_orcamento(pedido: Simulacao, user: dict = Depends(get_current_user)):
     exigir_simulacao()
     try:
-        return simular(pedido,carregar_catalogo())
+        return simular(pedido,carregar_catalogo(),resolver_planificacao=lambda p: planificar_peca(p,user))
     except HTTPException:
         raise
     except ValueError as exc:
@@ -183,7 +185,7 @@ async def criar_rascunho(pedido: CriarRascunho, user: dict = Depends(get_current
     if os.getenv('AGENTE_IA_RASCUNHO_HABILITADO','').lower()!='true':
         raise HTTPException(503,'Criação de rascunho indisponível neste ambiente.')
     try:
-        return await criar(pedido,user['id'],carregar_catalogo)
+        return await criar(pedido,user['id'],carregar_catalogo,resolver_planificacao=lambda p: planificar_peca(p,user))
     except HTTPException:
         raise
     except ValueError as exc:
@@ -224,7 +226,7 @@ from .catalogo import ComparacaoFormatosRetangular, comparar_formatos_retangular
 def comparar_formatos_previa(pedido: ComparacaoFormatosRetangular, user: dict = Depends(get_current_user)):
     exigir_simulacao()
     try:
-        return comparar_formatos_retangulares(pedido, carregar_catalogo())
+        return comparar_formatos_retangulares(pedido, carregar_catalogo(), resolver_planificacao=lambda p: planificar_peca(p,user))
     except HTTPException:
         raise
     except ValueError as exc:
@@ -263,49 +265,9 @@ def comparar_formatos_previa_contorno(pedido: ComparacaoFormatosContorno, user: 
         raise HTTPException(503, 'Não foi possível comparar economicamente os formatos de contorno.') from None
 
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from typing import Iterable, Literal
-from app.calculo.planificacao import RecorteFuroBlank, TabelaDobra
-from .regras import GeometriaChapa, avaliar_blank
-
-MAX_CONDICOES_TABELA_INLINE = 5000
-
-
-class DobraParametrizada(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
-    angulo_dobra_graus: float | None = None
-    raio_interno_mm: float | None = None
-    evidencia: str = ''
-    direcao: Literal['cima', 'baixo'] | None = None
-    fator_k: float | None = None
-    ferramenta: str | None = None
-    evidencia_fator_k: str = ''
-
-
-class GeometriaPlanificacao(GeometriaChapa):
-    dobras: list[DobraParametrizada] = Field(default_factory=list)
-
-
-class PlanificacaoRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
-    geometria: GeometriaPlanificacao
-    espessura_mm: float = Field(gt=0, le=100)
-    material: str | None = Field(default=None, max_length=120)
-    ferramenta: str | None = Field(default=None, max_length=120)
-    tabela_dobra: TabelaDobra | None = None
-    usar_tabela_cadastrada: bool = True
-    cotagem_dobras_opostas_confirmada: bool = False
-    recortes_furos: list[RecorteFuroBlank] = Field(default_factory=list, max_length=50)
-
-    @field_validator('tabela_dobra')
-    @classmethod
-    def _limitar_tabela_inline(cls, v: TabelaDobra | None) -> TabelaDobra | None:
-        if v is not None and len(v.condicoes) > MAX_CONDICOES_TABELA_INLINE:
-            raise ValueError(
-                f'tabela_dobra inline aceita no máximo {MAX_CONDICOES_TABELA_INLINE} condições; '
-                'utilize o cadastro persistente para tabelas maiores.'
-            )
-        return v
+from typing import Iterable
+from app.calculo.planificacao import TabelaDobra
+from .regras import DobraParametrizada, GeometriaPlanificacao, PlanificacaoRequest, avaliar_blank
 
 
 def _precisa_tabela_dobra(g) -> bool:
@@ -353,7 +315,7 @@ def planificar_peca(pedido: PlanificacaoRequest, user: dict = Depends(get_curren
                 }
         else:
             tabela = TabelaDobra(condicoes=[])
-    return avaliar_blank(
+    resultado = avaliar_blank(
         pedido.geometria,
         pedido.espessura_mm,
         tabela_dobra=tabela,
@@ -362,3 +324,11 @@ def planificar_peca(pedido: PlanificacaoRequest, user: dict = Depends(get_curren
         cotagem_dobras_opostas_confirmada=pedido.cotagem_dobras_opostas_confirmada,
         recortes_furos=pedido.recortes_furos or None,
     )
+    if resultado.get('status') == 'conferir':
+        try:
+            dados = json.dumps({'pedido': pedido.model_dump(mode='json'), 'resultado': resultado},
+                               sort_keys=True, ensure_ascii=False, allow_nan=False)
+        except ValueError:
+            return {'status': 'pendente', 'motivo': 'Dimensões calculadas inválidas.'}
+        resultado['fingerprint_planificacao'] = hashlib.sha256(dados.encode()).hexdigest()
+    return resultado

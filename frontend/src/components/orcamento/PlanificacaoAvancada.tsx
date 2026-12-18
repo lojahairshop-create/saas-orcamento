@@ -20,6 +20,7 @@ import {
   MetodoDobra,
   ParametroDobra,
   PlanificacaoResultado,
+  PlanificacaoRequestPayload,
   TipoRecorteBlank,
 } from "@/types";
 import { formatarNumeroCalibrado } from "@/utils/parametrosDobra";
@@ -82,6 +83,8 @@ export default function PlanificacaoAvancada({
   const [busy, setBusy] = useState(false);
   const [erroLocal, setErroLocal] = useState<string | null>(null);
   const [calculado, setCalculado] = useState<PlanificacaoResultado | null>(null);
+  const [pedidoCalculado, setPedidoCalculado] = useState<PlanificacaoRequestPayload | null>(null);
+  const [recortesCompletos, setRecortesCompletos] = useState(false);
   const [confirmadoHumano, setConfirmadoHumano] = useState(false);
   const [mostrarRecortes, setMostrarRecortes] = useState(false);
 
@@ -115,6 +118,8 @@ export default function PlanificacaoAvancada({
   ) {
     setForm((prev) => updater(prev));
     setCalculado(null);
+    setPedidoCalculado(null);
+    setRecortesCompletos(false);
     setConfirmadoHumano(false);
     setErroLocal(null);
     onEditarNaoConfirmado?.(true);
@@ -198,6 +203,8 @@ export default function PlanificacaoAvancada({
   async function calcularPlanificacao() {
     setErroLocal(null);
     setCalculado(null);
+    setPedidoCalculado(null);
+    setRecortesCompletos(false);
     setConfirmadoHumano(false);
 
     const montado = montarPayloadPlanificacao(form);
@@ -206,10 +213,12 @@ export default function PlanificacaoAvancada({
       return;
     }
 
+    onEditarNaoConfirmado?.(true);
     setBusy(true);
     try {
       const res = await api.planificarPeca(montado.payload);
       setCalculado(res);
+      setPedidoCalculado(montado.payload);
     } catch (err: any) {
       setErroLocal(err?.message || "Não foi possível calcular a planificação.");
     } finally {
@@ -218,7 +227,7 @@ export default function PlanificacaoAvancada({
   }
 
   function confirmarNoOrcamento() {
-    if (!onConfirmar || !calculado || calculado.status !== "conferir" || !confirmadoHumano) {
+    if (!onConfirmar || !calculado || !pedidoCalculado?.material?.trim() || !calculado.fingerprint_planificacao || calculado.status !== "conferir" || !confirmadoHumano || (pedidoCalculado.recortes_furos.length > 0 && !recortesCompletos)) {
       return;
     }
     const espNum = Number(form.espessura_mm.trim().replace(",", "."));
@@ -227,6 +236,7 @@ export default function PlanificacaoAvancada({
       material: form.material.trim(),
       espessura_mm: espNum,
       confirmadoPorHumano: true,
+      comercial: { pedido: pedidoCalculado, recortes_completos: recortesCompletos, fingerprint_planificacao: calculado.fingerprint_planificacao, confirmado: true },
     });
     onEditarNaoConfirmado?.(false);
     setAberto(false);
@@ -235,6 +245,8 @@ export default function PlanificacaoAvancada({
   function restaurar() {
     setForm(criarEstadoPlanificacaoInicial(desenho));
     setCalculado(null);
+    setPedidoCalculado(null);
+    setRecortesCompletos(false);
     setConfirmadoHumano(false);
     setErroLocal(null);
     onEditarNaoConfirmado?.(false);
@@ -1233,9 +1245,16 @@ export default function PlanificacaoAvancada({
                           qualquer prévia comercial anterior.
                         </span>
                       </label>
+                      <label className="flex items-start gap-2 text-xs text-slate-800 cursor-pointer">
+                        <input type="checkbox" checked={recortesCompletos} onChange={e => setRecortesCompletos(e.target.checked)} />
+                        <span>{form.recortes.length > 0 ? "Conferi todos os furos e recortes internos no desenho; não há outros. Usar área líquida, perímetro e entradas calculados." : "Confirmei no desenho que não há furos ou recortes internos. Preencher automaticamente perímetro e uma entrada laser."}</span>
+                      </label>
+                      {!recortesCompletos && form.recortes.length === 0 && <p className="text-xs text-slate-600">Sem esta confirmação, o perímetro e as entradas continuam sujeitos à conferência manual na prévia comercial.</p>}
+                      {!pedidoCalculado?.material?.trim()&&<p className="text-xs text-amber-800">Informe e confira o material antes de aplicar ao orçamento.</p>}
+                      {!calculado.fingerprint_planificacao&&<p className="text-xs text-amber-800">Atualize a API de planificação e recalcule a revisão antes de aplicar.</p>}
                       <button
                         type="button"
-                        disabled={!confirmadoHumano}
+                        disabled={!confirmadoHumano || !pedidoCalculado?.material?.trim() || !calculado.fingerprint_planificacao || (form.recortes.length > 0 && !recortesCompletos)}
                         onClick={confirmarNoOrcamento}
                         className="rounded-lg bg-emerald-700 text-white px-4 py-2 text-xs font-semibold hover:bg-emerald-800 disabled:opacity-40 cursor-pointer"
                       >

@@ -1,9 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { ParametroDobra } from "@/types";
+import { ParametroDobra, PlanificacaoResultado, RevisaoPlanificacaoComercialPayload } from "@/types";
 import {
   aplicarRevisaoPlanificacaoNoItem,
   chaveIntegracaoSimulacao,
   criarEstadoPlanificacaoInicial,
+  cortePlanificadoConfirmado,
   detectarDobrasOpostas,
   diagnosticarCondicoesCadastradas,
   dobraVazia,
@@ -287,5 +288,42 @@ describe("planificacaoAgente", () => {
     const k1 = chaveIntegracaoSimulacao([liberado], 1);
     const k2 = chaveIntegracaoSimulacao([liberado], 2);
     expect(k1).not.toBe(k2);
+  });
+});
+
+describe("transferência de métricas para a prévia comercial", () => {
+  const form = criarEstadoPlanificacaoInicial();
+  form.modo = "cota_explicita";
+  form.material = "INOX A 304";
+  form.espessura_mm = "3";
+  form.largura_blank_mm = "100";
+  form.comprimento_blank_mm = "200";
+  form.evidencia_blank = "Blank cotado";
+  const montado = montarPayloadPlanificacao(form);
+  if ("error" in montado) throw new Error(montado.error);
+  const rev: RevisaoPlanificacaoComercialPayload = {
+    pedido: montado.payload, confirmado: true, recortes_completos: true,
+    fingerprint_planificacao: "a".repeat(64),
+  };
+  const blank: PlanificacaoResultado = {
+    status: "conferir", largura_mm: 100, comprimento_mm: 200,
+    fingerprint_planificacao: rev.fingerprint_planificacao,
+  };
+  it("não presume ausência de furos nem usa resultado sem identificação da revisão", () => {
+    expect(cortePlanificadoConfirmado(blank, undefined)).toBeNull();
+    expect(cortePlanificadoConfirmado(blank, {...rev, recortes_completos: false})).toBeNull();
+    expect(cortePlanificadoConfirmado({...blank, fingerprint_planificacao: "b".repeat(64)},rev)).toBeNull();
+    expect(cortePlanificadoConfirmado({...blank,status: "pendente"},rev)).toBeNull();
+  });
+  it("preenche perímetro externo e uma entrada somente quando ausência de recortes é confirmada", () => {
+    expect(cortePlanificadoConfirmado(blank,rev)).toEqual({perimetro:"600",entradas:"1"});
+  });
+  it("usa perímetro e entradas analíticos do servidor para recortes confirmados; bloqueia métricas ausentes", () => {
+    const comFuros: RevisaoPlanificacaoComercialPayload = {...rev,pedido:{...rev.pedido,
+      recortes_furos:[{tipo:"furo_circular",quantidade:2,diametro_mm:10,evidencia:"2x Ø10"}]}};
+    expect(cortePlanificadoConfirmado(blank,comFuros)).toBeNull();
+    expect(cortePlanificadoConfirmado({...blank,perimetro_blank_mm:662.8319,entradas_laser:3},comFuros))
+      .toEqual({perimetro:"662.8319",entradas:"3"});
+    expect(cortePlanificadoConfirmado({...blank,perimetro_blank_mm:662.8319,entradas_laser:10001},comFuros)).toBeNull();
   });
 });

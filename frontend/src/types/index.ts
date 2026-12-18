@@ -229,6 +229,13 @@ export interface PlanificacaoRequestPayload {
   recortes_furos: RecorteFuroBlankInput[];
 }
 
+export interface RevisaoPlanificacaoComercialPayload {
+  pedido: PlanificacaoRequestPayload;
+  recortes_completos: boolean;
+  fingerprint_planificacao: string;
+  confirmado: true;
+}
+
 export interface DobraResolvida {
   indice: number;
   angulo_dobra_graus: number;
@@ -246,6 +253,7 @@ export interface DobraResolvida {
 }
 
 export interface PlanificacaoResultado {
+  fingerprint_planificacao?: string;
   status: "conferir" | "pendente" | string;
   motivo?: string;
   origem?: string;
