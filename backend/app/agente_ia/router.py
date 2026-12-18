@@ -174,3 +174,21 @@ async def criar_rascunho(pedido: CriarRascunho, user: dict = Depends(get_current
         raise HTTPException(422,str(exc)) from None
     except Exception:
         raise HTTPException(503,'Não foi possível confirmar a criação. Repita com a mesma solicitação.') from None
+
+
+from .contorno_comercial import SimulacaoContorno, simular_contorno
+
+
+@router.post('/simular-contorno')
+def simular_previa_contorno(pedido: SimulacaoContorno, user: dict = Depends(get_current_user)):
+    exigir_simulacao()
+    if os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true':
+        raise HTTPException(503,'Prévia geométrica indisponível.')
+    try:
+        return simular_contorno(pedido,carregar_catalogo())
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    except Exception:
+        raise HTTPException(503,'Não foi possível calcular a prévia de contornos.') from None

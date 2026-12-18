@@ -1,14 +1,15 @@
 "use client";
-import {useEffect,useState,useRef,type PointerEvent} from "react";
+import {useEffect,useState,useRef,useMemo,type PointerEvent} from "react";
 import {api} from "@/lib/api";
 import NestingViewerAdapter from "./NestingViewerAdapter";
+import SimulacaoAgente,{type ItemSimulacaoAgente,type ArranjoComercial} from "@/components/orcamento/SimulacaoAgente";
 import type {CanonicalNestingDocument} from "@/types/nestingCanonical";
 
 type XY=[number,number];
 type Contorno={filename:string;outer:XY[];holes:XY[][];largura:number;comprimento:number;area_liquida_mm2:number;tolerancia_mm:number;origem?:string;pagina?:number;divergencia_cotas_mm?:number;perimetro?:number;num_entradas?:number};
 type Linha=Contorno&{id:string;quantidade:number};
 type Geometria={id:string;outer:XY[];holes:XY[][];bounds:[number,number,number,number];source_metadata:{codigo:string}};
-type Pos={part_id:string;x:number;y:number;rotation:number};
+type Pos={part_id:string;x:number;y:number;rotation:number;mirror_x?:boolean;mirror_y?:boolean};
 type Cenario={formato:XY;chapas:{id:string;dimensao:XY;placements:Pos[];aproveitamento_percentual:number}[];completo:boolean;faltantes:string[];quantidade_chapas:number;area_comprada_mm2:number;aproveitamento_percentual:number};
 type Resultado={resultado:{melhor_indice:number;cenarios:Cenario[];completo:boolean;criterio:string};geometrias:Geometria[]};
 type Formato={id:string;largura:number;comprimento:number};
@@ -64,6 +65,17 @@ export default function ImportarContornos(){
     finally{lock.current=false;setBusy(false)}
   }
   const c=resultado?.resultado.cenarios[cenario];
+  const itensComerciais=useMemo<ItemSimulacaoAgente[]>(()=>linhas.map(l=>({
+    codigo:l.id,quantidade:l.quantidade,status:"revisar_extracao",arquivo:l.filename,
+    blank:{status:"conferir",largura_mm:l.largura,comprimento_mm:l.comprimento,origem:l.origem},
+    desenho:{material:null,espessura_mm:null,largura_mm:l.largura,comprimento_mm:l.comprimento,descricao:l.filename}
+  })),[linhas]);
+  const formatoComercial=c&&formatos.find(f=>selecionados.includes(f.id)&&f.largura===c.formato[0]&&f.comprimento===c.formato[1]);
+  const arranjoComercial:ArranjoComercial|undefined=c?.completo&&formatoComercial?{
+    chapa_id:formatoComercial.id,formato:c.formato,gap:Number(gap)+.1,
+    rotacoes:rotacao==="livre"?null:rotacao==="180"?[0,180]:[0],itens:linhas,
+    chapas:c.chapas.map(ch=>({placements:ch.placements.map(p=>({part_id:p.part_id,x:p.x,y:p.y,rotation:p.rotation,mirror_x:p.mirror_x??false,mirror_y:p.mirror_y??false}))}))
+  }:undefined;
   const doc:CanonicalNestingDocument={sheets:(c?.chapas||[]).map(ch=>({id:ch.id,width:ch.dimensao[0],height:ch.dimensao[1],utilization:ch.aproveitamento_percentual,placements:ch.placements.map(p=>{
     const g=resultado!.geometrias.find(g=>g.id===p.part_id)!;
     const nome=linhas.find(l=>l.id===g.source_metadata.codigo)?.filename||g.id;
@@ -89,7 +101,9 @@ export default function ImportarContornos(){
       <div className="flex flex-wrap gap-2">{resultado.resultado.cenarios.map((s,i)=><button type="button" key={i} onClick={()=>setCenario(i)} className={"rounded-lg border p-3 text-left text-sm "+(i===cenario?"border-teal-600 bg-teal-50":"")}><strong>{s.formato.join(" × ")} mm</strong><p>{s.quantidade_chapas} chapas · {s.aproveitamento_percentual.toFixed(1)}%</p><p>{(s.area_comprada_mm2/1e6).toFixed(3)} m² · {s.completo?"Completo":s.faltantes.length+" faltantes"}</p>{i===resultado.resultado.melhor_indice&&s.completo&&<p className="text-teal-800">Menor área comprada</p>}</button>)}</div>
       {c?.chapas.length? <NestingViewerAdapter key={cenario} nesting={[]} contornos={doc} isPreviewMode readOnly/>:null}
       {c&&!c.completo&&<p className="text-sm text-amber-800">Peças não posicionadas: {c.faltantes.length}. Não utilizar como orçamento ou arranjo final.</p>}
-      <p className="text-xs text-slate-500">Prévia geométrica; ainda não libera fabricação, não gera CNC e não altera preços ou estoque.</p>
+      {process.env.NEXT_PUBLIC_AGENTE_IA_HABILITADO==="true"&&process.env.NEXT_PUBLIC_AGENTE_IA_SIMULACAO_HABILITADA==="true"&&arranjoComercial&&
+        <SimulacaoAgente key={cenario+":"+arranjoComercial.chapa_id} itens={itensComerciais} arranjo={arranjoComercial}/>}
+      <p className="text-xs text-slate-500">Prévia de homologação; não libera fabricação, não gera CNC e não altera orçamentos ou estoque.</p>
     </div>}
   </section>
 }
