@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "vitest run"
   },
   "dependencies": {
     "@tailwindcss/postcss": "^4.1.8",
@@ -26,5 +27,8 @@
     "typescript": "^5.0.0",
     "use-image": "^1.1.4",
     "zustand": "^5.0.15"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
   }
 }

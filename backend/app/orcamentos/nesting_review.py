@@ -8,6 +8,7 @@ from collections import Counter
 from fastapi import HTTPException
 from app.calculo.engine import CalculoEngine, calcular_custo_mp
 from app.calculo.nesting_engine import Nesting2DEngine
+from app.calculo.cobranca_inteligente import avaliar_chapa
 
 
 def calculate_review(items, config, mode, layout=None):
@@ -17,12 +18,25 @@ def calculate_review(items, config, mode, layout=None):
         item['chapa_arranjada'] = False
         item.pop('custo_mp_override', None)
     groups = {}
+    def group_key(item):
+        base = (item['material'], item['espessura'], item['chapa_l'], item['chapa_c'], item['preco_kg'], item.get('beneficiamento', False))
+        if mode == 'inteligente':
+            return base + (item.get('tipo_material'), item.get('origem_material') or 'chapa_inteira')
+        return base
     for i, item in enumerate(items):
         item['chapa_l'] = float(item.get('chapa_l') or 1200)
         item['chapa_c'] = float(item.get('chapa_c') or 2400)
         item['largura'] = float(item.get('largura') or 0)
         item['comprimento'] = float(item.get('comprimento') or 0)
-        key = (item['material'], item['espessura'], item['chapa_l'], item['chapa_c'], item['preco_kg'], item.get('beneficiamento', False))
+        if mode == 'inteligente':
+            origem = item.get('origem_material') or 'chapa_inteira'
+            if origem not in ('chapa_inteira', 'cliente'):
+                raise HTTPException(422, 'Cobrança inteligente inicial aceita chapa nova ou material do cliente; retalhos de estoque exigem revisão.')
+            if any(not math.isfinite(float(item[k])) or float(item[k]) <= 0 for k in ('espessura','largura','comprimento','chapa_l','chapa_c','quantidade')):
+                raise HTTPException(422, 'Dimensões, espessura e quantidade válidas são obrigatórias.')
+            if not item.get('beneficiamento') and origem != 'cliente' and (not math.isfinite(float(item['preco_kg'])) or item['preco_kg'] <= 0):
+                raise HTTPException(422, 'Informe o preço de aquisição do material.')
+        key = group_key(item)
         groups.setdefault(key, []).append(i)
     bins = copy.deepcopy(layout) if layout is not None else []
     missing = []
@@ -61,7 +75,7 @@ def calculate_review(items, config, mode, layout=None):
             ids.append(idx)
             counts[idx] += 1
         first = items[ids[0]]
-        key = (first['material'], first['espessura'], first['chapa_l'], first['chapa_c'], first['preco_kg'], first.get('beneficiamento', False))
+        key = group_key(first)
         if any(i not in groups[key] for i in ids) or list(dim) != [key[2], key[3]]:
             raise HTTPException(422, 'A chapa não corresponde ao material, espessura ou dimensão das peças.')
         for i, p in enumerate(placements):
@@ -71,9 +85,26 @@ def calculate_review(items, config, mode, layout=None):
         occupied_w = max(p['x']+p['w'] for p in placements)-min(p['x'] for p in placements)
         occupied_h = max(p['y']+p['h'] for p in placements)-min(p['y'] for p in placements)
         w, h = dim if mode == 'chapa_inteira' else (occupied_w, occupied_h)
+        analise = None
+        area_cobrada = w*h
+        material_cliente = bool(first.get('beneficiamento'))
+        if mode == 'inteligente':
+            try:
+                analise = avaliar_chapa(dim, placements)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+            area_cobrada = analise['area_cobrada_mm2']
+            material_cliente = material_cliente or first.get('origem_material') == 'cliente'
+            if material_cliente:
+                analise = {**analise, 'decisao':'material_cliente', 'area_cobrada_mm2':0.0,
+                           'percentual_cobrado':0.0, 'area_credito_mm2':0.0, 'retalhos_candidatos':[],
+                           'motivo':'Matéria-prima fornecida pelo cliente; cobrar somente serviços.'}
+                area_cobrada = 0.0
         # Same density, material cost and area allocation used by the existing engine.
-        weight = first['espessura'] * w * h * engine.get_densidade(first['material']) / 1_000_000
-        cost = 0 if first.get('beneficiamento') else calcular_custo_mp(weight, first['preco_kg'], config['ipi_rate'])
+        weight = first['espessura'] * area_cobrada * engine.get_densidade(first['material']) / 1_000_000
+        cost = 0 if material_cliente else calcular_custo_mp(weight, first['preco_kg'], config['ipi_rate'])
+        if analise is not None:
+            analise['custo_mp_chapa'] = cost
         area = sum(p['w']*p['h'] for p in placements)
         for p in placements:
             costs[p['id']] += cost * p['w']*p['h']/area
@@ -81,6 +112,8 @@ def calculate_review(items, config, mode, layout=None):
         sheet.clear()
         sheet.update(id=f'review-{n}', tipo='chapa_nova', dimensao=list(dim), material=first['material'], espessura=first['espessura'], modo_cobranca=mode, largura_ocupada=occupied_w, comprimento_ocupado=occupied_h,
                      nesting_result=dict(pecas_posicionadas=placements, aproveitamento_percentual=100*area/(dim[0]*dim[1])))
+        if analise is not None:
+            sheet['analise_cobranca'] = analise
     complete = all(counts[i] == it['quantidade'] for i, it in enumerate(items))
     if missing and not bins:
         result = {'bins_utilizados': [], 'pecas_nao_suportadas': missing, 'completo': False}
@@ -89,6 +122,8 @@ def calculate_review(items, config, mode, layout=None):
         raise HTTPException(422, 'O arranjo contém peças duplicadas.')
     if layout is not None and not complete:
         raise HTTPException(422, 'Arranjo incompleto: posicione todas as peças antes de confirmar.')
+    if mode == 'inteligente' and not complete:
+        return {'bins_utilizados': bins, 'pecas_nao_suportadas': missing, 'completo': False}
     if mode != 'individual':
         for i, item in enumerate(items):
             item['custo_mp_override'] = costs[i]

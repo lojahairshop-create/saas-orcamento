@@ -169,11 +169,11 @@ class ApiClient {
     return this.handleResponse<Orcamento>(res);
   }
 
-  async updateStatus(id: string, status: string): Promise<Orcamento> {
+  async updateStatus(id: string, status: string, prazoOp?: string): Promise<Orcamento> {
     const res = await fetch(`${API_BASE_URL}/orcamentos/${id}/status`, {
       method: "PATCH",
       headers: this.getHeaders(),
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ status, ...(prazoOp ? { prazo_op: prazoOp } : {}) }),
     });
     return this.handleResponse<Orcamento>(res);
   }

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
+import ImportarContornos from "@/components/nesting/ImportarContornos";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -780,6 +781,7 @@ export default function ArranjoChapasPage() {
           </div>
         </div>
 
+        {process.env.NEXT_PUBLIC_TRUE_SHAPE_PREVIEW_HABILITADO==="true" && <ImportarContornos/>}
         {/* Section 1: Orçamentos & Materiais Selector */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Coluna Esquerda: Filtros e Seleção */}

@@ -1,0 +1,12 @@
+# True Shape — revisão do núcleo existente
+
+Um único motor StrategyBNfp, sem criar outro algoritmo paralelo. Pesquisa em todos os quadrantes, orientações de 15° e alinhamentos de arestas (até 96 ângulos), três ordens de peças dentro de orçamento de tempo. NFP via triangulação restrita Shapely >=2.1; candidatos dentro de miolos e colisões checadas por contornos reais, folga e bordas. Não espelha automaticamente. Utilização por área líquida. O resultado é heurístico, não prova ótimo global; não é programa CNC.
+
+O adaptador legado só suporta retângulos e flag de rotação, por isso continua explicitamente retangular, sem ângulos arbitrários; a prévia canônica recebe polígonos já validados. Não remover modos comerciais antigos antes de homologar DXF, visualização, alocação multi-chapa, rateio, retalhos e OP. Verificar restrições de sentido de laminação, acabamento, corte interno antes do externo, microjuntas e tolerância de curvas. Não liberar fabricação com a prévia.
+
+Testes isolados: pytest tests/test_true_shape_otimizacao.py. Executar build, regressão e casos reais antes de substituição.
+
+## Comparação de formatos e DXF
+O endpoint de prévia canônica agora compara até quatro formatos alternativos em um único processo isolado com orçamento de tempo compartilhado. Cada cenário usa um formato homogêneo em várias chapas e valida todas as colocações. Soluções incompletas não são consideradas melhores que completas. A menor área comprada é proxy de custo somente quando preço/kg, material e espessura são iguais; não mistura formatos, não consulta estoque nem garante ótimo global. Limite: 60 peças e 3.000 vértices expandidos. A importação DXF estrita reaproveita DXFProcessor e o endpoint existente, com contorno=true, e exige uma peça por arquivo, contornos fechados e unidades em mm. Curvas discretizadas a tolerância nominal de 0,05 mm; não produz programa CNC. Entidades não suportadas, unidades diferentes e ilhas ambíguas são rejeitadas. Não substitui o fluxo legado até homologação.
+
+Interface de homologação incorporada à página existente Arranjo de Chapas: NEXT_PUBLIC_TRUE_SHAPE_PREVIEW_HABILITADO=true e TRUE_SHAPE_PREVIEW_HABILITADO=true no backend. Usa formatos cadastrados, confirmação de lote homogêneo e restrições de rotação. Visualização via adaptador existente e SVG com fill-rule evenodd, transformações de rotação e coordenadas CAD. Sem edição/baixa de estoque na prévia. Próxima etapa: integrar itens persistidos, custos e estoque, depois substituir fluxo legado.

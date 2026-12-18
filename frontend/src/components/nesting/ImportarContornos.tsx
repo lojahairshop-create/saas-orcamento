@@ -1,0 +1,217 @@
+"use client";
+import {useEffect,useState,useRef,useMemo,type PointerEvent} from "react";
+import {api} from "@/lib/api";
+import NestingViewerAdapter from "./NestingViewerAdapter";
+import SimulacaoAgente,{type ItemSimulacaoAgente,type ArranjoComercial} from "@/components/orcamento/SimulacaoAgente";
+import type {CanonicalNestingDocument} from "@/types/nestingCanonical";
+
+type XY=[number,number];
+type Contorno={filename:string;outer:XY[];holes:XY[][];largura:number;comprimento:number;area_liquida_mm2:number;tolerancia_mm:number;origem?:string;pagina?:number;divergencia_cotas_mm?:number;perimetro?:number;num_entradas?:number};
+type Linha=Contorno&{id:string;quantidade:number};
+type Geometria={id:string;outer:XY[];holes:XY[][];bounds:[number,number,number,number];source_metadata:{codigo:string}};
+type Pos={part_id:string;x:number;y:number;rotation:number;mirror_x?:boolean;mirror_y?:boolean};
+type Cenario={formato:XY;chapas:{id:string;dimensao:XY;placements:Pos[];aproveitamento_percentual:number}[];completo:boolean;faltantes:string[];quantidade_chapas:number;area_comprada_mm2:number;aproveitamento_percentual:number};
+type Resultado={resultado:{melhor_indice:number;cenarios:Cenario[];completo:boolean;criterio:string};geometrias:Geometria[]};
+type Formato={id:string;largura:number;comprimento:number};
+const base=process.env.NEXT_PUBLIC_API_URL||"http://localhost:8000";
+async function request<T>(path:string,body:FormData|string):Promise<T>{
+  const token=localStorage.getItem("token");
+  if(!token)throw new Error("Sessão expirada.");
+  const res=await fetch(base+"/engenharia/"+path,{method:"POST",headers:{Authorization:"Bearer "+token,...(typeof body==="string"?{"Content-Type":"application/json"}:{})},body,signal:AbortSignal.timeout(90000)});
+  const data=await res.json();
+  if(!res.ok)throw new Error(typeof data.detail==="string"?data.detail:"Dados inválidos.");
+  return data as T;
+}
+export default function ImportarContornos(){
+  const [linhas,setLinhas]=useState<Linha[]>([]);
+  const [formatos,setFormatos]=useState<Formato[]>([]);
+  const [selecionados,setSelecionados]=useState<string[]>([]);
+  const [gap,setGap]=useState("5");
+  const [rotacao,setRotacao]=useState("livre");
+  const [mm,setMm]=useState(false),[homogeneo,setHomogeneo]=useState(false);
+  const [busy,setBusy]=useState(false),[erro,setErro]=useState("");
+  const [resultado,setResultado]=useState<Resultado|null>(null);
+  const [cenario,setCenario]=useState(0);
+  const lock=useRef(false);
+  useEffect(()=>{let ativo=true;api.getMedidasChapas().then(r=>{if(ativo)setFormatos(r.map(f=>({id:String(f.id),largura:Number(f.largura),comprimento:Number(f.comprimento)})))}).catch(()=>{if(ativo)setErro("Não foi possível carregar os formatos cadastrados.")});return()=>{ativo=false}},[]);
+  function invalidar(){setResultado(null)}
+  async function importar(arquivos:File[]){
+    if(lock.current||!arquivos.length)return;
+    if(arquivos.length+linhas.length>20){setErro("Até 20 desenhos por lote de prévia.");return}
+    lock.current=true;setBusy(true);setErro("");invalidar();setHomogeneo(false);
+    try{
+      const novas:Linha[]=[];
+      for(const f of arquivos){
+        if(f.size>2*1024*1024||!f.name.toLowerCase().endsWith(".dxf"))throw new Error(f.name+": envie DXF de até 2 MiB.");
+        const form=new FormData();form.append("file",f);
+        const c=await request<Contorno>("processar-dxf?contorno=true&confirmar_mm="+mm,form);
+        novas.push({...c,id:crypto.randomUUID(),quantidade:1});
+      }
+      setLinhas(l=>[...l,...novas]);
+    }catch(e){setErro(e instanceof Error?e.message:"Falha na leitura do DXF.")}
+    finally{lock.current=false;setBusy(false)}
+  }
+  const qtd=linhas.reduce((s,l)=>s+l.quantidade,0);
+  const vertices=linhas.reduce((s,l)=>s+l.quantidade*(l.outer.length+l.holes.reduce((n,h)=>n+h.length,0)),0);
+  const valido=homogeneo&&linhas.length>0&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0)&&qtd<=60&&vertices<=3000&&selecionados.length>0&&selecionados.length<=4&&gap.trim()!==""&&Number.isFinite(Number(gap))&&Number(gap)>=0&&Number(gap)<=99.9;
+  async function otimizar(){
+    if(!valido||lock.current)return;
+    lock.current=true;setBusy(true);setErro("");invalidar();
+    try{
+      const fs=formatos.filter(f=>selecionados.includes(f.id)).map(f=>[f.largura,f.comprimento]);
+      const r=await request<Resultado>("nesting-contorno",JSON.stringify({itens:linhas.map(l=>({id:l.id,outer:l.outer,holes:l.holes,quantidade:l.quantidade})),chapa_l:fs[0][0],chapa_c:fs[0][1],formatos:fs,gap:Number(gap)+0.1,tolerancia_mm:.05,rotacoes:rotacao==="livre"?null:rotacao==="180"?[0,180]:[0]}));
+      setResultado(r);setCenario(r.resultado.melhor_indice);
+    }catch(e){setErro(e instanceof Error?e.message:"Falha na otimização.")}
+    finally{lock.current=false;setBusy(false)}
+  }
+  const c=resultado?.resultado.cenarios[cenario];
+  const itensComerciais=useMemo<ItemSimulacaoAgente[]>(()=>linhas.map(l=>({
+    codigo:l.id,quantidade:l.quantidade,status:"revisar_extracao",arquivo:l.filename,
+    blank:{status:"conferir",largura_mm:l.largura,comprimento_mm:l.comprimento,origem:l.origem},
+    desenho:{material:null,espessura_mm:null,largura_mm:l.largura,comprimento_mm:l.comprimento,descricao:l.filename}
+  })),[linhas]);
+  const formatoComercial=c&&formatos.find(f=>selecionados.includes(f.id)&&f.largura===c.formato[0]&&f.comprimento===c.formato[1]);
+  const arranjoComercial:ArranjoComercial|undefined=c?.completo&&formatoComercial?{
+    chapa_id:formatoComercial.id,formato:c.formato,gap:Number(gap)+.1,
+    rotacoes:rotacao==="livre"?null:rotacao==="180"?[0,180]:[0],itens:linhas,
+    chapas:c.chapas.map(ch=>({placements:ch.placements.map(p=>({part_id:p.part_id,x:p.x,y:p.y,rotation:p.rotation,mirror_x:p.mirror_x??false,mirror_y:p.mirror_y??false}))}))
+  }:undefined;
+  const doc:CanonicalNestingDocument={sheets:(c?.chapas||[]).map(ch=>({id:ch.id,width:ch.dimensao[0],height:ch.dimensao[1],utilization:ch.aproveitamento_percentual,placements:ch.placements.map(p=>{
+    const g=resultado!.geometrias.find(g=>g.id===p.part_id)!;
+    const nome=linhas.find(l=>l.id===g.source_metadata.codigo)?.filename||g.id;
+    return {id:p.part_id,name:nome,x:p.x,y:p.y,rotation:p.rotation,width:g.bounds[2]-g.bounds[0],height:g.bounds[3]-g.bounds[1],polygon:{points:g.outer.flat(),holes:g.holes.map(h=>h.flat()),closed:true}};
+  })}))};
+  return <section className="rounded-xl border bg-white p-4 space-y-4">
+    <header><h2 className="font-semibold text-slate-900">Arranjo por contorno real</h2><p className="text-xs text-slate-500">Prévia de homologação · DXF ou PDF vetorial planificado · contornos fechados · sem baixa de estoque.</p></header>
+    <fieldset disabled={busy} className="space-y-3">
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mm} onChange={e=>setMm(e.target.checked)}/>Confirmo milímetros quando o DXF não informa unidade.</label>
+      <label className="block rounded-lg border border-dashed p-3 text-sm">Adicionar desenhos DXF<input type="file" accept=".dxf" multiple className="block mt-2 max-w-full" onChange={e=>{const fs=Array.from(e.target.files||[]);e.target.value="";importar(fs)}}/></label>
+      <ImportarPdf onBusy={v=>{lock.current=v;setBusy(v)}} onAdicionar={c=>{setLinhas(a=>[...a,{...c,id:crypto.randomUUID(),quantidade:1}]);setHomogeneo(false);invalidar()}} limite={linhas.length>=20}/>
+      {linhas.map(l=><div key={l.id} className="flex flex-wrap gap-3 items-center border-b pb-2 text-sm"><div className="flex-1 min-w-40"><strong>{l.filename}</strong><p className="text-xs text-slate-500">{l.largura.toFixed(2)} × {l.comprimento.toFixed(2)} mm · {l.holes.length} recortes internos</p>{l.origem==="pdf_vetorial_calibrado"&&<p className="text-xs text-teal-800">PDF calibrado · divergência das cotas {l.divergencia_cotas_mm?.toFixed(3)} mm · perímetro {l.perimetro?.toFixed(2)} mm</p>}</div><label className="text-xs">Qtd.<input type="number" min="1" max="60" step="1" value={l.quantidade||""} className="block border rounded p-1 w-20" onChange={e=>{setLinhas(a=>a.map(i=>i.id===l.id?{...i,quantidade:Number(e.target.value)}:i));invalidar()}}/></label><button type="button" className="text-xs text-red-700" onClick={()=>{setLinhas(a=>a.filter(i=>i.id!==l.id));invalidar()}}>Remover</button></div>)}
+      <p className="text-xs text-slate-500">{qtd} peças · {vertices} vértices expandidos (limites: 60 e 3.000).</p>
+      <div><p className="text-sm font-medium">Formatos comerciais (até 4)</p><div className="flex flex-wrap gap-2 mt-2">{formatos.map(f=><label key={f.id} className="flex gap-1 rounded border px-2 py-1 text-sm"><input type="checkbox" checked={selecionados.includes(f.id)} disabled={selecionados.length>=4&&!selecionados.includes(f.id)} onChange={e=>{setSelecionados(a=>e.target.checked?[...a,f.id]:a.filter(i=>i!==f.id));invalidar()}}/>{f.largura} × {f.comprimento}</label>)}</div></div>
+      <div className="grid sm:grid-cols-2 gap-3"><label className="text-sm">Folga (mm)<input className="block border rounded p-2 w-full" type="number" min="0" max="99.9" step=".1" value={gap} onChange={e=>{setGap(e.target.value);invalidar()}}/></label><label className="text-sm">Rotação permitida<select className="block border rounded p-2 w-full" value={rotacao} onChange={e=>{setRotacao(e.target.value);invalidar()}}><option value="livre">Livre — sem restrição de sentido</option><option value="180">0° e 180° — direção preservada</option><option value="0">Sem rotação</option></select></label></div>
+      <p className="text-xs text-slate-500">Aproximação de curvas: tolerância nominal 0,05 mm; folga adicional de 0,1 mm. Confirme as restrições de fabricação.</p>
+      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={homogeneo} onChange={e=>{setHomogeneo(e.target.checked);invalidar()}}/>Confirmo mesmo material, liga, espessura e preço/kg entre formatos e peças; contornos representam blanks para corte.</label>
+      <button type="button" disabled={!valido||busy} onClick={otimizar} className="rounded-lg bg-teal-700 text-white px-4 py-2 text-sm disabled:opacity-40">{busy?"Processando…":"Comparar arranjos"}</button>
+    </fieldset>
+    {erro&&<p role="alert" className="text-sm text-red-700">{erro}</p>}
+    {resultado&&<div className="space-y-3 border-t pt-3">
+      <p className="text-sm font-medium">{resultado.resultado.completo?"Melhor cenário completo encontrado":"Nenhuma solução completa no limite de busca"}</p><p className="text-xs text-slate-500">{resultado.resultado.criterio}</p>
+      <div className="flex flex-wrap gap-2">{resultado.resultado.cenarios.map((s,i)=><button type="button" key={i} onClick={()=>setCenario(i)} className={"rounded-lg border p-3 text-left text-sm "+(i===cenario?"border-teal-600 bg-teal-50":"")}><strong>{s.formato.join(" × ")} mm</strong><p>{s.quantidade_chapas} chapas · {s.aproveitamento_percentual.toFixed(1)}%</p><p>{(s.area_comprada_mm2/1e6).toFixed(3)} m² · {s.completo?"Completo":s.faltantes.length+" faltantes"}</p>{i===resultado.resultado.melhor_indice&&s.completo&&<p className="text-teal-800">Menor área comprada</p>}</button>)}</div>
+      {c?.chapas.length? <NestingViewerAdapter key={cenario} nesting={[]} contornos={doc} isPreviewMode readOnly/>:null}
+      {c&&!c.completo&&<p className="text-sm text-amber-800">Peças não posicionadas: {c.faltantes.length}. Não utilizar como orçamento ou arranjo final.</p>}
+      {process.env.NEXT_PUBLIC_AGENTE_IA_HABILITADO==="true"&&process.env.NEXT_PUBLIC_AGENTE_IA_SIMULACAO_HABILITADA==="true"&&arranjoComercial&&
+        <SimulacaoAgente key={cenario+":"+arranjoComercial.chapa_id} itens={itensComerciais} arranjo={arranjoComercial}/>}
+      <p className="text-xs text-slate-500">Prévia de homologação; não libera fabricação, não gera CNC e não altera orçamentos ou estoque.</p>
+    </div>}
+  </section>
+}
+
+type VetorPDF={id:string;d:string;bounds:[number,number,number,number]};
+type PreviaPDF={pagina:number;paginas:number;largura_pt:number;altura_pt:number;sha256:string;imagem_png:string;paths:VetorPDF[]};
+type Area={inicio:XY;fim:XY};
+
+function ImportarPdf({onAdicionar,limite,onBusy}:{onAdicionar:(c:Contorno)=>void;limite:boolean;onBusy:(v:boolean)=>void}){
+  const [arquivo,setArquivo]=useState<File|null>(null);
+  const [previa,setPrevia]=useState<PreviaPDF|null>(null);
+  const [pagina,setPagina]=useState("1");
+  const [ids,setIds]=useState<string[]>([]);
+  const [largura,setLargura]=useState(""),[altura,setAltura]=useState("");
+  const [confirmado,setConfirmado]=useState(false);
+  const [modo,setModo]=useState<"traço"|"área">("área");
+  const [zoom,setZoom]=useState(100);
+  const [area,setArea]=useState<Area|null>(null);
+  const arrasto=useRef<XY|null>(null);
+  const [busy,setBusy]=useState(false),[erro,setErro]=useState("");
+  const [adicionado,setAdicionado]=useState("");
+  const lock=useRef(false);
+  const selectedSet=new Set(ids);
+  async function carregar(f:File,n:number){
+    if(lock.current)return;
+    lock.current=true;setBusy(true);onBusy(true);setErro("");setPrevia(null);setIds([]);setConfirmado(false);setAdicionado("");
+    setLargura("");setAltura("");setArea(null);arrasto.current=null;
+    try{
+      if(f.size>8*1024*1024||!f.name.toLowerCase().endsWith(".pdf"))throw new Error("Envie um PDF de até 8 MiB.");
+      const form=new FormData();form.append("file",f);form.append("pagina",String(n));
+      const p=await request<PreviaPDF>("pdf-previa",form);
+      setPrevia(p);setPagina(String(p.pagina));
+    }catch(e){setErro(e instanceof Error?e.message:"Falha ao ler o PDF.")}
+    finally{setBusy(false);lock.current=false;onBusy(false)}
+  }
+  function selecionar(next:string[]){setIds(next);setConfirmado(false);setAdicionado("")}
+  function ponto(e:PointerEvent<SVGSVGElement>):XY{
+    const r=e.currentTarget.getBoundingClientRect();
+    return [Math.max(0,Math.min(previa!.largura_pt,(e.clientX-r.left)*previa!.largura_pt/r.width)),
+            Math.max(0,Math.min(previa!.altura_pt,(e.clientY-r.top)*previa!.altura_pt/r.height))];
+  }
+  function iniciar(e:PointerEvent<SVGSVGElement>){
+    if(modo!=="área"||busy)return;
+    const p=ponto(e);arrasto.current=p;setArea({inicio:p,fim:p});e.currentTarget.setPointerCapture(e.pointerId);
+  }
+  function mover(e:PointerEvent<SVGSVGElement>){
+    if(arrasto.current)setArea({inicio:arrasto.current,fim:ponto(e)});
+  }
+  function terminar(e:PointerEvent<SVGSVGElement>){
+    const inicio=arrasto.current;
+    if(!inicio||!previa)return;
+    const fim=ponto(e);
+    const [x,y,X,Y]=[Math.min(inicio[0],fim[0]),Math.min(inicio[1],fim[1]),Math.max(inicio[0],fim[0]),Math.max(inicio[1],fim[1])];
+    const contidos=previa.paths.filter(v=>v.bounds[0]>=x&&v.bounds[1]>=y&&v.bounds[2]<=X&&v.bounds[3]<=Y).map(v=>v.id);
+    if(X-x>0.5&&Y-y>0.5)selecionar([...new Set([...ids,...contidos])]);
+    arrasto.current=null;setArea(null);
+  }
+  const valido=!!arquivo&&!!previa&&ids.length>0&&confirmado&&[largura,altura].every(v=>v.trim()!==""&&Number.isFinite(Number(v))&&Number(v)>0&&Number(v)<=20000)&&!limite;
+  async function converter(){
+    if(!valido||!arquivo||!previa||lock.current)return;
+    lock.current=true;setBusy(true);onBusy(true);setErro("");setAdicionado("");
+    try{
+      const form=new FormData();form.append("file",arquivo);form.append("pagina",String(previa.pagina));
+      form.append("selecionados",JSON.stringify(ids));form.append("sha256",previa.sha256);
+      form.append("largura_mm",largura);form.append("comprimento_mm",altura);form.append("confirmar_blank","true");
+      const c=await request<Contorno>("processar-pdf",form);
+      onAdicionar(c);setAdicionado(c.filename+" adicionado ao lote.");setConfirmado(false);
+    }catch(e){setErro(e instanceof Error?e.message:"Falha na conversão do contorno.")}
+    finally{setBusy(false);lock.current=false;onBusy(false)}
+  }
+  return <details className="rounded-xl border p-3">
+    <summary className="cursor-pointer font-medium text-sm">Adicionar peça planificada de PDF</summary>
+    <fieldset disabled={busy||limite} className="mt-3 space-y-3">
+      <p className="text-xs text-slate-500">Escolha a página e selecione somente os traços de corte, inclusive todos os furos. Não selecione cotas, dobras, eixos, vista dobrada ou moldura. O PDF não é enviado a um provedor de IA.</p>
+      <label className="block text-sm">PDF vetorial<input type="file" accept=".pdf,application/pdf" className="block mt-1 max-w-full" onChange={e=>{const f=e.target.files?.[0];if(f){setArquivo(f);setPagina("1");carregar(f,1)}}}/></label>
+      {arquivo&&<div className="flex flex-wrap items-end gap-2">
+        <label className="text-xs">Página {previa?"(até "+previa.paginas+")":""}<input type="number" min="1" max={previa?.paginas||30} step="1" className="block border rounded p-2 w-20" value={pagina} onChange={e=>setPagina(e.target.value)}/></label>
+        <button type="button" className="border rounded-lg px-3 py-2 text-xs" disabled={!Number.isInteger(Number(pagina))||Number(pagina)<1||Number(pagina)>30} onClick={()=>carregar(arquivo,Number(pagina))}>Abrir página</button>
+      </div>}
+      {busy&&<p role="status" className="text-sm text-slate-500">Processando PDF…</p>}
+      {previa&&<div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button type="button" className={"border rounded px-2 py-2 "+(modo==="área"?"bg-teal-100 border-teal-600":"")} onClick={()=>setModo("área")}>Selecionar área</button>
+          <button type="button" className={"border rounded px-2 py-2 "+(modo==="traço"?"bg-teal-100 border-teal-600":"")} onClick={()=>setModo("traço")}>Marcar/desmarcar traços</button>
+          <button type="button" className="border rounded px-2 py-2" disabled={!previa.paths.length} onClick={()=>selecionar(previa.paths.map(v=>v.id))}>Todos</button>
+          <button type="button" className="border rounded px-2 py-2" onClick={()=>selecionar([])}>Limpar</button>
+          <label className="flex gap-1 items-center">Zoom<select value={zoom} onChange={e=>setZoom(Number(e.target.value))} className="border rounded p-1"><option value={100}>100%</option><option value={150}>150%</option><option value={200}>200%</option><option value={300}>300%</option></select></label>
+        </div>
+        <div className="overflow-auto border rounded bg-slate-100 max-h-[65vh]">
+          <svg viewBox={"0 0 "+previa.largura_pt+" "+previa.altura_pt} style={{width:zoom+"%",maxWidth:"none",height:"auto",display:"block",touchAction:modo==="área"?"none":"auto",cursor:modo==="área"?"crosshair":"pointer"}} onPointerDown={iniciar} onPointerMove={mover} onPointerUp={terminar} onPointerCancel={()=>{arrasto.current=null;setArea(null)}}>
+            <image href={"data:image/png;base64,"+previa.imagem_png} width={previa.largura_pt} height={previa.altura_pt} preserveAspectRatio="none" pointerEvents="none"/>
+            {previa.paths.map(v=><path key={v.id} d={v.d} fill="none" stroke={selectedSet.has(v.id)?"#0d9488":"transparent"} strokeWidth={selectedSet.has(v.id)?2.5:9} vectorEffect="non-scaling-stroke" pointerEvents={modo==="traço"?"stroke":"none"} onClick={()=>{if(modo==="traço"&&!busy)selecionar(selectedSet.has(v.id)?ids.filter(id=>id!==v.id):[...ids,v.id])}}/>)}
+            {area&&<rect x={Math.min(area.inicio[0],area.fim[0])} y={Math.min(area.inicio[1],area.fim[1])} width={Math.abs(area.inicio[0]-area.fim[0])} height={Math.abs(area.inicio[1]-area.fim[1])} fill="#0d948833" stroke="#0d9488" vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
+          </svg>
+        </div>
+        <p className="text-xs text-slate-600">Página {previa.pagina} de {previa.paginas} · {ids.length} de {previa.paths.length} traços selecionados. {modo==="área"?"Arraste para acrescentar traços inteiramente contidos na área.":"Clique nos traços para alternar a seleção."}</p>
+        {!previa.paths.length&&<p className="text-sm text-amber-800">Nenhum traço vetorial de corte suportado nesta página. Se for digitalização, solicite PDF vetorial ou DXF.</p>}
+        <div className="grid sm:grid-cols-2 gap-3">
+          <label className="text-xs">Largura total horizontal cotada (mm)<input type="number" min="0.01" max="20000" step="any" value={largura} onChange={e=>{setLargura(e.target.value);setConfirmado(false);setAdicionado("")}} className="block border rounded p-2 w-full"/></label>
+          <label className="text-xs">Altura total vertical cotada (mm)<input type="number" min="0.01" max="20000" step="any" value={altura} onChange={e=>{setAltura(e.target.value);setConfirmado(false);setAdicionado("")}} className="block border rounded p-2 w-full"/></label>
+        </div>
+        <p className="text-xs text-slate-500">As duas cotas independentes devem corresponder às dimensões externas totais da vista selecionada. A escala é uniforme; divergência superior a 0,15 mm bloqueia a importação.</p>
+        <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={confirmado} onChange={e=>setConfirmado(e.target.checked)}/>Confirmei as cotas reais e que todos e somente os traços selecionados representam o blank planificado, inclusive seus recortes internos.</label>
+        <button type="button" disabled={!valido||busy} className="rounded-lg bg-teal-700 px-4 py-2 text-sm text-white disabled:opacity-40" onClick={converter}>Conferir e adicionar contorno</button>
+      </div>}
+    </fieldset>
+    {limite&&<p className="text-xs text-amber-800 mt-2">Limite de 20 desenhos por lote atingido.</p>}
+    {erro&&<p role="alert" className="text-sm text-red-700 mt-2">{erro}</p>}
+    {adicionado&&<p role="status" className="text-sm text-teal-800 mt-2">{adicionado}</p>}
+  </details>
+}

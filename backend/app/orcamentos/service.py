@@ -177,6 +177,8 @@ def _item_create_to_dict(item, taxa_comissao: float) -> dict:
 async def create_orcamento(
     data: OrcamentoCreate,
     user_id: str,
+    *,
+    agente_contexto: Optional[dict] = None,
 ) -> OrcamentoResponse:
     """Cria um orçamento, calcula todos os itens e persiste no banco."""
     supabase = get_supabase_service_client()
@@ -201,6 +203,13 @@ async def create_orcamento(
 
     # Converter itens para dicts
     items_dicts = [_item_create_to_dict(item, data.taxa_comissao) for item in data.itens]
+    if agente_contexto is not None:
+        if data.modo_cobranca_nesting != 'inteligente' or not data.comparison_validation_required:
+            raise HTTPException(422, 'Prévia do agente precisa de revisão inteligente.')
+        items_dicts = copy.deepcopy(agente_contexto['itens'])
+        config = copy.deepcopy(agente_contexto['config'])
+        usar_nesting_2d = False
+
 
     # =========================================================================
     # VALIDAÇÃO ANTES DA ESCRITA
@@ -219,7 +228,9 @@ async def create_orcamento(
 
     if data.modo_cobranca_nesting:
         resultado = calculate_review(items_dicts, config, data.modo_cobranca_nesting, data.layout_revisao)
-        if not simulation_fingerprint or resultado['fingerprint'] != simulation_fingerprint:
+        if not resultado.get('completo'):
+            raise HTTPException(422, 'Arranjo incompleto.')
+        if not simulation_fingerprint or resultado.get('fingerprint') != simulation_fingerprint:
             raise HTTPException(409, 'O arranjo ou os custos mudaram. Confirme novamente na revisão.')
         if not resultado['completo']:
             raise HTTPException(422, 'Arranjo incompleto.')
@@ -386,6 +397,8 @@ async def create_orcamento(
             "observacoes": item_response.observacoes,
         }
 
+        if agente_contexto is not None:
+            item_db["source_metadata"] = item_input.get("source_metadata")
         item_rows.append(item_db)
         items_responses.append(item_response)
 
@@ -412,6 +425,22 @@ async def create_orcamento(
         total_fabricacao=resultado["total_fabricacao"],
         nesting_json=resultado.get("bins_utilizados", []),
     )
+
+    if agente_contexto is not None:
+        try:
+            saved = supabase.rpc("salvar_rascunho_agente", {
+                "p_user_id": user_id,
+                "p_chave": agente_contexto["chave"],
+                "p_hash": agente_contexto["hash"],
+                "p_cabecalho": orc_data,
+                "p_itens": item_rows,
+            }).execute().data
+        except Exception:
+            # Nunca apagar em caso de timeout: a transação pode ter sido concluída.
+            raise HTTPException(503, "Não foi possível confirmar o salvamento. Repita com a mesma solicitação.") from None
+        if not isinstance(saved, str):
+            raise HTTPException(503, "Resposta de salvamento não confirmada.")
+        return await get_orcamento(saved, user_id)
 
     try:
         supabase.table("orcamentos").insert(orc_data).execute()
@@ -650,7 +679,7 @@ async def list_orcamentos(
     if search:
         search_clean = search.strip()
         if search_clean:
-            safe_search = search_clean.replace('"', '\"').replace('%', '\%').replace('_', '\_')
+            safe_search = search_clean.replace('"', r'\"').replace('%', r'\%').replace('_', r'\_')
             postgrest_value = f'"%{safe_search}%"'
             query = query.or_(f"numero.ilike.{postgrest_value},cliente_nome.ilike.{postgrest_value}")
 
@@ -926,6 +955,7 @@ async def update_status(
     orcamento_id: str,
     status: str,
     user_id: str,
+    prazo_op: Optional[str] = None,
 ) -> OrcamentoResponse:
     """Atualiza apenas o status do orçamento, processando estoque se aprovado."""
     supabase = get_supabase_service_client()
@@ -945,10 +975,26 @@ async def update_status(
 
     old_status = orc_res.data["status"]
 
-    # Atualizar o status
-    supabase.table("orcamentos").update({"status": status}).eq(
+    # Atualização condicional evita repetir a baixa de estoque em cliques concorrentes.
+    if old_status == status:
+        return await get_orcamento(orcamento_id, user_id)
+    alteracoes = {"status": status}
+    if status == "aprovado":
+        import os
+        from .prazo_op import validar_prazo_op
+        if os.getenv("ORDENS_PRODUCAO_HABILITADAS", "").lower() == "true":
+            try:
+                alteracoes["prazo_op"] = validar_prazo_op(prazo_op).isoformat()
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+    alterado = supabase.table("orcamentos").update(alteracoes).eq(
         "id", orcamento_id
-    ).eq("created_by", user_id).execute()
+    ).eq("created_by", user_id).eq("status", old_status).execute()
+    if not alterado.data:
+        atual = await get_orcamento(orcamento_id, user_id)
+        if atual.status == status:
+            return atual
+        raise HTTPException(409, "Status alterado em outra sessão. Confira o orçamento.")
 
     # Lógica de estoque ao aprovar o orçamento
     if old_status != "aprovado" and status == "aprovado":
@@ -992,9 +1038,7 @@ async def update_status(
                         supabase.table("estoque_chapas").update({"quantidade": new_qty}).eq("id", sheet["id"]).execute()
                         qtd_restante -= deduct
 
-                # Os retalhos gerados e consumidos já são gerenciados pelo Trigger reverter_retalhos_trigger
-                # quando o status do orçamento muda para 'Aprovado'. Nenhuma lógica manual é necessária aqui.ravar aprovação
-                    print(f"Erro ao processar retalho para item {item['id']}: {e}")
+                # O fluxo de retalhos existente permanece separado da baixa de chapas inteiras.
 
             elif origem.startswith("retalho_"):
                 # Subtrair/consumir o retalho específico do estoque

@@ -6,7 +6,7 @@ export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Rotas que requerem autenticação
-  const protectedRoutes = ["/dashboard", "/orcamentos", "/configuracoes"];
+  const protectedRoutes = ["/dashboard", "/orcamentos", "/configuracoes", "/agente-ia", "/producao"];
 
   const isProtected = protectedRoutes.some(
     (route) => pathname === route || pathname.startsWith(route + "/")

@@ -2,7 +2,7 @@
 Rotas para processamento de engenharia: leitura de DXF e algoritmo de Nesting.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 
@@ -61,6 +61,8 @@ class BaixaNestingRequest(BaseModel):
 async def processar_dxf(
     file: UploadFile = File(...),
     split_parts: bool = False,
+    contorno: bool = False,
+    confirmar_mm: bool = False,
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -74,6 +76,16 @@ async def processar_dxf(
         )
 
     try:
+        if contorno:
+            import os
+            from fastapi.concurrency import run_in_threadpool
+            if os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true':
+                raise HTTPException(503,'Prévia geométrica indisponível.')
+            content=await file.read(2*1024*1024+1)
+            if len(content)>2*1024*1024:
+                raise HTTPException(413,'DXF acima de 2 MiB.')
+            resultado=await run_in_threadpool(DXFProcessor.processar_contorno,content,confirmar_mm)
+            return {**resultado,'filename':file.filename}
         content = await file.read()
         if split_parts:
             resultados = DXFProcessor.process_file_content_split(content)
@@ -85,6 +97,8 @@ async def processar_dxf(
             resultado = DXFProcessor.process_file_content(content)
             resultado["filename"] = file.filename
             return resultado
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -251,3 +265,106 @@ async def dar_baixa_nesting(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Erro ao dar baixa no estoque: {str(exc)}",
         )
+
+
+# Prévia canônica de contornos para homologação. Usa o motor True Shape existente.
+from pydantic import ConfigDict
+from typing import Tuple
+from app.engenharia.contornos import ContornoInput, construir_partes, validar_rotacoes
+from app.calculo.true_shape.orchestrator import TrueShapeOrchestrator
+
+
+class PreviaContornoInput(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    itens: List[ContornoInput] = Field(min_length=1,max_length=60)
+    chapa_l: float = Field(gt=0,le=20000)
+    chapa_c: float = Field(gt=0,le=20000)
+    gap: float = Field(default=5,ge=0,le=100)
+    # None = busca automática; informe ângulos permitidos para material direcional.
+    rotacoes: Optional[List[float]] = Field(default=None,max_length=96)
+    tolerancia_mm: float = Field(default=0.1,gt=0,le=1)
+    formatos: Optional[List[Tuple[float,float]]] = Field(default=None,min_length=1,max_length=4)
+
+
+@router.post('/nesting-contorno')
+def previa_contorno(payload: PreviaContornoInput,current_user: dict = Depends(get_current_user)):
+    import os
+    import math
+    if os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true':
+        raise HTTPException(503,'Prévia geométrica indisponível.')
+    try:
+        validar_rotacoes(payload.rotacoes)
+        parts=construir_partes(payload.itens,payload.tolerancia_mm)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    formatos=payload.formatos or [(payload.chapa_l,payload.chapa_c)]
+    if any(not all(math.isfinite(v) and 2*payload.gap<v<=20000 for v in f) for f in formatos):
+        raise HTTPException(422,'Formato de chapa inválido.')
+    try:
+        resultado=TrueShapeOrchestrator.execute([], (payload.chapa_l,payload.chapa_c),
+            payload.gap,rotations=payload.rotacoes,canonical_parts=parts,formatos=formatos)
+    except Exception:
+        raise HTTPException(503,'Falha na prévia de contornos.') from None
+    return {'resultado':resultado,'geometrias':[p.model_dump() for p in parts],
+            'simulacao_apenas':True,'liberado_para_fabricacao':False}
+
+
+async def _ler_pdf(file):
+    import os
+    from app.engenharia.pdf_contorno import MAX_PDF
+    if os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true':
+        raise HTTPException(503,'Prévia geométrica indisponível.')
+    if not (file.filename or '').lower().endswith('.pdf'):
+        raise HTTPException(400,'Envie um PDF.')
+    dados=await file.read(MAX_PDF+1)
+    if len(dados)>MAX_PDF:
+        raise HTTPException(413,'PDF acima de 8 MiB.')
+    return dados
+
+
+@router.post('/pdf-previa')
+async def pdf_previa(file: UploadFile=File(...), pagina: int=Form(1),
+                     current_user: dict=Depends(get_current_user)):
+    from fastapi.concurrency import run_in_threadpool
+    from app.engenharia.pdf_contorno import previa_pdf
+    try:
+        dados=await _ler_pdf(file)
+        return await run_in_threadpool(previa_pdf,dados,pagina)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    except Exception:
+        raise HTTPException(422,'Não foi possível ler a página do PDF.') from None
+    finally:
+        await file.close()
+
+
+@router.post('/processar-pdf')
+async def processar_pdf_contorno(file: UploadFile=File(...), pagina: int=Form(...),
+                                selecionados: str=Form(...), largura_mm: float=Form(...),
+                                comprimento_mm: float=Form(...), sha256: str=Form(...),
+                                confirmar_blank: bool=Form(False),
+                                current_user: dict=Depends(get_current_user)):
+    import json
+    from pathlib import PurePath
+    from fastapi.concurrency import run_in_threadpool
+    from app.engenharia.pdf_contorno import processar_pdf,MAX_OBJETOS
+    try:
+        dados=await _ler_pdf(file)
+        if len(selecionados)>30000:
+            raise ValueError('Seleção extensa demais.')
+        ids=json.loads(selecionados)
+        if not isinstance(ids,list) or len(ids)>MAX_OBJETOS or any(not isinstance(x,str) or len(x)>10 for x in ids):
+            raise ValueError('Seleção inválida.')
+        r=await run_in_threadpool(processar_pdf,dados,pagina,ids,largura_mm,comprimento_mm,sha256,confirmar_blank)
+        nome=PurePath((file.filename or '').replace(chr(92),'/')).name
+        return {**r,'filename':f'{nome} · p. {pagina}'}
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    except Exception:
+        raise HTTPException(422,'Não foi possível converter a seleção do PDF.') from None
+    finally:
+        await file.close()

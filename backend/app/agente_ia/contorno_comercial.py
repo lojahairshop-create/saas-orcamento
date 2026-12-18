@@ -1,0 +1,115 @@
+"""Prévia comercial de arranjo True Shape, sem escrita ou rascunho retangular."""
+import math
+from typing import Literal
+from pydantic import Field
+from shapely.geometry import Polygon
+from shapely.affinity import rotate, translate
+from app.agente_ia.catalogo import Estrito, DadosComerciaisPeca, DadosSimulacao, preparar
+from app.engenharia.contornos import ContornoInput, construir_partes, validar_rotacoes
+from app.calculo.true_shape.models import Placement
+from app.calculo.true_shape.validator import PlacementValidator
+from app.calculo.engine import CalculoEngine, calcular_custo_mp
+from app.calculo.cobranca_inteligente import avaliar_chapa
+
+
+class PecaContorno(DadosComerciaisPeca):
+    outer: list[list[float]] = Field(min_length=3,max_length=3000)
+    holes: list[list[list[float]]] = Field(default_factory=list,max_length=30)
+    contorno_conferido: Literal[True]
+
+
+class Posicao(Estrito):
+    part_id: str = Field(min_length=1,max_length=130)
+    x: float = Field(ge=-1000000,le=1000000)
+    y: float = Field(ge=-1000000,le=1000000)
+    rotation: float = Field(ge=0,le=360)
+    mirror_x: Literal[False] = False
+    mirror_y: Literal[False] = False
+
+
+class ChapaContorno(Estrito):
+    placements: list[Posicao] = Field(min_length=1,max_length=60)
+
+
+class SimulacaoContorno(DadosSimulacao):
+    itens: list[PecaContorno] = Field(min_length=1,max_length=20)
+    chapas: list[ChapaContorno] = Field(min_length=1,max_length=60)
+    gap: float = Field(ge=.1,le=100)
+    rotacoes: list[float] | None = Field(default=None,max_length=96)
+
+
+def simular_contorno(pedido, catalogo):
+    validar_rotacoes(pedido.rotacoes)
+    if len({(p.material_id,p.chapa_id,p.espessura,p.material_cliente) for p in pedido.itens})!=1:
+        raise ValueError('Arranjo homogêneo exige mesma liga, espessura, formato e origem do material.')
+    partes=construir_partes([ContornoInput(id=p.codigo,outer=p.outer,holes=p.holes,quantidade=p.quantidade)
+                            for p in pedido.itens],.05)
+    geometrias={p.codigo:Polygon(p.outer,p.holes) for p in pedido.itens}
+    engine=CalculoEngine()
+    items,cfg,fontes=preparar(pedido,catalogo,engine,geometrias=geometrias)
+    w,h=items[0]['chapa_l'],items[0]['chapa_c']
+    if min(w,h)<=2*pedido.gap or max(w,h)>20000:
+        raise ValueError('Formato incompatível com a folga confirmada.')
+    # Não aceitar uma ausência de parâmetro causada por alias do cadastro.
+    for it in items:
+        velocidade,_=engine.get_laser_params(it['material'],it['espessura'],cfg['parametros_laser'])
+        if not math.isfinite(velocidade) or velocidade<=0:
+            raise ValueError('Parâmetro laser não encontrado pelo motor comercial.')
+    mapa={p.id:p for p in partes}
+    indices={p.codigo:i for i,p in enumerate(pedido.itens)}
+    usados=set()
+    rateios=[0.0]*len(items)
+    bins=[]
+    densidade=items[0]['densidade_contorno']
+    for n,chapa in enumerate(pedido.chapas):
+        ps=[Placement(**p.model_dump()) for p in chapa.placements]
+        ids=[p.part_id for p in ps]
+        if len(set(ids))!=len(ids) or any(id not in mapa or id in usados for id in ids):
+            raise ValueError('Arranjo possui peça repetida ou desconhecida.')
+        if pedido.rotacoes is not None and any(not any(math.isclose(p.rotation%360,a,abs_tol=1e-6) for a in pedido.rotacoes) for p in ps):
+            raise ValueError('Arranjo viola a restrição de rotação.')
+        val=PlacementValidator(w,h,pedido.gap).validate(ps,[mapa[id] for id in ids])
+        if not val.geometry_valid or not val.complete:
+            raise ValueError('Arranjo possui sobreposição, folga insuficiente ou peça fora da chapa.')
+        usados.update(ids)
+        caixas=[]
+        for p in ps:
+            fonte=mapa[p.part_id]
+            g=translate(rotate(geometrias[fonte.source_metadata['codigo']],p.rotation,origin=(0,0)),p.x,p.y)
+            x,y,X,Y=g.bounds
+            # Tolerância numérica do validador; não recortar polígonos.
+            x,y=max(0.,x),max(0.,y)
+            X,Y=min(w,X),min(h,Y)
+            caixas.append(dict(x=x,y=y,w=X-x,h=Y-y))
+        # Usa a mesma regra existente; apenas sobras externas ao envelope
+        # recebem crédito. Miolos não usados são material consumido.
+        analise=avaliar_chapa((w,h),caixas)
+        area_liquida=sum(mapa[id].area for id in ids)
+        area_cobrada=analise['area_cobrada_mm2']
+        material_cliente=items[0]['beneficiamento']
+        if not material_cliente and area_cobrada+1e-5<area_liquida:
+            raise ValueError('Área cobrada inferior à matéria-prima líquida.')
+        if material_cliente:
+            analise={**analise,'decisao':'material_cliente','area_cobrada_mm2':0.,'percentual_cobrado':0.,
+                     'area_credito_mm2':0.,'retalhos_candidatos':[],
+                     'motivo':'Matéria-prima do cliente; cobrar somente serviços.'}
+            area_cobrada=0.
+        peso=area_cobrada*items[0]['espessura']*densidade/1_000_000
+        custo=calcular_custo_mp(peso,items[0]['preco_kg'],cfg['ipi_rate'])
+        analise.update(custo_mp_chapa=custo,peso_cobrado_kg=peso)
+        for id in ids:
+            fonte=mapa[id]
+            rateios[indices[fonte.source_metadata['codigo']]]+=custo*fonte.area/area_liquida
+        bins.append(dict(id=f'chapa-{n+1}',dimensao=[w,h],
+                         area_liquida_mm2=area_liquida,aproveitamento_percentual=100*area_liquida/(w*h),
+                         placements=[p.model_dump() for p in ps],analise_cobranca=analise))
+    if usados!=set(mapa):
+        raise ValueError('Arranjo incompleto. Posicione todas as peças antes de simular custos.')
+    for i,it in enumerate(items):
+        it['custo_mp_override']=rateios[i]
+        fontes[i].update(area_liquida_mm2=it['area_liquida_mm2'],perimetro_mm=it['perimetro'],entradas=it['num_entradas'])
+    resultado=engine.calcular_orcamento(items,cfg)
+    resultado.update(bins_utilizados=bins,fontes_cadastro=fontes,completo=True,simulacao_apenas=True,
+                     liberado_para_fabricacao=False,liberado_para_rascunho=False,
+                     total_peso_cobrado_kg=sum(b['analise_cobranca']['peso_cobrado_kg'] for b in bins))
+    return resultado

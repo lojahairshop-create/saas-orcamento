@@ -590,3 +590,40 @@ class DXFProcessor:
 
         return results
 
+    @staticmethod
+    def processar_contorno(file_bytes: bytes, confirmar_mm: bool = False, tolerancia: float = 0.05) -> Dict[str, Any]:
+        """Importação estrita de uma peça plana em mm, incluindo contornos internos.
+        Curvas são aproximadas por polilinhas; não é saída CNC.
+        """
+        from ezdxf.path import make_path
+        from shapely.geometry import LineString
+        from app.engenharia.contornos import fechar_contorno
+        if not 0 < tolerancia <= 0.1:
+            raise ValueError("Tolerância inválida.")
+        with tempfile.NamedTemporaryFile(suffix=".dxf", delete=False) as tmp:
+            tmp.write(file_bytes)
+            nome=tmp.name
+        try:
+            doc=ezdxf.readfile(nome)
+        finally:
+            os.remove(nome)
+        if doc.units != 4 and not (doc.units == 0 and confirmar_mm):
+            raise ValueError("DXF deve estar em milímetros; unidades ausentes exigem confirmação.")
+        linhas=[]
+        total=0
+        for ent in doc.modelspace():
+            tipo=ent.dxftype()
+            if tipo not in ("LINE","ARC","CIRCLE","LWPOLYLINE","POLYLINE","SPLINE","ELLIPSE"):
+                raise ValueError("Entidade não suportada no contorno: "+tipo)
+            pts=list(make_path(ent).flattening(tolerancia, segments=8))
+            if len(pts)<2 or any(not all(math.isfinite(v) for v in (p.x,p.y,p.z)) or abs(p.z)>1e-6 for p in pts):
+                raise ValueError("Contorno não planar ou inválido.")
+            coords=[(round(p.x,6),round(p.y,6)) for p in pts]
+            ln=LineString(coords)
+            if ln.is_empty or ln.length<=0 or not ln.is_simple:
+                raise ValueError("Segmento inválido ou auto-intersectante.")
+            linhas.append(ln)
+            total+=len(coords)
+            if total>3000:
+                raise ValueError("Contorno excede 3.000 vértices.")
+        return fechar_contorno(linhas, tolerancia)
