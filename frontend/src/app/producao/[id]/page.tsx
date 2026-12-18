@@ -4,6 +4,8 @@ import {useParams} from "next/navigation";
 import Link from "next/link";
 import AppLayout from "@/components/layout/AppLayout";
 import {producao,producaoHabilitada,type Ordem} from "@/lib/producao";
+import MateriaisOP from "@/components/orcamento/MateriaisOP";
+import {reservaHabilitada} from "@/lib/reservaProducao";
 const fmt=(n:number|null)=>n==null?"—":n.toLocaleString("pt-BR",{maximumFractionDigits:3});
 export default function OrdemPage(){
   const id=useParams().id as string;
@@ -34,6 +36,7 @@ export default function OrdemPage(){
         </section>)}
         <p className="text-xs">Conferir desenhos vigentes, tolerâncias, roteiro, ferramentas e materiais antes de iniciar a fabricação.</p>
       </article>
+      {reservaHabilitada&&<MateriaisOP id={id}/> }
     </>}
     <style jsx global>{`@media print { body * { visibility: hidden; } #ordem-impressao, #ordem-impressao * { visibility: visible; } #ordem-impressao { position:absolute; inset:0; width:100%; padding:0; border:0; color:#000; background:#fff; } @page { size:A4; margin:12mm; } }`}</style>
   </div></AppLayout>;

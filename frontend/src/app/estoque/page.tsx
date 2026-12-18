@@ -28,6 +28,7 @@ interface EstoqueItem {
   largura: number;
   comprimento: number;
   quantidade: number;
+  quantidade_reservada?: number;
   tipo_registro: string;
   created_at: string;
 }
@@ -359,7 +360,7 @@ export default function EstoquePage() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <Table headers={["Material", "Liga/Especificação", "Tipo", "Espessura", "Dimensões", "Quantidade", "Ações"]}>
+                <Table headers={["Material", "Liga/Especificação", "Tipo", "Espessura", "Dimensões", "Disponível", "Ações"]}>
                   {estoque.map((item) => (
                     <TableRow key={item.id}>
                         <TableCell className="py-4 pl-4 font-semibold text-slate-600">
@@ -387,19 +388,22 @@ export default function EstoquePage() {
                         </TableCell>
                         <TableCell className="py-4 text-center font-mono text-slate-700 font-bold">
                           {item.quantidade} un
+                          {!!item.quantidade_reservada&&<span className="block text-xs font-normal text-amber-700">{item.quantidade_reservada} reservadas · {(item.quantidade+item.quantidade_reservada)} físicas</span>}
                         </TableCell>
                         <TableCell className="py-4 text-right pr-4">
                           <div className="flex items-center justify-end gap-2.5">
                             <button
                               onClick={() => handleEdit(item)}
-                              title="Editar"
+                              disabled={!!item.quantidade_reservada}
+                              title={item.quantidade_reservada?"Material reservado na produção":"Editar"}
                               className="text-slate-600 hover:text-teal-600 transition-colors p-1"
                             >
                               <Edit className="h-4 w-4" />
                             </button>
                             <button
                               onClick={() => handleDelete(item.id)}
-                              title="Excluir"
+                              disabled={!!item.quantidade_reservada}
+                              title={item.quantidade_reservada?"Material reservado na produção":"Excluir"}
                               className="text-slate-600 hover:text-red-400 transition-colors p-1"
                             >
                               <Trash2 className="h-4 w-4" />

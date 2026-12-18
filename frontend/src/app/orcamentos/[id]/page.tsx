@@ -70,12 +70,12 @@ export default function OrcamentoDetailPage() {
     return ()=>{active=false};
   }, [orcamentoId, orcamento?.status]);
 
-  const handleUpdateStatus = async (newStatus: OrcamentoStatus, prazo?: string) => {
+  const handleUpdateStatus = async (newStatus: OrcamentoStatus, prazo?: string, plano?: import("@/lib/reservaProducao").PlanoReserva) => {
     if(statusLock.current) return;
     statusLock.current=true;
     setStatusLoading(true);setStatusErro("");
     try {
-      const atualizado=await api.updateStatus(orcamentoId,newStatus,prazo);
+      const atualizado=await api.updateStatus(orcamentoId,newStatus,prazo,plano);
       setOrcamento(atualizado);
       setPedirPrazo(false);
     } catch (err) {
@@ -205,7 +205,7 @@ export default function OrcamentoDetailPage() {
           </div>
         </div>
 
-        {pedirPrazo && <PrazoOP numero={orcamento.numero} busy={statusLoading} onCancel={()=>setPedirPrazo(false)} onConfirm={prazo=>handleUpdateStatus(OrcamentoStatus.APROVADO,prazo)}/>}
+        {pedirPrazo && <PrazoOP id={orcamentoId} numero={orcamento.numero} busy={statusLoading} onCancel={()=>setPedirPrazo(false)} onConfirm={(prazo,plano)=>handleUpdateStatus(OrcamentoStatus.APROVADO,prazo,plano)}/>}
         {statusErro && <p role="alert" className="text-sm text-red-700">{statusErro}</p>}
         {producaoHabilitada && orcamento.status===OrcamentoStatus.APROVADO && <div className="rounded-xl bg-white border border-slate-200 p-4 flex flex-wrap justify-between items-center gap-2">
           <div><strong>Orçamento aprovado</strong><p className="text-sm text-slate-600">{ordem?ordem.numero+" · Aguardando conferência técnica":"Consulte a ordem gerada; aprovações anteriores à implantação não possuem OP automática."}</p></div>

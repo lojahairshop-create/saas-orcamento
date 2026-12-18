@@ -35,6 +35,7 @@ class EstoqueChapaResponse(BaseModel):
     largura: float
     comprimento: float
     quantidade: int
+    quantidade_reservada: int = 0
     tipo_registro: str
     created_by: Optional[str] = None
     created_at: datetime

@@ -204,9 +204,13 @@ class OrcamentoUpdate(BaseModel):
     usar_nesting_2d: Optional[bool] = None
 
 
+from app.estoque.reservas import PlanoReserva
+
+
 class StatusUpdate(BaseModel):
     status: StatusOrcamento
     prazo_op: Optional[str] = Field(default=None, max_length=10)
+    plano_estoque: Optional[PlanoReserva] = None
 
 
 class OrcamentoResponse(BaseModel):
