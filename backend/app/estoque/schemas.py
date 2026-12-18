@@ -3,7 +3,7 @@ Schemas Pydantic para o módulo de estoque de chapas.
 """
 
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import Optional, List, Literal
 from datetime import datetime
 
 
@@ -14,17 +14,17 @@ class EstoqueChapaCreate(BaseModel):
     largura: float = Field(..., gt=0, description="Largura em mm")
     comprimento: float = Field(..., gt=0, description="Comprimento em mm")
     quantidade: int = Field(1, ge=0, description="Quantidade em estoque")
-    tipo_registro: str = Field("inteira", description="inteira ou retalho")
+    tipo_registro: Literal["inteira", "retalho"] = Field("inteira", description="inteira ou retalho")
 
 
 class EstoqueChapaUpdate(BaseModel):
     material: Optional[str] = None
     tipo_material: Optional[str] = None
-    espessura: Optional[float] = None
-    largura: Optional[float] = None
-    comprimento: Optional[float] = None
-    quantidade: Optional[int] = None
-    tipo_registro: Optional[str] = None
+    espessura: Optional[float] = Field(None, gt=0)
+    largura: Optional[float] = Field(None, gt=0)
+    comprimento: Optional[float] = Field(None, gt=0)
+    quantidade: Optional[int] = Field(None, ge=0)
+    tipo_registro: Optional[Literal["inteira", "retalho"]] = None
 
 
 class EstoqueChapaResponse(BaseModel):
