@@ -1,6 +1,10 @@
 -- Aditiva; aplicar em homologação, após 013.
 begin;
-alter table public.orcamento_itens add column if not exists source_metadata jsonb;
+alter table public.orcamento_itens
+  add column if not exists chapa_arranjada boolean not null default false,
+  add column if not exists valor_pintura numeric(12,4) not null default 0,
+  add column if not exists valor_final numeric(12,4) not null default 0,
+  add column if not exists source_metadata jsonb;
 create table public.agente_ia_criacoes (
   user_id uuid not null references auth.users(id) on delete cascade,
   chave uuid not null,
@@ -10,7 +14,7 @@ create table public.agente_ia_criacoes (
   primary key(user_id,chave)
 );
 alter table public.agente_ia_criacoes enable row level security;
-revoke all on public.agente_ia_criacoes from public,anon,authenticated;
+revoke all on public.agente_ia_criacoes from public,anon,authenticated,service_role;
 grant select,insert on public.agente_ia_criacoes to service_role;
 
 create function public.salvar_rascunho_agente(p_user_id uuid,p_chave uuid,p_hash text,p_cabecalho jsonb,p_itens jsonb)

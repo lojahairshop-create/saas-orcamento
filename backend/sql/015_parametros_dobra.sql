@@ -53,7 +53,7 @@ alter table public.parametros_dobra enable row level security;
 
 -- O backend autenticado é a única via de acesso, sempre filtrando por user_id.
 -- As políticas RLS abaixo oferecem defesa em profundidade caso acesso JWT seja concedido futuramente.
-revoke all on table public.parametros_dobra from public, anon, authenticated;
+revoke all on table public.parametros_dobra from public, anon, authenticated, service_role;
 grant select, insert, update, delete on table public.parametros_dobra to service_role;
 
 drop policy if exists parametros_dobra_select_own on public.parametros_dobra;

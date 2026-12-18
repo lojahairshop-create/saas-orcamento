@@ -17,7 +17,7 @@ create table public.ordens_producao (
   created_at timestamptz not null default now()
 );
 alter table public.ordens_producao enable row level security;
-revoke all on public.ordens_producao from public, anon, authenticated;
+revoke all on public.ordens_producao from public, anon, authenticated, service_role;
 grant select, insert on public.ordens_producao to service_role;
 create index ordens_producao_user_data_idx on public.ordens_producao(user_id, created_at desc);
 
