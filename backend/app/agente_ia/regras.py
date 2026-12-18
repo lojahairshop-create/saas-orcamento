@@ -196,7 +196,13 @@ def positivo(v):
     return v is not None and v > 0
 
 
-def conferir(extracao: Extracao, arquivos: dict[str, str], *, somente_desenhos: bool = False):
+def conferir(
+    extracao: Extracao,
+    arquivos: dict[str, str],
+    *,
+    somente_desenhos: bool = False,
+    tabela_dobra=None,
+):
     """Desenho prevalece como candidato; nenhuma divergência é aprovada."""
     geral = list(extracao.pendencias)
     vistos = {d.arquivo_id for d in extracao.desenhos}
@@ -248,7 +254,12 @@ def conferir(extracao: Extracao, arquivos: dict[str, str], *, somente_desenhos: 
             problemas.extend(d.observacoes)
         itens.append({'codigo': p.codigo, 'quantidade': p.quantidade, 'pedido': p.model_dump(),
                       'desenho': d.model_dump() if d else None,
-                      'blank': avaliar_blank(d.geometria,d.espessura_mm) if d else None,
+                      'blank': avaliar_blank(
+                          d.geometria,
+                          d.espessura_mm,
+                          tabela_dobra=tabela_dobra,
+                          material=d.material,
+                      ) if d else None,
                       'arquivo': arquivos[d.arquivo_id] if d else None,
                       'pendencias': problemas, 'status': 'bloqueado' if problemas else
                       ('quantidade_pendente' if somente_desenhos else 'revisar_extracao')})

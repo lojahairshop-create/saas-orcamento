@@ -159,6 +159,26 @@ export interface ParametroLaser {
   peck: number;
 }
 
+export type MetodoDobra = "air_bending" | "bottoming" | "coining";
+
+export interface ParametroDobraInput {
+  material: string;
+  espessura_mm: number;
+  raio_interno_mm: number;
+  ferramenta: string;
+  fator_k: number;
+  metodo: MetodoDobra;
+  matriz_v_mm?: number | null;
+  deducao_dobra_90_mm?: number | null;
+  origem_calibracao: string;
+}
+
+export interface ParametroDobra extends ParametroDobraInput {
+  id: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
 export interface CustoOperacao {
   id: string;
   operacao: string;
