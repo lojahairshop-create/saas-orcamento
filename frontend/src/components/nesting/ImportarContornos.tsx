@@ -3,7 +3,12 @@ import {useEffect,useState,useRef,useMemo,type PointerEvent} from "react";
 import {api} from "@/lib/api";
 import NestingViewerAdapter from "./NestingViewerAdapter";
 import SimulacaoAgente,{type ItemSimulacaoAgente,type ArranjoComercial} from "@/components/orcamento/SimulacaoAgente";
-import {formatoDoCenario} from "../../utils/simulacaoComercial";
+import {
+  converterChapasEstoqueComercial,
+  formatoDoCenario,
+  montarCenariosEstoqueEconomicos,
+  nomePoliticaEstoque,
+} from "../../utils/simulacaoComercial";
 import type {Material} from "@/types";
 import type {CanonicalNestingDocument} from "@/types/nestingCanonical";
 
@@ -17,7 +22,7 @@ type Resultado={resultado:{melhor_indice:number;melhor_indice_area_bruta?:number
 type Formato={id:string;largura:number;comprimento:number};
 type EstoqueItem=Formato&{material:string;tipo_material:string|null;espessura:number;quantidade:number;tipo_registro:string};
 type Valorizacao={peso_cobrado_kg:number;custo_reposicao_estoque:number;custo_reposicao_compra:number;custo_reposicao_total:number;desembolso_compra_bruto:number};
-type CenarioEstoque={valorizacao?:Valorizacao|null;politica:string;completo:boolean;faltantes:string[];quantidade_chapas:number;area_compra_mm2:number;area_estoque_mm2:number;area_bruta_total_mm2:number;area_cobrada_mm2:number;aproveitamento_percentual:number;chapas:(Cenario["chapas"][number]&{origem:"estoque"|"compra";tipo_registro:string;estoque_id:string|null})[];consumo_previsto:{estoque_id:string;quantidade:number;disponivel_na_consulta:number;tipo_registro:string;dimensao:XY}[]};
+type CenarioEstoque={valorizacao?:Valorizacao|null;politica:string;completo:boolean;faltantes:string[];quantidade_chapas:number;area_compra_mm2:number;area_estoque_mm2:number;area_bruta_total_mm2:number;area_cobrada_mm2:number;aproveitamento_percentual:number;chapas:(Cenario["chapas"][number]&{origem:"estoque"|"compra";tipo_registro:string;estoque_id:string|null;chapa_id?:string|null})[];consumo_previsto:{estoque_id:string;quantidade:number;disponivel_na_consulta:number;tipo_registro:string;dimensao:XY}[]};
 type ResultadoEstoque={fonte_reposicao?:{preco_kg:number;densidade:number;material:string;tipo:string}|null;resultado:{melhor_indice:number;melhor_indice_compra?:number|null;cenarios:CenarioEstoque[];completo:boolean;criterio:string};geometrias:Geometria[];registros_pequenos_ignorados:number};
 const estoqueHabilitado=process.env.NEXT_PUBLIC_TRUE_SHAPE_ESTOQUE_PREVIEW_HABILITADO==="true";
 const grupoEstoque=(e:EstoqueItem)=>JSON.stringify([e.material,e.tipo_material,e.espessura]);
@@ -98,13 +103,17 @@ export default function ImportarContornos(){
     if(!valido||lock.current||bloqueioComercial)return;
     lock.current=true;setBusy(true);setErro("");invalidar();
     try{
-      const fs=formatos.filter(f=>selecionados.includes(f.id)).map(f=>[f.largura,f.comprimento]);
+      const fsSelecionados=formatos.filter(f=>selecionados.includes(f.id));
+      const fs=fsSelecionados.map(f=>[f.largura,f.comprimento]);
       const comum={itens:linhas.map(l=>({id:l.id,outer:l.outer,holes:l.holes,quantidade:l.quantidade})),
         gap:Number(gap)+.1,tolerancia_mm:.05,rotacoes:rotacao==="livre"?null:rotacao==="180"?[0,180]:[0]};
       if(modoEstoque&&grupoSelecionado){
+        const formatosUnicos=Array.from(new Map(fsSelecionados.map(f=>[`${f.largura}x${f.comprimento}`,f])).values());
         const r=await request<ResultadoEstoque>("arranjo-contornos",JSON.stringify({...comum,
           material:grupoSelecionado.material,tipo_material:grupoSelecionado.tipo_material,espessura:grupoSelecionado.espessura,
-          confirmar_lote:true,material_id:materialReposicao,confirmar_material_proprio:true,estoque_ids:idsEstoque,formatos_compra:Array.from(new Map(fs.map(f=>[f.join("x"),f])).values())}),"estoque");
+          confirmar_lote:true,material_id:materialReposicao,confirmar_material_proprio:true,estoque_ids:idsEstoque,
+          formatos_compra:formatosUnicos.map(f=>[f.largura,f.comprimento]),
+          formatos_compra_ids:formatosUnicos.map(f=>f.id)}),"estoque");
         setResultadoEstoque(r);setCenario(r.resultado.melhor_indice);
       }else if(!modoEstoque){
         const r=await request<Resultado>("nesting-contorno",JSON.stringify({...comum,chapa_l:fs[0][0],chapa_c:fs[0][1],formatos:fs}));
@@ -132,6 +141,31 @@ export default function ImportarContornos(){
     rotacoes:rotacao==="livre"?null:rotacao==="180"?[0,180]:[0],itens:linhas,
     chapas:c.chapas.map(ch=>({placements:ch.placements.map(p=>({part_id:p.part_id,x:p.x,y:p.y,rotation:p.rotation,mirror_x:p.mirror_x??false,mirror_y:p.mirror_y??false}))}))
   }:undefined;
+  const cenariosEstoqueEconomicos=useMemo(
+    ()=>montarCenariosEstoqueEconomicos(resultadoEstoque?.resultado.cenarios||[],formatosSelecionados),
+    [resultadoEstoque,formatosSelecionados]
+  );
+  const arranjoEstoqueComercial:ArranjoComercial|undefined=useMemo(()=>{
+    if(!ce||!grupoSelecionado||!materialReposicao)return undefined;
+    const chapasConvertidas=ce.chapas.length>0?converterChapasEstoqueComercial(ce.chapas,formatosSelecionados):[];
+    if(chapasConvertidas===null)return undefined;
+    const primeiroCompra=chapasConvertidas.find(ch=>ch.origem==="compra"&&ch.chapa_id);
+    return {
+      indice:cenario,
+      completo:ce.completo,
+      chapa_id:primeiroCompra?.chapa_id??null,
+      formato:ce.chapas[0]?.dimensao||[0,0],
+      gap:Number(gap)+.1,
+      rotacoes:rotacao==="livre"?null:rotacao==="180"?[0,180]:[0],
+      modoEstoque:true,
+      politica:ce.politica,
+      nomeCenario:nomePoliticaEstoque(ce.politica),
+      materialIdTravado:materialReposicao,
+      espessuraTravada:grupoSelecionado.espessura,
+      itens:linhas,
+      chapas:chapasConvertidas,
+    };
+  },[ce,cenario,formatosSelecionados,gap,grupoSelecionado,linhas,materialReposicao,rotacao]);
   const doc:CanonicalNestingDocument={sheets:(c?.chapas||ce?.chapas||[]).map(ch=>({id:ch.id,width:ch.dimensao[0],height:ch.dimensao[1],utilization:ch.aproveitamento_percentual,placements:ch.placements.map(p=>{
     const g=(resultado??resultadoEstoque)!.geometrias.find(g=>g.id===p.part_id)!;
     const nome=linhas.find(l=>l.id===g.source_metadata.codigo)?.filename||g.id;
@@ -178,7 +212,9 @@ export default function ImportarContornos(){
       </>}
       {ce.consumo_previsto.length>0&&<div className="rounded-lg bg-slate-50 p-3 text-sm"><strong>Consumo previsto (sem reserva)</strong>{ce.consumo_previsto.map(r=><p key={r.estoque_id}>{r.tipo_registro==="retalho"?"Retalho":"Inteira"} {r.dimensao.join(" × ")} mm: {r.quantidade} de {r.disponivel_na_consulta} un. · registro {r.estoque_id.slice(0,8)}</p>)}</div>}
       {!ce.completo&&<p className="text-sm text-amber-800">Não posicionadas: {ce.faltantes.length}. Avalie saldo e compra de novos formatos. Não utilizar para produção.</p>}
-      <p className="text-xs text-slate-500">Prévia de matéria-prima, não preço final do orçamento. O estoque não foi reservado nem baixado; o saldo precisa ser reconferido antes da aprovação. Orçamento misto e liberação para produção aguardam homologação.</p>
+      {process.env.NEXT_PUBLIC_AGENTE_IA_HABILITADO==="true"&&process.env.NEXT_PUBLIC_AGENTE_IA_SIMULACAO_HABILITADA==="true"&&arranjoEstoqueComercial&&cenariosEstoqueEconomicos.length>0&&
+        <SimulacaoAgente itens={itensComerciais} arranjo={arranjoEstoqueComercial} cenariosEconomicos={cenariosEstoqueEconomicos} onSelecionarCenario={setCenario} onBloqueio={setBloqueioComercial}/>}
+      <p className="text-xs text-slate-500">O estoque não foi reservado nem baixado; o saldo e os preços são revalidados no servidor e precisam ser reconferidos antes da aprovação ou liberação para produção.</p>
     </div>}
     {resultado&&<div className="space-y-3 border-t pt-3">
       <p className="text-sm font-medium">{resultado.resultado.completo?"Melhor cenário completo encontrado":"Nenhuma solução completa no limite de busca"}</p><p className="text-xs text-slate-500">{resultado.resultado.criterio}</p>

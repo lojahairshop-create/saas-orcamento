@@ -65,11 +65,13 @@ class CriarRascunhoContorno(BaseModel):
     confirmado: Literal[True]
 
 
-def montar_contorno(pedido: CriarRascunhoContorno, catalogo):
+def montar_contorno(pedido: CriarRascunhoContorno, catalogo, *, estoque_rows=None, user_id=None):
     """Monta orçamento real a partir de contornos True Shape validados, sem converter em retângulos."""
     if not all(x.strip() for x in (pedido.cliente_nome, pedido.condicao_pagamento, pedido.prazo_entrega)):
         raise ValueError('Preencha os dados comerciais.')
-    resultado, itens, cfg = simular_contorno_com_contexto(pedido.simulacao, catalogo)
+    resultado, itens, cfg = simular_contorno_com_contexto(
+        pedido.simulacao, catalogo, estoque_rows=estoque_rows, user_id=user_id
+    )
     if not resultado.get('completo'):
         raise ValueError('Arranjo de contornos incompleto.')
     if resultado.get('fingerprint') != pedido.fingerprint:
@@ -109,8 +111,8 @@ def montar_contorno(pedido: CriarRascunhoContorno, catalogo):
     return data, ctx
 
 
-async def criar_contorno(pedido: CriarRascunhoContorno, user_id: str, carregar_catalogo):
-    """Criação idempotente de orçamento rascunho preservando contornos reais True Shape."""
+async def criar_contorno(pedido: CriarRascunhoContorno, user_id: str, carregar_catalogo, *, carregar_estoque=None):
+    """Criação idempotente de orçamento rascunho preservando contornos reais True Shape (sem reserva/baixa de estoque)."""
     from app.database import get_supabase_service_client
     from app.orcamentos import service
     db = get_supabase_service_client()
@@ -128,5 +130,7 @@ async def criar_contorno(pedido: CriarRascunhoContorno, user_id: str, carregar_c
         if rows[0]['payload_hash'] != hash_pedido(pedido) or not rows[0]['orcamento_id']:
             raise HTTPException(409, 'Solicitação já utilizada ou orçamento excluído.')
         return await service.get_orcamento(rows[0]['orcamento_id'], user_id)
-    data, ctx = montar_contorno(pedido, carregar_catalogo())
+    catalogo = carregar_catalogo()
+    estoque_rows = carregar_estoque(pedido.simulacao, catalogo) if carregar_estoque else None
+    data, ctx = montar_contorno(pedido, catalogo, estoque_rows=estoque_rows, user_id=user_id)
     return await service.create_orcamento(data, user_id, agente_contexto=ctx)

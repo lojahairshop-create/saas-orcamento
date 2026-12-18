@@ -204,7 +204,14 @@ async def criar_rascunho_contorno(pedido: CriarRascunhoContorno, user: dict = De
     ):
         raise HTTPException(503, 'Criação de rascunho por contorno indisponível neste ambiente.')
     try:
-        return await criar_contorno(pedido, user['id'], carregar_catalogo)
+        estoque_ids = extrair_estoque_ids_chapas(pedido.simulacao.chapas)
+        exigir_estoque_contorno(estoque_ids)
+        return await criar_contorno(
+            pedido,
+            user['id'],
+            carregar_catalogo,
+            carregar_estoque=lambda sim, _cat: carregar_estoque_contorno(user['id'], extrair_estoque_ids_chapas(sim.chapas)),
+        )
     except HTTPException:
         raise
     except ValueError as exc:
@@ -218,8 +225,24 @@ from .contorno_comercial import (
     simular_contorno,
     ComparacaoFormatosContorno,
     comparar_formatos_economico,
+    extrair_estoque_ids_chapas,
+    extrair_estoque_ids_comparacao,
 )
 from .catalogo import ComparacaoFormatosRetangular, comparar_formatos_retangulares
+
+
+def exigir_estoque_contorno(estoque_ids: list[str]) -> None:
+    if estoque_ids and os.getenv('TRUE_SHAPE_ESTOQUE_PREVIEW_HABILITADO', '').lower() != 'true':
+        raise HTTPException(503, 'Integração comercial com estoque indisponível neste ambiente.')
+
+
+def carregar_estoque_contorno(user_id: str, estoque_ids: list[str]):
+    """Carrega registros de estoque do usuário sob demanda (somente leitura, sem reserva/baixa)."""
+    if not estoque_ids:
+        return None
+    exigir_estoque_contorno(estoque_ids)
+    from app.estoque.service import consultar_estoque_por_ids
+    return consultar_estoque_por_ids(user_id, estoque_ids)
 
 
 @router.post('/comparar-formatos')
@@ -241,7 +264,10 @@ def simular_previa_contorno(pedido: SimulacaoContorno, user: dict = Depends(get_
     if os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true':
         raise HTTPException(503,'Prévia geométrica indisponível.')
     try:
-        return simular_contorno(pedido,carregar_catalogo())
+        estoque_ids = extrair_estoque_ids_chapas(pedido.chapas)
+        exigir_estoque_contorno(estoque_ids)
+        estoque_rows = carregar_estoque_contorno(user['id'], estoque_ids)
+        return simular_contorno(pedido, carregar_catalogo(), estoque_rows=estoque_rows, user_id=user['id'])
     except HTTPException:
         raise
     except ValueError as exc:
@@ -256,7 +282,10 @@ def comparar_formatos_previa_contorno(pedido: ComparacaoFormatosContorno, user: 
     if os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true':
         raise HTTPException(503,'Prévia geométrica indisponível.')
     try:
-        return comparar_formatos_economico(pedido, carregar_catalogo())
+        estoque_ids = extrair_estoque_ids_comparacao(pedido)
+        exigir_estoque_contorno(estoque_ids)
+        estoque_rows = carregar_estoque_contorno(user['id'], estoque_ids)
+        return comparar_formatos_economico(pedido, carregar_catalogo(), estoque_rows=estoque_rows, user_id=user['id'])
     except HTTPException:
         raise
     except ValueError as exc:
