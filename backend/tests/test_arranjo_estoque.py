@@ -185,12 +185,13 @@ def test_valorizacao_separa_consumo_de_desembolso_e_recomenda_menor_custo():
     r=dict(cenarios=[c('estoque',2e6,1.8e6),c('compra',1e6,.8e6),c('estoque',.1e6,.1e6,False)],
            melhor_indice=0,completo=True)
     valorar_cenarios(r,reposicao)
+    assert reposicao['densidade']==7.85 and reposicao['coeficiente_comercial_kg_dm3']==7.86
     assert r['melhor_indice_compra']==0
     assert r['melhor_indice']==1
-    assert r['cenarios'][0]['valorizacao']['custo_reposicao_estoque']==423.90
+    assert r['cenarios'][0]['valorizacao']['custo_reposicao_estoque']==424.44
     v=r['cenarios'][1]['valorizacao']
-    assert v['peso_cobrado_kg']==pytest.approx(18.84)
-    assert v['custo_reposicao_total']==188.40
+    assert v['peso_cobrado_kg']==pytest.approx(18.864)
+    assert v['custo_reposicao_total']==188.64
     assert v['desembolso_compra_bruto']==235.50
     assert v['custo_reposicao_estoque']==0
     assert r['cenarios'][2]['valorizacao'] is None
@@ -230,7 +231,7 @@ def test_valorizacao_endpoint_worker_real_sem_reservar(monkeypatch):
     assert not r['liberado_para_fabricacao'] and r['simulacao_apenas']
     plano=r['resultado']['cenarios'][r['resultado']['melhor_indice']]
     v=plano['valorizacao']
-    assert v['custo_reposicao_total']==round(plano['area_cobrada_mm2']*3*7.85*10/1e6,2)
+    assert v['custo_reposicao_total']==round(plano['area_cobrada_mm2']*3*7.86*10/1e6,2)
     for c in r['resultado']['cenarios']:
         if c['completo'] and c['area_estoque_mm2']>0:
             assert c['valorizacao']['custo_reposicao_estoque']>0

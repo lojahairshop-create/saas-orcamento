@@ -15,6 +15,7 @@ from app.calculo.true_shape.models import Placement
 from app.calculo.true_shape.validator import PlacementValidator
 from app.calculo.engine import CalculoEngine, calcular_custo_mp
 from app.calculo.cobranca_inteligente import avaliar_chapa
+from app.calculo.pesos import registrar_pesos
 
 
 class PecaContorno(DadosComerciaisPeca):
@@ -230,8 +231,10 @@ def simular_contorno_com_contexto(pedido, catalogo, *, estoque_rows=None, user_i
     indices = {p.codigo: i for i, p in enumerate(pedido.itens)}
     usados = set()
     rateios = [0.0] * len(items)
+    pesos_rateados = [0.0] * len(items)
     bins = []
-    densidade = items[0]['densidade_contorno']
+    densidade_fisica = items[0]['densidade_contorno']
+    coeficiente_comercial = engine.get_densidade(items[0]['material'])
     espessura = items[0]['espessura']
     preco_kg = items[0]['preco_kg']
     material_cliente = bool(items[0]['beneficiamento'])
@@ -288,11 +291,13 @@ def simular_contorno_com_contexto(pedido, catalogo, *, estoque_rows=None, user_i
                 'motivo': 'Matéria-prima do cliente; cobrar somente serviços.',
             }
             area_cobrada = 0.
-        peso = area_cobrada * espessura * densidade / 1_000_000
+        peso = area_cobrada * espessura * coeficiente_comercial / 1_000_000
         custo = calcular_custo_mp(peso, preco_kg, cfg['ipi_rate'])
         analise.update(
             custo_mp_chapa=custo,
             peso_cobrado_kg=peso,
+            coeficiente_comercial_kg_dm3=coeficiente_comercial,
+            densidade_fisica_kg_dm3=densidade_fisica,
             criterio_valorizacao='material_cliente' if material_cliente else 'reposicao_kg_atual',
         )
 
@@ -311,7 +316,9 @@ def simular_contorno_com_contexto(pedido, catalogo, *, estoque_rows=None, user_i
 
         for id in ids:
             fonte = mapa[id]
-            rateios[indices[fonte.source_metadata['codigo']]] += custo * fonte.area / area_liquida
+            idx = indices[fonte.source_metadata['codigo']]
+            rateios[idx] += custo * fonte.area / area_liquida
+            pesos_rateados[idx] += peso * fonte.area / area_liquida
 
         bins.append(dict(
             id=f'chapa-{n + 1}',
@@ -353,8 +360,9 @@ def simular_contorno_com_contexto(pedido, catalogo, *, estoque_rows=None, user_i
         )
 
     resultado = engine.calcular_orcamento(items, cfg)
+    registrar_pesos(resultado, items, pesos_rateados)
     rascunho_habilitado = os.getenv('AGENTE_IA_RASCUNHO_CONTORNO_HABILITADO', '').lower() == 'true'
-    peso_compra_bruto = 0.0 if material_cliente else area_compra_bruta * espessura * densidade / 1_000_000
+    peso_compra_bruto = 0.0 if material_cliente else area_compra_bruta * espessura * densidade_fisica / 1_000_000
     desembolso_compra_bruto = (
         0.0 if material_cliente else calcular_custo_mp(peso_compra_bruto, preco_kg, cfg['ipi_rate'])
     )

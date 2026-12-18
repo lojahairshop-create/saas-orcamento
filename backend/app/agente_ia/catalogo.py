@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from .regras import material_norm, RevisaoPlanificacaoComercial
 from app.calculo.planificacao import avaliar_recortes_blank
+from app.calculo.pesos import estimar_peso_fisico
 from fastapi import HTTPException
 from .roteiro import OperacaoConferida, preparar_operacoes
 
@@ -156,13 +157,9 @@ def preparar(pedido, catalogo, engine, *, geometrias=None, resolver_planificacao
             w,h = numero(chapa['largura']),numero(chapa['comprimento'])
         preco = 0.0 if p.material_cliente else numero(m['preco_kg'])
         densidade = numero(m['densidade'])
-        # O motor legado ainda calcula densidade por categoria; não permitir divergência silenciosa.
+        # Densidade física vem da liga confirmada; coeficiente de cobrança
+        # permanece o legado da categoria, por decisão comercial explícita.
         densidade_motor = engine.get_densidade(m['nome'])
-        if not contorno and not math.isclose(densidade_motor, densidade, abs_tol=.00001):
-            raise ValueError(
-                f'{p.codigo}: densidade cadastrada ({densidade:g}) diverge do motor legado ({densidade_motor:g}). '
-                'Corrigir em Configurações > Materiais antes de simular.'
-            )
         if not contorno and not (planificacao and p.planificacao_conferida.recortes_completos) and perimetro < 2*(largura+comprimento):
             raise ValueError(f'{p.codigo}: perímetro incompatível com a peça retangular confirmada.')
         laser_p = unico([r for r in catalogo['laser'] if r['material']==m['nome'] and float(r['espessura'])==p.espessura],
@@ -193,9 +190,16 @@ def preparar(pedido, catalogo, engine, *, geometrias=None, resolver_planificacao
                 # O nesting continua retangular. O motor calcula peso líquido
                 # analítico usando o MESMO custo de MP rateado por chapa.
                 items[-1].update(area_liquida_mm2=min(largura*comprimento, planificacao['area_liquida_blank_mm2']),densidade_contorno=densidade)
+        area_fisica = items[-1].get('area_liquida_mm2', largura*comprimento)
+        metodo_area = ('contorno_real' if contorno else
+                       'blank_recortes_confirmados' if planificacao and p.planificacao_conferida.recortes_completos
+                       else 'blank_retangular')
+        items[-1]['source_metadata']['pesos'] = estimar_peso_fisico(
+            area_fisica, p.espessura, p.quantidade, densidade, densidade_motor, metodo_area)
         fontes.append(dict(codigo=p.codigo,material_id=p.material_id,chapa_id=p.chapa_id,preco_kg=preco,densidade=densidade,
+                           densidade_fisica_kg_dm3=densidade,coeficiente_comercial_kg_dm3=densidade_motor,
                            parametro_laser_id=laser_p['id'],custo_hora_laser=custos['CORTE LASER'],setup_lote_min=p.setup_lote_min,operacoes=fontes_ops))
-    cfg=dict(estado=pedido.estado,tipo_venda='pecas',ipi_rate=pedido.ipi,usar_nesting_2d=False,parametros_laser=params,custos_operacao=custos)
+    cfg=dict(estado=pedido.estado,tipo_venda='pecas',ipi_rate=pedido.ipi,usar_nesting_2d=False,parametros_laser=params,custos_operacao=custos,pesos_separados=True)
     return items,cfg,fontes
 
 

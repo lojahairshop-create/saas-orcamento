@@ -26,7 +26,7 @@ export default function OrdemPage(){
           <h2 className="text-base font-semibold">{n+1}. {i.codigo||"Código a confirmar"} · {descLimpa} · {i.quantidade} un.</h2>
           <p>Revisão: {i.revisao||"A confirmar"} · Desenho: {i.arquivo||"A anexar/conferir"}</p>
           <p>Material: {i.material} {i.tipo_material||""} · {fmt(i.espessura_mm)} mm · Dimensões: {fmt(i.largura_mm)} × {fmt(i.comprimento_mm)} mm</p>
-          <p>Peso unitário: {fmt(i.peso_unitario_kg)} kg · Total: {fmt(i.peso_total_kg)} kg · Origem: {i.origem_material||"A confirmar"}</p>
+          <p>{i.peso_origem==="estimativa_fisica_cadastro"?"Peso físico estimado (unitário)":"Peso legado (unitário, conferir)"}: {fmt(i.peso_unitario_kg)} kg · Total: {fmt(i.peso_total_kg)} kg · Origem: {i.origem_material||"A confirmar"}</p>
           <p>Chapa: {fmt(i.chapa_l_mm)} × {fmt(i.chapa_c_mm)} mm · Quantidade registrada: {i.qtd_chapas}</p>
           <p>Laser: perímetro {fmt(i.perimetro_mm)} mm · Entradas {i.entradas_laser} · Tempo registrado {fmt(i.tempo_corte_laser_min_registrado)} min</p>
           <h3 className="font-medium">Operações registradas</h3>

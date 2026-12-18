@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from app.database import get_supabase_service_client
 from app.calculo.engine import CalculoEngine
+from app.calculo.pesos import totais_pesos
 from app.orcamentos.nesting_review import calculate_review
 from app.orcamentos.schemas import (
     OrcamentoCreate,
@@ -108,6 +109,12 @@ def _build_item_response(
     operacoes: list,
 ) -> ItemCalculadoResponse:
     """Combina dados de entrada e resultado do cálculo em um ItemCalculadoResponse."""
+    metadata = item_input.get("source_metadata")
+    if calc_result.get("pesos") is not None:
+        metadata = {**(metadata or {}), "pesos": calc_result["pesos"]}
+    elif isinstance(metadata, dict) and "pesos" in metadata:
+        # Não dar status de peso conferido a um valor arbitrário do formulário manual.
+        metadata = {k: v for k, v in metadata.items() if k != "pesos"}
     return ItemCalculadoResponse(
         descricao=item_input.get("descricao", ""),
         material=item_input.get("material", ""),
@@ -126,7 +133,7 @@ def _build_item_response(
         chapa_arranjada=item_input.get("chapa_arranjada", False),
         origem_material=item_input.get("origem_material", "chapa_inteira"),
         vetor_svg=item_input.get("vetor_svg"),
-        source_metadata=item_input.get("source_metadata"),
+        source_metadata=metadata,
         velocidade=calc_result.get("velocidade") or 0,
         peck=calc_result.get("peck") or 0,
         tempo_corte_laser=calc_result.get("tempo_corte_laser") or 0,
@@ -411,7 +418,7 @@ async def create_orcamento(
         }
 
         if agente_contexto is not None:
-            item_db["source_metadata"] = item_input.get("source_metadata")
+            item_db["source_metadata"] = item_response.source_metadata
         item_rows.append(item_db)
         items_responses.append(item_response)
 
@@ -434,6 +441,7 @@ async def create_orcamento(
         total_tributos=resultado["total_tributos"],
         total_comissao=resultado["total_comissao"],
         total_peso=resultado["total_peso"],
+        **totais_pesos((it.source_metadata or {}).get("pesos") for it in items_responses),
         total_custo_mp=resultado["total_custo_mp"],
         total_fabricacao=resultado["total_fabricacao"],
         nesting_json=resultado.get("bins_utilizados", []),
@@ -662,6 +670,7 @@ async def get_orcamento(orcamento_id: str, user_id: str) -> OrcamentoResponse:
         total_tributos=tot_tributos,
         total_comissao=tot_comissao,
         total_peso=tot_peso,
+        **totais_pesos((it.source_metadata or {}).get("pesos") for it in itens_response),
         total_custo_mp=tot_custo_mp,
         total_fabricacao=tot_fabricacao,
         created_at=orc.get("created_at"),

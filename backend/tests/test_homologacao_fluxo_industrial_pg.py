@@ -1618,6 +1618,8 @@ async def test_pg_otimizador_adaptativo_ao_rascunho_reserva_e_corte(pg_env, monk
     rascunho = await criar_contorno(req, uid, catalogo_base, carregar_estoque=lambda *_: [stock()])
     assert rascunho.status == "rascunho"
     assert rascunho.total_nf == pytest.approx(previa["total_nf"], abs=.05)
+    assert rascunho.total_peso_fisico_kg == pytest.approx(previa["total_peso_fisico_kg"])
+    assert rascunho.total_peso_cobrado_kg == pytest.approx(previa["total_peso_cobrado_kg"])
     assert rascunho.nesting_json[0]["placements"] == placements
     assert all(it.source_metadata["geometria"] == "contorno_real" for it in rascunho.itens)
     assert (stock()["quantidade"], stock()["quantidade_reservada"]) == (1, 0)
@@ -1630,6 +1632,14 @@ async def test_pg_otimizador_adaptativo_ao_rascunho_reserva_e_corte(pg_env, monk
         chapas=[dict(indice=0, origem="estoque", estoque_id=eid)])
     op = reservas.aprovar(rascunho.id, uid, _prazo_futuro(), escolha)
     assert reservas.aprovar(rascunho.id, uid, _prazo_futuro(), escolha) == op
+    itens_op = db.table("ordens_producao").select("*").eq("id", op).single().execute().data["itens"]
+    por_codigo = {it.source_metadata["codigo"]: it.source_metadata["pesos"] for it in rascunho.itens}
+    for item in itens_op:
+        pesos = por_codigo[item["codigo"]]
+        assert item["peso_unitario_kg"] == pytest.approx(pesos["peso_fisico_unitario_kg"])
+        assert item["peso_total_kg"] == pytest.approx(pesos["peso_fisico_total_kg"])
+        assert item["peso_origem"] == "estimativa_fisica_cadastro"
+        assert "peso_cobrado_kg" not in item and "coeficiente_comercial_kg_dm3" not in item
     assert (stock()["quantidade"], stock()["quantidade_reservada"]) == (0, 1)
     reserva, = reservas.listar_chapas(op, uid)
     assert reserva["estado"] == "reservada"
@@ -1651,3 +1661,42 @@ async def test_pg_otimizador_adaptativo_ao_rascunho_reserva_e_corte(pg_env, monk
         assert gerados[0]["tipo_registro"] == "retalho" and gerados[0]["quantidade"] == 1
         assert gerados[0]["largura"] == sobras[0]["largura"]
         assert gerados[0]["comprimento"] == sobras[0]["comprimento"]
+
+
+@pytest.mark.asyncio
+async def test_pg_blank_peso_fisico_snapshot_e_op(pg_env, monkeypatch):
+    from app.agente_ia.catalogo import simular
+    from app.agente_ia.rascunho import CriarRascunho, criar
+    from app.orcamentos import service
+    from test_agente_catalogo import entrada, cat
+
+    uri, uid = pg_env["uri"], pg_env["user_a"]
+    db = _PgTransport(uri)
+    monkeypatch.setattr(service, "get_supabase_service_client", lambda: db)
+    monkeypatch.setattr("app.database.get_supabase_service_client", lambda: db)
+    monkeypatch.setattr(reservas, "get_supabase_service_client", lambda: db)
+    monkeypatch.setenv("ESTOQUE_RESERVA_HABILITADA", "true")
+    monkeypatch.setenv("ORDENS_PRODUCAO_HABILITADAS", "true")
+    c, pedido = cat(), entrada()
+    previa = simular(pedido, c)
+    req = CriarRascunho(chave=uuid.uuid4(), fingerprint=previa["fingerprint"],
+        simulacao=pedido, cliente_nome="Blank inox peso físico", condicao_pagamento="30 dias",
+        prazo_entrega="10 dias", frete="FOB", validade=15, confirmado=True)
+    r = await criar(req, uid, lambda: c)
+    assert r.total_peso_fisico_kg == pytest.approx(4.716)
+    assert r.total_peso_cobrado_kg == pytest.approx(previa["total_peso_cobrado_kg"])
+    assert r.total_peso != pytest.approx(r.total_peso_fisico_kg)
+    c["materiais"][0]["densidade"] = 8.0
+    salvo = await service.get_orcamento(r.id, uid)
+    assert salvo.total_peso_fisico_kg == r.total_peso_fisico_kg
+    assert salvo.total_peso_cobrado_kg == r.total_peso_cobrado_kg
+    assert salvo.itens[0].source_metadata["pesos"] == previa["items_calculados"][0]["pesos"]
+    plano = reservas.consultar_plano(r.id, uid)
+    escolha = reservas.PlanoReserva(fingerprint=plano["fingerprint"],
+        chapas=[dict(indice=ch["indice"], origem="compra") for ch in plano["chapas"]])
+    op = reservas.aprovar(r.id, uid, _prazo_futuro(), escolha)
+    item, = db.table("ordens_producao").select("*").eq("id", op).single().execute().data["itens"]
+    assert item["peso_origem"] == "estimativa_fisica_cadastro"
+    assert item["peso_total_kg"] == pytest.approx(4.716)
+    assert item["peso_unitario_kg"] == pytest.approx(.4716)
+    assert "peso_cobrado_kg" not in item and "coeficiente_comercial_kg_dm3" not in item

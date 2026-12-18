@@ -235,6 +235,8 @@ class OrcamentoResponse(BaseModel):
     total_tributos: float = 0.0
     total_comissao: float = 0.0
     total_peso: float = 0.0
+    total_peso_fisico_kg: Optional[float] = None
+    total_peso_cobrado_kg: Optional[float] = None
     total_custo_mp: float = 0.0
     total_fabricacao: float = 0.0
 

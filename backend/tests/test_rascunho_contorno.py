@@ -131,6 +131,9 @@ async def test_persistencia_contorno_real_sem_converter_em_retangulo_e_pdf(monke
     assert criado.status == 'rascunho'
     assert criado.numero.startswith('ORC-')
     assert criado.total_peso == pytest.approx(8900 * 3 * 7.9 / 1e6)
+    assert criado.total_peso_fisico_kg == pytest.approx(sim_res['total_peso_fisico_kg'])
+    assert criado.total_peso_cobrado_kg == pytest.approx(sim_res['total_peso_cobrado_kg'])
+    assert criado.itens[0].source_metadata['pesos'] == sim_res['items_calculados'][0]['pesos']
     assert criado.total_custo_mp == pytest.approx(sim_res['total_custo_mp'])
     assert criado.total_fabricacao == pytest.approx(sim_res['total_fabricacao'])
     assert criado.total_nf == pytest.approx(sim_res['total_nf'])
