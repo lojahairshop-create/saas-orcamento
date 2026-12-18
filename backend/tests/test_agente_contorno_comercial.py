@@ -42,12 +42,29 @@ def test_contorno_miolo_peso_perimetro_rateio():
     assert r['fontes_cadastro'][0]['perimetro_mm']==640
     assert r['fontes_cadastro'][0]['entradas']==2
     assert a['tempo_corte_laser']==calcular_tempo_corte_laser(640,3000,2,.2,1)
-    assert r['total_peso_cobrado_kg']==pytest.approx(105*105*3*7.9/1e6)
+    assert r['total_peso_cobrado_kg']==pytest.approx(105*105*3*8.2/1e6)
+    assert r['total_peso_fisico_kg']==pytest.approx(r['total_peso'])
+    assert a['pesos']['peso_fisico_total_kg']==pytest.approx(a['peso_total'])
+    assert a['pesos']['coeficiente_comercial_kg_dm3']==8.2
+    assert sum(it['pesos']['peso_cobrado_kg'] for it in (a,b))==pytest.approx(r['total_peso_cobrado_kg'])
     esperado=calcular_custo_mp(r['total_peso_cobrado_kg'],30,.05)
     assert r['total_custo_mp']==pytest.approx(esperado)
     assert a['custo_mp']==pytest.approx(esperado*6400/8900)
     assert b['custo_mp']==pytest.approx(esperado*2500/8900)
     assert r['bins_utilizados'][0]['aproveitamento_percentual']==pytest.approx(100*8900/11025)
+
+
+def test_contorno_densidade_altera_peso_fisico_e_compra_nao_cobranca():
+    c=catalogo()
+    r=simular(c=c)
+    c['materiais'][0]['densidade']=7.86
+    outro=simular(c=c)
+    assert outro['total_peso_fisico_kg']<r['total_peso_fisico_kg']
+    assert outro['desembolso_compra_bruto']<r['desembolso_compra_bruto']
+    assert outro['total_peso_cobrado_kg']==r['total_peso_cobrado_kg']
+    assert outro['total_custo_mp']==r['total_custo_mp']
+    assert outro['total_nf']==r['total_nf']
+    assert outro['fingerprint']!=r['fingerprint']
 
 
 def test_cliente_sem_materia_prima():
@@ -148,5 +165,5 @@ def test_fluxo_pdf_arranjo_preco_real(monkeypatch):
         r=cliente.post('/agente-ia/simular-contorno',json=p)
         assert r.status_code==200,r.text
         assert r.json()['total_peso']==pytest.approx(8900*3*7.9/1e6)
-        assert r.json()['total_custo_mp']==pytest.approx(calcular_custo_mp(105*105*3*7.9/1e6,30,.05))
+        assert r.json()['total_custo_mp']==pytest.approx(calcular_custo_mp(105*105*3*8.2/1e6,30,.05))
         assert r.json()['total_nf']>0

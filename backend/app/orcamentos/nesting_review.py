@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from app.calculo.engine import CalculoEngine, calcular_custo_mp
 from app.calculo.nesting_engine import Nesting2DEngine
 from app.calculo.cobranca_inteligente import avaliar_chapa
+from app.calculo.pesos import registrar_pesos
 
 
 def calculate_review(items, config, mode, layout=None):
@@ -50,6 +51,8 @@ def calculate_review(items, config, mode, layout=None):
             bins.extend(packed['bins_utilizados'])
     counts = Counter()
     costs = Counter()
+    pesos_cobrados = Counter()
+    separar_pesos = config.get("pesos_separados") is True
     for n, sheet in enumerate(bins):
         placements = sheet.get('nesting_result', {}).get('pecas_posicionadas', [])
         if not placements:
@@ -103,11 +106,18 @@ def calculate_review(items, config, mode, layout=None):
         # Same density, material cost and area allocation used by the existing engine.
         weight = first['espessura'] * area_cobrada * engine.get_densidade(first['material']) / 1_000_000
         cost = 0 if material_cliente else calcular_custo_mp(weight, first['preco_kg'], config['ipi_rate'])
+        if material_cliente:
+            weight = 0.
         if analise is not None:
             analise['custo_mp_chapa'] = cost
+            if separar_pesos:
+                analise['peso_cobrado_kg'] = weight
+                analise['coeficiente_comercial_kg_dm3'] = engine.get_densidade(first['material'])
         area = sum(p['w']*p['h'] for p in placements)
         for p in placements:
             costs[p['id']] += cost * p['w']*p['h']/area
+            if separar_pesos:
+                pesos_cobrados[p['id']] += weight * p['w']*p['h']/area
         # Never accept stock identifiers or leftover claims supplied by the browser.
         sheet.clear()
         sheet.update(id=f'review-{n}', tipo='chapa_nova', dimensao=list(dim), material=first['material'], espessura=first['espessura'], modo_cobranca=mode, largura_ocupada=occupied_w, comprimento_ocupado=occupied_h,
@@ -128,6 +138,8 @@ def calculate_review(items, config, mode, layout=None):
         for i, item in enumerate(items):
             item['custo_mp_override'] = costs[i]
     result = engine.calcular_orcamento(items, {**config, 'usar_nesting_2d': False})
+    if separar_pesos and complete and mode == 'inteligente':
+        registrar_pesos(result, items, [pesos_cobrados[i] for i in range(len(items))])
     result['bins_utilizados'] = bins
     result['pecas_nao_suportadas'] = missing
     result['completo'] = complete

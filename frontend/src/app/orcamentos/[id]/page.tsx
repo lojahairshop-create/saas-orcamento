@@ -326,7 +326,7 @@ export default function OrcamentoDetailPage() {
 
             {/* Detailed Items Table */}
             <Card header="Itens e Memória de Cálculo">
-              <Table headers={["Item", "Descrição da Peça", "Material", "Espessura", "Qtd", "Peso Total", "Unitário c/ Imp", "Total c/ Imp"]}>
+              <Table headers={["Item", "Descrição da Peça", "Material", "Espessura", "Qtd", "Peso das peças / cobrança", "Unitário c/ Imp", "Total c/ Imp"]}>
                 {orcamento.itens.map((item, idx) => (
                   <TableRow key={idx}>
                     <TableCell className="font-bold text-slate-800">{idx + 1}</TableCell>
@@ -352,12 +352,16 @@ export default function OrcamentoDetailPage() {
                     <TableCell className="text-slate-700">{item.material}</TableCell>
                     <TableCell className="text-slate-700">{item.espessura} mm</TableCell>
                     <TableCell className="text-center text-slate-700">{item.quantidade}</TableCell>
-                    <TableCell className="text-slate-700">{item.peso_total?.toFixed(2)} kg</TableCell>
+                    <TableCell className="text-slate-700">{item.source_metadata?.pesos?.versao===1 ? <>
+                      <span className="block">{item.source_metadata.pesos.peso_fisico_total_kg.toFixed(3)} kg físico</span>
+                      <span className="block text-xs text-slate-500">{item.source_metadata.pesos.peso_cobrado_kg.toFixed(3)} kg cobrança</span>
+                    </> : <>{item.peso_total?.toFixed(2)} kg <span className="block text-xs text-slate-500">Legado (não conferido)</span></>}</TableCell>
                     <TableCell className="text-slate-700">{formatCurrency(item.preco_unitario_com_imp || 0)}</TableCell>
                     <TableCell className="font-bold text-slate-800">{formatCurrency(item.preco_total || 0)}</TableCell>
                   </TableRow>
                 ))}
               </Table>
+              {orcamento.total_peso_fisico_kg!=null&&orcamento.total_peso_cobrado_kg!=null&&<p className="mt-3 text-sm text-slate-600">Total físico estimado: {orcamento.total_peso_fisico_kg.toFixed(3)} kg · total equivalente de cobrança: {orcamento.total_peso_cobrado_kg.toFixed(3)} kg.</p>}
             </Card>
 
             {/* Financial Summary */}

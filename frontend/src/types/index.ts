@@ -23,6 +23,17 @@ export interface OperacaoItem {
   custo_hora: number;
 }
 
+export interface PesosConferidos {
+  versao: number;
+  metodo_area: string;
+  area_fisica_mm2: number;
+  densidade_fisica_kg_dm3: number;
+  coeficiente_comercial_kg_dm3: number;
+  peso_fisico_unitario_kg: number;
+  peso_fisico_total_kg: number;
+  peso_cobrado_kg: number;
+}
+
 export interface OrcamentoItem {
   descricao: string;
   material: string;
@@ -44,6 +55,8 @@ export interface OrcamentoItem {
   valor_final?: number;
   operacoes: OperacaoItem[];
   observacoes?: string | null;
+
+  source_metadata?: { pesos?: PesosConferidos; [key: string]: unknown } | null;
 
   // Calculados
   velocidade?: number;
@@ -105,6 +118,8 @@ export interface Orcamento {
   total_tributos: number;
   total_comissao: number;
   total_peso: number;
+  total_peso_fisico_kg?: number | null;
+  total_peso_cobrado_kg?: number | null;
   total_custo_mp: number;
   total_fabricacao: number;
 

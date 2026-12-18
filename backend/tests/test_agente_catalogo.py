@@ -43,8 +43,37 @@ def test_sem_custo_laser():
     with pytest.raises(ValueError): preparar(entrada(),c,Engine())
 
 
-def test_densidade_divergente():
-    c=cat();c['materiais'][0]['densidade']=8.
+@pytest.mark.parametrize("material,liga,densidade,coef", [
+    ("INOX", "A 304", 7.86, 8.2), ("ALUMÍNIO", "5052", 2.71, 3.2),
+])
+def test_densidade_fisica_e_coeficiente_comercial_independentes(material, liga, densidade, coef):
+    from app.agente_ia.catalogo import simular
+    c=cat()
+    c['materiais'][0].update(nome=material,tipo=liga,densidade=densidade)
+    c['laser'][0]['material']=material
+    p=entrada(material_desenho=f"{material} {liga}")
+    r=simular(p,c)
+    assert r['completo']
+    pesos=r['items_calculados'][0]['pesos']
+    assert pesos['densidade_fisica_kg_dm3']==densidade
+    assert pesos['coeficiente_comercial_kg_dm3']==coef
+    assert r['total_peso_fisico_kg']==pytest.approx(100*200*3*10*densidade/1e6)
+    assert r['total_peso_cobrado_kg']==pytest.approx(sum(b['analise_cobranca']['peso_cobrado_kg'] for b in r['bins_utilizados']))
+    assert r['total_peso_cobrado_kg']==pytest.approx(pesos['peso_cobrado_kg'])
+    c['materiais'][0]['densidade']=densidade+.01
+    outro=simular(p,c)
+    assert outro['total_peso_fisico_kg'] > r['total_peso_fisico_kg']
+    assert outro['total_nf']==r['total_nf']
+    assert outro['total_custo_mp']==r['total_custo_mp']
+    assert outro['fingerprint']!=r['fingerprint']
+    cliente=simular(entrada(material_desenho=f"{material} {liga}",material_cliente=True),c)
+    assert cliente['total_peso_cobrado_kg']==cliente['total_custo_mp']==0
+    assert cliente['total_peso_fisico_kg']>0
+
+
+@pytest.mark.parametrize("densidade", [0, None, float("nan")])
+def test_densidade_invalida(densidade):
+    c=cat(); c['materiais'][0]['densidade']=densidade
     with pytest.raises(ValueError): preparar(entrada(),c,Engine())
 
 
@@ -65,3 +94,15 @@ def test_operacoes_adicionais():
 def test_operacao_sem_blank_confirmado():
     with pytest.raises(ValueError):
         preparar(entrada(operacoes=[dict(nome='DOBRA',tempo_min=2.,base='unitario')]),cat(),Engine())
+
+
+def test_peso_do_formulario_manual_nao_e_snapshot_conferido():
+    from app.orcamentos.service import _build_item_response
+    from app.calculo.engine import CalculoEngine
+    itens, config, _ = preparar(entrada(), cat(), CalculoEngine())
+    item = itens[0]
+    item["source_metadata"]["pesos"]["peso_cobrado_kg"] = 1
+    calc = CalculoEngine().calcular_item(item, config)
+    res = _build_item_response(item, calc, item["operacoes"])
+    assert "pesos" not in res.source_metadata
+    assert res.source_metadata["codigo"] == "P1"

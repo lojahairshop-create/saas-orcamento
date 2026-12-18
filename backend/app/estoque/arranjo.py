@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.agente_ia.catalogo import numero
 from app.agente_ia.regras import material_norm
 from app.calculo.formulas import calcular_custo_mp
+from app.calculo.engine import CalculoEngine
 
 from app.engenharia.contornos import ContornoInput, construir_partes, validar_rotacoes
 from app.calculo.true_shape.orchestrator import TrueShapeOrchestrator
@@ -107,6 +108,7 @@ def conferir_reposicao(pedido, cadastro):
         raise ValueError('Material ou liga do cadastro diverge do estoque confirmado.')
     return dict(material_id=str(pedido.material_id), material=cadastro['nome'], tipo=cadastro['tipo'],
                 preco_kg=numero(cadastro.get('preco_kg')), densidade=numero(cadastro.get('densidade')),
+                coeficiente_comercial_kg_dm3=CalculoEngine().get_densidade(cadastro['nome']),
                 espessura_mm=pedido.espessura, criterio='reposicao_kg_atual',
                 impostos_inclusos=False)
 
@@ -116,11 +118,12 @@ def valorar_cenarios(resultado, reposicao):
     Área cobrada já desconta somente retalhos externos conservadores.
     Desembolso bruto de compra é outra grandeza; não somá-lo ao custo de MP.
     """
-    kg_mm2 = reposicao['espessura_mm'] * reposicao['densidade'] / 1_000_000
+    kg_mm2 = reposicao['espessura_mm'] * reposicao['coeficiente_comercial_kg_dm3'] / 1_000_000
+    kg_fisico_mm2 = reposicao['espessura_mm'] * reposicao['densidade'] / 1_000_000
     preco = reposicao['preco_kg']
 
-    def custo(area):
-        valor = calcular_custo_mp(area * kg_mm2, preco, 0.)
+    def custo(area, kg_por_mm2=kg_mm2):
+        valor = calcular_custo_mp(area * kg_por_mm2, preco, 0.)
         if not math.isfinite(valor) or valor < 0:
             raise ValueError('Custo de reposição inválido; confira o cadastro.')
         return round(valor, 2)
@@ -138,7 +141,7 @@ def valorar_cenarios(resultado, reposicao):
             custo_reposicao_estoque=custo(propria),
             custo_reposicao_compra=custo(nova),
             custo_reposicao_total=custo(propria+nova),
-            desembolso_compra_bruto=custo(c['area_compra_mm2']),
+            desembolso_compra_bruto=custo(c['area_compra_mm2'], kg_fisico_mm2),
         )
         completos.append(i)
     if completos:

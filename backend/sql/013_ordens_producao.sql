@@ -63,8 +63,9 @@ begin
     'comprimento_mm', i.comprimento,
     'perimetro_mm', i.perimetro,
     'entradas_laser', i.num_entradas,
-    'peso_unitario_kg', i.peso_unitario,
-    'peso_total_kg', i.peso_total,
+    'peso_unitario_kg', case when p.fisico_valido then (p.pesos->>'peso_fisico_unitario_kg')::numeric else i.peso_unitario end,
+    'peso_total_kg', case when p.fisico_valido then (p.pesos->>'peso_fisico_total_kg')::numeric else i.peso_total end,
+    'peso_origem', case when p.fisico_valido then 'estimativa_fisica_cadastro' else 'legado_nao_conferido' end,
     'chapa_l_mm', i.chapa_l,
     'chapa_c_mm', i.chapa_c,
     'qtd_chapas', i.qtd_chapas,
@@ -76,7 +77,16 @@ begin
       case when jsonb_typeof(i.operacoes)='array' then i.operacoes else '[]'::jsonb end
     ) with ordinality as op(value,ord)), '[]'::jsonb)
   ) order by i.created_at, i.id) into v_itens
-  from public.orcamento_itens i where i.orcamento_id=new.id;
+  from public.orcamento_itens i
+  cross join lateral (select to_jsonb(i)->'source_metadata'->'pesos' as pesos) m
+  cross join lateral (select m.pesos,
+    case when m.pesos->'versao'='1'::jsonb
+      and jsonb_typeof(m.pesos->'peso_fisico_total_kg')='number'
+      and jsonb_typeof(m.pesos->'peso_fisico_unitario_kg')='number'
+      then (m.pesos->>'peso_fisico_unitario_kg')::numeric > 0
+        and (m.pesos->>'peso_fisico_total_kg')::numeric > 0
+      else false end as fisico_valido) p
+  where i.orcamento_id=new.id;
 
   select coalesce(jsonb_agg(jsonb_build_object('item_id', j->>'item_id',
      'mensagem', 'Confirmar código, revisão ou desenho de fabricação ausente.')), '[]'::jsonb)

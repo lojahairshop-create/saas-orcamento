@@ -6,6 +6,7 @@ export type ItemOP = {
   item_id: string; descricao: string; codigo: string|null; revisao: string|null; arquivo: string|null;
   quantidade: number; material: string; tipo_material: string|null; espessura_mm: number;
   largura_mm: number; comprimento_mm: number; perimetro_mm: number; entradas_laser: number;
+  peso_origem?: "estimativa_fisica_cadastro" | "legado_nao_conferido";
   peso_unitario_kg: number; peso_total_kg: number; chapa_l_mm: number; chapa_c_mm: number;
   qtd_chapas: number; origem_material: string|null; tempo_corte_laser_min_registrado: number;
   operacoes: {nome:string|null; tempo_min_registrado:number|null}[];
