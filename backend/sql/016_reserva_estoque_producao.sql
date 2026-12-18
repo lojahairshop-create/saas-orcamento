@@ -2,6 +2,8 @@
 begin;
 alter table public.estoque_chapas add column quantidade_reservada integer not null default 0
   check (quantidade_reservada >= 0);
+alter table public.estoque_chapas add constraint estoque_chapas_quantidade_nao_negativa
+  check (quantidade >= 0);
 -- Estoque próprio não pode ser consultado ou editado por outro usuário.
 drop policy if exists "Permitir leitura de estoque para autenticados" on public.estoque_chapas;
 drop policy if exists "Permitir escrita de estoque para autenticados" on public.estoque_chapas;
@@ -41,7 +43,7 @@ create table public.op_reserva_chapas (
   check (origem='estoque' or tipo_registro_estoque is null)
 );
 alter table public.op_reserva_chapas enable row level security;
-revoke all on public.op_reserva_chapas from public, anon, authenticated;
+revoke all on public.op_reserva_chapas from public, anon, authenticated, service_role;
 grant select,insert,update on public.op_reserva_chapas to service_role;
 create index op_reserva_chapas_usuario_op on public.op_reserva_chapas(user_id,op_id);
 
@@ -135,6 +137,7 @@ begin
     raise exception 'Orçamento possui movimentação legada; conferir antes de aprovar';
   end if;
   if jsonb_typeof(p_chapas) is distinct from 'array' or jsonb_array_length(p_chapas)=0 or
+     jsonb_typeof(v_o.nesting_json) is distinct from 'array' or
      jsonb_array_length(p_chapas)<>jsonb_array_length(v_o.nesting_json) then raise exception 'Plano de chapas incompleto'; end if;
   -- Ordem global de aquisição de locks evita deadlock entre duas OPs.
   perform 1 from public.estoque_chapas e where e.id in
