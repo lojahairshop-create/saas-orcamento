@@ -2,7 +2,7 @@
 Rotas para processamento de engenharia: leitura de DXF e algoritmo de Nesting.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 
@@ -330,3 +330,64 @@ def previa_contorno(payload: PreviaContornoInput,current_user: dict = Depends(ge
         raise HTTPException(503,'Falha na prévia de contornos.') from None
     return {'resultado':resultado,'geometrias':[p.model_dump() for p in parts],
             'simulacao_apenas':True,'liberado_para_fabricacao':False}
+
+
+async def _ler_pdf(file):
+    import os
+    from app.engenharia.pdf_contorno import MAX_PDF
+    if os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true':
+        raise HTTPException(503,'Prévia geométrica indisponível.')
+    if not (file.filename or '').lower().endswith('.pdf'):
+        raise HTTPException(400,'Envie um PDF.')
+    dados=await file.read(MAX_PDF+1)
+    if len(dados)>MAX_PDF:
+        raise HTTPException(413,'PDF acima de 8 MiB.')
+    return dados
+
+
+@router.post('/pdf-previa')
+async def pdf_previa(file: UploadFile=File(...), pagina: int=Form(1),
+                     current_user: dict=Depends(get_current_user)):
+    from fastapi.concurrency import run_in_threadpool
+    from app.engenharia.pdf_contorno import previa_pdf
+    try:
+        dados=await _ler_pdf(file)
+        return await run_in_threadpool(previa_pdf,dados,pagina)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    except Exception:
+        raise HTTPException(422,'Não foi possível ler a página do PDF.') from None
+    finally:
+        await file.close()
+
+
+@router.post('/processar-pdf')
+async def processar_pdf_contorno(file: UploadFile=File(...), pagina: int=Form(...),
+                                selecionados: str=Form(...), largura_mm: float=Form(...),
+                                comprimento_mm: float=Form(...), sha256: str=Form(...),
+                                confirmar_blank: bool=Form(False),
+                                current_user: dict=Depends(get_current_user)):
+    import json
+    from pathlib import PurePath
+    from fastapi.concurrency import run_in_threadpool
+    from app.engenharia.pdf_contorno import processar_pdf,MAX_OBJETOS
+    try:
+        dados=await _ler_pdf(file)
+        if len(selecionados)>30000:
+            raise ValueError('Seleção extensa demais.')
+        ids=json.loads(selecionados)
+        if not isinstance(ids,list) or len(ids)>MAX_OBJETOS or any(not isinstance(x,str) or len(x)>10 for x in ids):
+            raise ValueError('Seleção inválida.')
+        r=await run_in_threadpool(processar_pdf,dados,pagina,ids,largura_mm,comprimento_mm,sha256,confirmar_blank)
+        nome=PurePath((file.filename or '').replace(chr(92),'/')).name
+        return {**r,'filename':f'{nome} · p. {pagina}'}
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    except Exception:
+        raise HTTPException(422,'Não foi possível converter a seleção do PDF.') from None
+    finally:
+        await file.close()

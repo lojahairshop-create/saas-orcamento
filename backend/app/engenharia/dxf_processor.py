@@ -596,9 +596,8 @@ class DXFProcessor:
         Curvas são aproximadas por polilinhas; não é saída CNC.
         """
         from ezdxf.path import make_path
-        from shapely.geometry import LineString, Polygon
-        from shapely.ops import polygonize_full
-        from shapely.affinity import translate
+        from shapely.geometry import LineString
+        from app.engenharia.contornos import fechar_contorno
         if not 0 < tolerancia <= 0.1:
             raise ValueError("Tolerância inválida.")
         with tempfile.NamedTemporaryFile(suffix=".dxf", delete=False) as tmp:
@@ -627,29 +626,4 @@ class DXFProcessor:
             total+=len(coords)
             if total>3000:
                 raise ValueError("Contorno excede 3.000 vértices.")
-        if not linhas:
-            raise ValueError("DXF sem contorno.")
-        polys,cuts,dangles,invalid=polygonize_full(linhas)
-        if not cuts.is_empty or not dangles.is_empty or not invalid.is_empty:
-            raise ValueError("Contornos abertos, duplicados ou inválidos.")
-        faces=list(polys.geoms)
-        if not faces:
-            raise ValueError("Nenhum contorno fechado.")
-        # O polygonize também devolve as faces internas. Encontre a única
-        # casca externa pela contenção de cascas sólidas, e não pela área líquida.
-        shells=[Polygon(p.exterior) for p in faces]
-        roots=[i for i,p in enumerate(shells) if not any(j!=i and q.contains(p) for j,q in enumerate(shells))]
-        if len(roots)!=1:
-            raise ValueError("Envie uma peça por DXF, com um único contorno externo.")
-        idx=roots[0]
-        geom=faces[idx]
-        # Ilhas dentro de miolos exigem interpretação de montagem: bloquear.
-        if len(faces)!=1+len(geom.interiors) or not geom.is_valid or geom.area<=0:
-            raise ValueError("Topologia interna ambígua.")
-        x,y,_,_=geom.bounds
-        geom=translate(geom,-x,-y)
-        w,h=geom.bounds[2:]
-        return dict(outer=list(geom.exterior.coords),holes=[list(r.coords) for r in geom.interiors],
-            largura=w,comprimento=h,area_liquida_mm2=geom.area,
-            perimetro=geom.length,num_entradas=1+len(geom.interiors),
-            tolerancia_mm=tolerancia,unidades="mm",geometria="contorno_aproximado")
+        return fechar_contorno(linhas, tolerancia)

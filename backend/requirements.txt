@@ -18,3 +18,5 @@ reportlab
 
 rectpack
 psutil
+
+pdfplumber>=0.11.9,<0.12
