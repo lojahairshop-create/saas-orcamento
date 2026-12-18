@@ -85,3 +85,98 @@ def test_schema_roteiro_obrigatorio_no_provedor():
     d=schema_estrito()['$defs']['Desenho']
     assert 'roteiro' in d['required']
     assert d['additionalProperties'] is False
+
+
+def test_pdf_sem_pedido_nao_presume_quantidade():
+    e = dados(qtd=99)
+    r = conferir(e, {'A1':'p.pdf'}, somente_desenhos=True)
+    assert r['somente_desenhos'] is True
+    assert r['itens'][0]['quantidade'] is None
+    assert r['itens'][0]['pedido']['quantidade'] is None
+    assert r['itens'][0]['status'] == 'quantidade_pendente'
+    assert not r['liberado_para_orcamento'] and not r['pendencias']
+
+
+def test_pdf_sem_pedido_recupera_desenho_sem_candidato_da_ia():
+    e = dados()
+    e.pedidos.clear()
+    r = conferir(e, {'A1':'p.pdf'}, somente_desenhos=True)
+    assert r['itens'][0]['codigo'] == 'P-01'
+
+
+def test_pdf_sem_pedido_mantem_bloqueios_tecnicos():
+    e = dados(material=None, esp=None)
+    r = conferir(e, {'A1':'p.pdf'}, somente_desenhos=True)
+    assert r['itens'][0]['status'] == 'bloqueado'
+    assert len(r['itens'][0]['pendencias']) == 2
+
+
+def test_pdf_sem_pedido_nao_escolhe_revisao():
+    e = dados()
+    e.desenhos.append(e.desenhos[0].model_copy(update={'revisao':'B', 'arquivo_id':'A2'}))
+    r = conferir(e, {'A1':'p.pdf','A2':'p2.pdf'}, somente_desenhos=True)
+    assert len(r['itens']) == 1
+    assert r['itens'][0]['status'] == 'bloqueado'
+    assert r['itens'][0]['desenho'] is None
+
+
+def test_pdf_sem_codigo_nao_cria_identificador_falso():
+    e = dados()
+    e.desenhos[0].codigo = None
+    r = conferir(e, {'A1':'p.pdf'}, somente_desenhos=True)
+    assert not r['itens']
+    assert any('Código não identificado' in p for p in r['pendencias'])
+
+
+def test_pdf_sem_pedido_ignora_arquivo_invalido():
+    r = conferir(dados(), {'A2':'real.pdf'}, somente_desenhos=True)
+    assert not r['itens'] and r['pendencias']
+
+
+def test_payload_sem_pedido_especifica_modo():
+    p = montar_payload('modelo-teste', '  ', [('A1','p.pdf',b'%PDF-')])
+    assert json.loads(p['input'][0]['content'][0]['text'])['somente_desenhos']
+    assert 'Retorne pedidos=[]' in p['instructions']
+
+
+@pytest.fixture
+def cliente_analise(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.agente_ia import router as modulo
+
+    async def extracao_mock(modelo, chave, pedido, arquivos):
+        assert arquivos[0][0] == 'A1'
+        assert arquivos[0][2].startswith(b'%PDF-')
+        return dados()
+
+    monkeypatch.setenv('AGENTE_IA_HABILITADO','true')
+    monkeypatch.setenv('OPENAI_API_KEY','teste-sem-rede')
+    monkeypatch.setenv('AGENTE_IA_MODELO','teste')
+    monkeypatch.setenv('AGENTE_IA_MEMORIA_HABILITADA','false')
+    monkeypatch.setattr(modulo,'extrair',extracao_mock)
+    app = FastAPI()
+    app.include_router(modulo.router)
+    app.dependency_overrides[modulo.get_current_user] = lambda: {'id':'teste'}
+    with TestClient(app) as cliente:
+        yield cliente
+
+
+def test_endpoint_pdf_sem_solicitacao(cliente_analise):
+    p = cliente_analise.post('/analisar', data={'autorizacao':'true'},
+                             files={'arquivos':('p.pdf',b'%PDF-test','application/pdf')})
+    assert p.status_code == 200, p.text
+    assert p.json()['itens'][0]['status'] == 'quantidade_pendente'
+    assert p.json()['itens'][0]['quantidade'] is None
+
+
+def test_endpoint_pdf_com_pedido(cliente_analise):
+    p = cliente_analise.post('/analisar', data={'autorizacao':'true','solicitacao':'P-01 10'},
+                             files={'arquivos':('p.pdf',b'%PDF-test','application/pdf')})
+    assert p.status_code == 200, p.text
+    assert p.json()['itens'][0]['quantidade'] == 10
+
+
+def test_endpoint_pdf_sem_autorizacao(cliente_analise):
+    p = cliente_analise.post('/analisar', files={'arquivos':('p.pdf',b'%PDF-test','application/pdf')})
+    assert p.status_code == 400

@@ -26,3 +26,38 @@ def test_cota_explicita():
 
 def test_nao_presume_dimensao_final():
     assert avaliar_blank(None,2.)['status']=='pendente'
+
+
+def externas(**kw):
+    return dados(**(dict(trechos_tangentes_mm=[], abas_externas_mm=[50.,40.],
+                        evidencia_abas_externas='Seção B: abas até o vértice virtual') | kw))
+
+
+def test_uma_dobra_cotas_externas():
+    r = avaliar_blank(externas(), 2.)
+    assert r['origem'] == 'desenvolvimento_abas_externas'
+    assert r['status'] == 'conferir'
+    assert r['recuo_externo_mm'] == pytest.approx(5.)
+    assert r['deducao_dobra_mm'] == pytest.approx(10-math.pi/2*3.8)
+    assert r['comprimento_mm'] == pytest.approx(80+math.pi/2*3.8)
+
+
+def test_cotas_externas_angulo_nao_reto():
+    r = avaliar_blank(externas(dobras=[dict(angulo_dobra_graus=60., raio_interno_mm=3., evidencia='Seção 60 graus')]),2.)
+    assert r['comprimento_mm'] == pytest.approx(90-10*math.tan(math.pi/6)+math.pi/3*3.8)
+
+
+@pytest.mark.parametrize('kw',[
+    {'abas_externas_mm':[2.,40.]},
+    {'abas_externas_mm':[50.]},
+    {'evidencia_abas_externas':''},
+    {'trechos_tangentes_mm':[30.,30.]},
+    {'fator_k':None},
+    {'dobras':[dict(angulo_dobra_graus=90.,raio_interno_mm=3.,evidencia='Seção')]*2},
+])
+def test_abas_externas_ambiguas_ou_incompativeis(kw):
+    assert avaliar_blank(externas(**kw),2.)['status']=='pendente'
+
+
+def test_duas_representacoes_consistentes():
+    assert avaliar_blank(externas(trechos_tangentes_mm=[45.,35.]),2.)['status']=='conferir'

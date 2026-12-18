@@ -679,7 +679,7 @@ async def list_orcamentos(
     if search:
         search_clean = search.strip()
         if search_clean:
-            safe_search = search_clean.replace('"', '\"').replace('%', '\%').replace('_', '\_')
+            safe_search = search_clean.replace('"', r'\"').replace('%', r'\%').replace('_', r'\_')
             postgrest_value = f'"%{safe_search}%"'
             query = query.or_(f"numero.ilike.{postgrest_value},cliente_nome.ilike.{postgrest_value}")
 

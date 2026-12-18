@@ -12,6 +12,7 @@ pydantic-settings
 python-dotenv
 httpx
 pytest
+pytest-asyncio
 jinja2
 reportlab
 

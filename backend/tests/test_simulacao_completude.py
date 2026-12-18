@@ -1,6 +1,14 @@
 from app.orcamentos.service import create_orcamento, simular_comparacao
 from app.orcamentos.schemas import SimulacaoComparacaoRequest, ItemCreate, ClienteInfo
 import pytest
+from test_simular_comparacao import _mock_supabase
+
+
+@pytest.fixture(autouse=True)
+def catalogo_sem_retalhos(monkeypatch):
+    """Cenários geométricos determinísticos, independentes do banco real."""
+    monkeypatch.setattr('app.orcamentos.service.get_supabase_service_client', _mock_supabase)
+
 
 def criar_request_base():
     return SimulacaoComparacaoRequest(

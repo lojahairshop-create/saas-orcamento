@@ -16,7 +16,7 @@ MAX_FILES = 8
 
 
 @router.post('/analisar')
-async def analisar(solicitacao: str = Form(...), autorizacao: bool = Form(False),
+async def analisar(solicitacao: str = Form(""), autorizacao: bool = Form(False),
                    arquivos: list[UploadFile] = File(...), user: dict = Depends(get_current_user)):
     try:
         if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
@@ -24,7 +24,7 @@ async def analisar(solicitacao: str = Form(...), autorizacao: bool = Form(False)
         chave, modelo = os.getenv('OPENAI_API_KEY'), os.getenv('AGENTE_IA_MODELO')
         if not chave or not modelo: raise HTTPException(503, 'Provedor IA não configurado.')
         if not autorizacao: raise HTTPException(400, 'Confirme a autorização para processar documentos no provedor externo.')
-        if not solicitacao.strip() or len(solicitacao) > 20000: raise HTTPException(400, 'Informe uma solicitação de até 20.000 caracteres.')
+        if len(solicitacao) > 20000: raise HTTPException(400, 'A solicitação deve ter até 20.000 caracteres.')
         if not 1 <= len(arquivos) <= MAX_FILES: raise HTTPException(400, 'Anexe de 1 a 8 PDFs.')
         documentos, total = [], 0
         for i, arq in enumerate(arquivos, 1):
@@ -37,7 +37,8 @@ async def analisar(solicitacao: str = Form(...), autorizacao: bool = Form(False)
             documentos.append((f'A{i}', nome, dados))
         try:
             resultado = await extrair(modelo, chave, solicitacao, documentos)
-            resposta = conferir(resultado, {aid: nome for aid, nome, _ in documentos})
+            resposta = conferir(resultado, {aid: nome for aid, nome, _ in documentos},
+                                 somente_desenhos=not solicitacao.strip())
             if memoria_habilitada():
                 try:
                     await run_in_threadpool(lambda: MemoriaStore(user["id"]).anexar_referencias(resposta))

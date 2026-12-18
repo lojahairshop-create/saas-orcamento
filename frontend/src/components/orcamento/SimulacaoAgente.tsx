@@ -86,7 +86,7 @@ export default function SimulacaoAgente({itens}:{itens:Item[]}){
     {process.env.NEXT_PUBLIC_AGENTE_IA_CHAT_HABILITADO==="true" && cat && linhas.length===itens.length && linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0&&l.quantidade<=500) && <ChatAgente contexto={contextoChat} aplicar={aplicarChat} disabled={busy||salvamentoBloqueia}/>}
     {cat&&linhas.length===itens.length&&<fieldset disabled={busy||salvamentoBloqueia} className="space-y-4">
       {itens.map((i,j)=>{const l=linhas[j],ms=candidatos(i,cat);return <article key={j} className="rounded-xl border border-slate-200 p-4 space-y-3">
-        <h3 className="font-medium">{i.codigo} · {l.quantidade} un.</h3><p className="text-xs text-slate-600">Blank para corte: {i.blank?.largura_mm?.toFixed(2)} × {i.blank?.comprimento_mm?.toFixed(2)} mm — conferir.</p>{l.quantidade!==i.quantidade&&<p className="text-xs text-amber-800">Quantidade comercial alterada: solicitação original {i.quantidade} un.</p>}
+        <h3 className="font-medium">{i.codigo} · {l.quantidade>0?l.quantidade+" un.":"Quantidade a informar"}</h3><p className="text-xs text-slate-600">Blank para corte: {i.blank?.largura_mm?.toFixed(2)} × {i.blank?.comprimento_mm?.toFixed(2)} mm — conferir.</p>{i.quantidade!=null&&l.quantidade!==i.quantidade&&<p className="text-xs text-amber-800">Quantidade comercial alterada: solicitação original {i.quantidade} un.</p>}
         <div className="grid sm:grid-cols-2 gap-3">
           <label className="text-xs">Quantidade comercial<input type="number" min="1" max="500" step="1" className={field} value={l.quantidade||""} onChange={e=>editar(j,{quantidade:Number(e.target.value)})}/></label>
           <label className="text-xs">Material correspondente<select className={field} value={l.material_id} onChange={e=>editar(j,{material_id:e.target.value})}><option value="">Selecione</option>{ms.map(m=><option key={m.id} value={m.id}>{m.nome} {m.tipo} · {brl(m.preco_kg)}/kg</option>)}</select></label>
@@ -114,7 +114,7 @@ export default function SimulacaoAgente({itens}:{itens:Item[]}){
         {([{label:"Margem sobre custo (%)",v:margem,set:setMargem},{label:"IPI (%)",v:ipi,set:setIpi},{label:"Comissão (%)",v:comissao,set:setComissao}]).map(x=><label key={x.label} className="text-xs">{x.label}<input type="number" min="0" step="0.1" className={field} value={x.v} onChange={e=>{x.set(e.target.value);setResultado(null)}}/></label>)}
       </div>
       <p className="text-xs text-slate-500">A prévia segue a fórmula comercial vigente do SaaS, não a fórmula provisória 5% / 35% / 32% do prompt.</p>
-      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmado} onChange={e=>{setConfirmado(e.target.checked);setResultado(null)}}/>Conferi os desenhos, dimensões do blank planificado, perímetros, roteiro, tempos (por peça ou lote) e preço de chapa. Confirmo que não faltam processos nem custos nesta prévia.</label>
+      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmado} onChange={e=>{setConfirmado(e.target.checked);setResultado(null)}}/>Conferi as quantidades comerciais, desenhos, dimensões do blank planificado, perímetros, roteiro, tempos (por peça ou lote) e preço de chapa. Confirmo que não faltam processos nem custos nesta prévia.</label>
       <button type="button" disabled={!valido||busy} onClick={simular} className="rounded-lg bg-teal-700 text-white px-4 py-2 disabled:opacity-40">{busy?"Calculando...":"Simular custos"}</button>
     </fieldset>}
     {resultado&&(!resultado.completo?<p className="text-sm text-amber-800">Arranjo incompleto. Confira dimensões e formatos de chapa; não há preço final.</p>:<div className="border-t pt-4 space-y-2 text-sm">
@@ -124,3 +124,4 @@ export default function SimulacaoAgente({itens}:{itens:Item[]}){
     {process.env.NEXT_PUBLIC_AGENTE_IA_RASCUNHO_HABILITADO==="true" && resultado?.completo && resultado.fingerprint && simulacaoConfirmada!=null && valido && <SalvarRascunhoAgente key={resultado.fingerprint} fingerprint={resultado.fingerprint} simulacao={simulacaoConfirmada} bloqueio={setSalvamentoBloqueia} desatualizar={()=>{setResultado(null);setSimulacaoConfirmada(null);setConfirmado(false);setSalvamentoBloqueia(false)}}/>}
   </section>
 }
+

@@ -38,6 +38,10 @@ class GeometriaChapa(Estrito):
     dobras: list[DobraCotada]
     fator_k: float | None
     evidencia_fator_k: str
+    # Apenas uma dobra: duas abas externas medidas desde as extremidades
+    # até a interseção teórica das faces externas (vértice virtual).
+    abas_externas_mm: list[float] = Field(default_factory=list)
+    evidencia_abas_externas: str = ''
 
 
 def avaliar_blank(g, espessura):
@@ -56,7 +60,10 @@ def avaliar_blank(g, espessura):
         return {'status':'pendente','motivo':'Espessura, largura constante ou evidência da seção pendente.'}
     if g.fator_k is None or not 0<=g.fator_k<=0.5 or not g.evidencia_fator_k.strip():
         return {'status':'pendente','motivo':'Fator K documentado para material, raio e ferramenta necessário; não será presumido.'}
-    if not g.dobras or len(g.dobras)>20 or len(g.trechos_tangentes_mm)!=len(g.dobras)+1 or any(v<0 or not math.isfinite(v) for v in g.trechos_tangentes_mm):
+    if not g.dobras or len(g.dobras)>20:
+        return {'status':'pendente','motivo':'Confirme todas as dobras da seção.'}
+    trechos = g.trechos_tangentes_mm
+    if trechos and (len(trechos)!=len(g.dobras)+1 or any(v<0 or not math.isfinite(v) for v in trechos)):
         return {'status':'pendente','motivo':'Confirme todos os trechos retos entre tangências.'}
     arcos=[]
     for d in g.dobras:
@@ -64,12 +71,31 @@ def avaliar_blank(g, espessura):
         if a is None or not 0<a<180 or ri is None or ri<0 or not d.evidencia.strip():
             return {'status':'pendente','motivo':'Ângulo de dobra, raio interno ou evidência ausente.'}
         arcos.append(math.radians(a)*(ri+g.fator_k*espessura))
-    comprimento=sum(g.trechos_tangentes_mm)+sum(arcos)
+    origem = 'desenvolvimento_tangente'
+    detalhes = {}
+    if g.abas_externas_mm:
+        if len(g.dobras)!=1 or len(g.abas_externas_mm)!=2 or not g.evidencia_abas_externas.strip() or any(not positivo(v) or not math.isfinite(v) for v in g.abas_externas_mm):
+            return {'status':'pendente','motivo':'Cotas externas somente para uma dobra, com duas abas até o vértice virtual e evidência.'}
+        d = g.dobras[0]
+        recuo = (d.raio_interno_mm+espessura)*math.tan(math.radians(d.angulo_dobra_graus)/2)
+        calculados = [v-recuo for v in g.abas_externas_mm]
+        if not math.isfinite(recuo) or any(v<0 for v in calculados):
+            return {'status':'pendente','motivo':'Abas externas incompatíveis com raio, espessura e ângulo.'}
+        if trechos and any(not math.isclose(a,b,rel_tol=0,abs_tol=1e-6) for a,b in zip(trechos,calculados)):
+            return {'status':'pendente','motivo':'Cotas externas e trechos tangentes divergentes; confirme a seção.'}
+        trechos = calculados
+        origem = 'desenvolvimento_abas_externas'
+        detalhes = {'recuo_externo_mm':recuo, 'deducao_dobra_mm':2*recuo-arcos[0],
+                    'evidencia_abas_externas':g.evidencia_abas_externas}
+    if not trechos:
+        return {'status':'pendente','motivo':'Confirme todos os trechos retos entre tangências ou as duas abas externas de uma única dobra.'}
+    comprimento=sum(trechos)+sum(arcos)
     if not positivo(comprimento) or not math.isfinite(comprimento):
         return {'status':'pendente','motivo':'Comprimento desenvolvido inválido.'}
-    return {'status':'conferir','origem':'desenvolvimento_tangente','largura_mm':g.largura_constante_mm,
+    return {'status':'conferir','origem':origem,'largura_mm':g.largura_constante_mm,
             'comprimento_mm':comprimento,'fator_k':g.fator_k,'arcos_neutros_mm':arcos,
-            'evidencia':g.evidencia_blank,'evidencia_fator_k':g.evidencia_fator_k}
+            'evidencia':g.evidencia_blank,'evidencia_fator_k':g.evidencia_fator_k,
+            **detalhes}
 
 
 class Desenho(Estrito):
@@ -105,7 +131,7 @@ def positivo(v):
     return v is not None and v > 0
 
 
-def conferir(extracao: Extracao, arquivos: dict[str, str]):
+def conferir(extracao: Extracao, arquivos: dict[str, str], *, somente_desenhos: bool = False):
     """Desenho prevalece como candidato; nenhuma divergência é aprovada."""
     geral = list(extracao.pendencias)
     vistos = {d.arquivo_id for d in extracao.desenhos}
@@ -114,15 +140,31 @@ def conferir(extracao: Extracao, arquivos: dict[str, str]):
     for a in vistos - arquivos.keys():
         geral.append('Referência de arquivo inválida na extração.')
     desenhos = [d for d in extracao.desenhos if d.arquivo_id in arquivos]
+    # No modo sem pedido, o desenho identifica candidatos, jamais a quantidade
+    # comercial. Descartamos pedidos inferidos pelo provedor neste modo.
+    pedidos = extracao.pedidos
+    if somente_desenhos:
+        pedidos = []
+        codigos_vistos = set()
+        for d in desenhos:
+            codigo = norm(d.codigo)
+            if not codigo:
+                geral.append(f'Código não identificado no desenho: {arquivos[d.arquivo_id]}.')
+                continue
+            if codigo in codigos_vistos:
+                continue
+            codigos_vistos.add(codigo)
+            pedidos.append(Pedido(codigo=d.codigo, quantidade=None, material=None,
+                                  espessura_mm=None, evidencia=d.evidencia))
     itens = []
-    for p in extracao.pedidos:
+    for p in pedidos:
         problemas = []
         codigo = norm(p.codigo)
         if not codigo or not p.evidencia.strip():
             problemas.append('Código ou evidência da solicitação ausente.')
-        if not positivo(p.quantidade):
+        if not somente_desenhos and not positivo(p.quantidade):
             problemas.append('Quantidade comercial ausente ou inválida.')
-        if sum(norm(x.codigo) == codigo for x in extracao.pedidos) > 1:
+        if sum(norm(x.codigo) == codigo for x in pedidos) > 1:
             problemas.append('Código repetido na solicitação; confirmar quantidades.')
         ds = [d for d in desenhos if codigo and norm(d.codigo) == codigo]
         d = ds[0] if len(ds) == 1 else None
@@ -143,13 +185,15 @@ def conferir(extracao: Extracao, arquivos: dict[str, str]):
                       'desenho': d.model_dump() if d else None,
                       'blank': avaliar_blank(d.geometria,d.espessura_mm) if d else None,
                       'arquivo': arquivos[d.arquivo_id] if d else None,
-                      'pendencias': problemas, 'status': 'bloqueado' if problemas else 'revisar_extracao'})
-    codigos = {norm(p.codigo) for p in extracao.pedidos if norm(p.codigo)}
+                      'pendencias': problemas, 'status': 'bloqueado' if problemas else
+                      ('quantidade_pendente' if somente_desenhos else 'revisar_extracao')})
+    codigos = {norm(p.codigo) for p in pedidos if norm(p.codigo)}
     for d in desenhos:
-        if norm(d.codigo) not in codigos:
+        if norm(d.codigo) not in codigos and not (somente_desenhos and not norm(d.codigo)):
             geral.append(f'Desenho sem pedido correspondente: {arquivos[d.arquivo_id]} ({d.codigo or "sem código"}).')
     if not itens: geral.append('Nenhum item comercial identificado.')
     return {'itens': itens, 'pendencias': geral, 'liberado_para_orcamento': False,
+            'somente_desenhos': somente_desenhos,
             'desenhos': [d.model_dump() for d in desenhos]}
 
 
