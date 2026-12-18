@@ -2,7 +2,11 @@
 import math
 from typing import Literal
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.agente_ia.catalogo import numero
+from app.agente_ia.regras import material_norm
+from app.calculo.formulas import calcular_custo_mp
 
 from app.engenharia.contornos import ContornoInput, construir_partes, validar_rotacoes
 from app.calculo.true_shape.orchestrator import TrueShapeOrchestrator
@@ -22,6 +26,14 @@ class ArranjoEstoqueInput(BaseModel):
     gap: float = Field(ge=.1, le=100)
     rotacoes: list[float] | None = Field(default=None, max_length=96)
     tolerancia_mm: float = Field(default=.05, gt=0, le=1)
+    material_id: UUID | None = None
+    confirmar_material_proprio: Literal[True] | None = None
+
+    @model_validator(mode='after')
+    def conferir_valorizacao(self):
+        if bool(self.material_id) != bool(self.confirmar_material_proprio):
+            raise ValueError('Confirme estoque próprio e selecione o cadastro de reposição.')
+        return self
 
     @field_validator('material', 'tipo_material')
     @classmethod
@@ -75,7 +87,63 @@ def preparar_candidatos(pedido, rows, user_id):
     return candidatos, pequenos
 
 
-def simular_arranjo_estoque(pedido, rows, user_id):
+def conferir_reposicao(pedido, cadastro):
+    """Exige especificação exata e custo/densidade do cadastro, nunca do payload."""
+    if not cadastro or str(cadastro.get('id')) != str(pedido.material_id):
+        raise ValueError('Material de reposição não encontrado.')
+    if (material_norm(cadastro.get('nome')) != material_norm(pedido.material)
+            or material_norm(cadastro.get('tipo')) != material_norm(pedido.tipo_material)):
+        raise ValueError('Material ou liga do cadastro diverge do estoque confirmado.')
+    return dict(material_id=str(pedido.material_id), material=cadastro['nome'], tipo=cadastro['tipo'],
+                preco_kg=numero(cadastro.get('preco_kg')), densidade=numero(cadastro.get('densidade')),
+                espessura_mm=pedido.espessura, criterio='reposicao_kg_atual',
+                impostos_inclusos=False)
+
+
+def valorar_cenarios(resultado, reposicao):
+    """Avalia apenas soluções completas já validadas pelo worker.
+    Área cobrada já desconta somente retalhos externos conservadores.
+    Desembolso bruto de compra é outra grandeza; não somá-lo ao custo de MP.
+    """
+    kg_mm2 = reposicao['espessura_mm'] * reposicao['densidade'] / 1_000_000
+    preco = reposicao['preco_kg']
+
+    def custo(area):
+        valor = calcular_custo_mp(area * kg_mm2, preco, 0.)
+        if not math.isfinite(valor) or valor < 0:
+            raise ValueError('Custo de reposição inválido; confira o cadastro.')
+        return round(valor, 2)
+
+    resultado['melhor_indice_compra'] = resultado['melhor_indice'] if resultado['completo'] else None
+    completos = []
+    for i, c in enumerate(resultado['cenarios']):
+        c['valorizacao'] = None
+        if not c['completo']:
+            continue
+        propria = sum(ch['area_cobrada_mm2'] for ch in c['chapas'] if ch['origem']=='estoque')
+        nova = sum(ch['area_cobrada_mm2'] for ch in c['chapas'] if ch['origem']=='compra')
+        c['valorizacao'] = dict(
+            peso_cobrado_kg=(propria+nova)*kg_mm2,
+            custo_reposicao_estoque=custo(propria),
+            custo_reposicao_compra=custo(nova),
+            custo_reposicao_total=custo(propria+nova),
+            desembolso_compra_bruto=custo(c['area_compra_mm2']),
+        )
+        completos.append(i)
+    if completos:
+        # Custo exato é proporcional à área cobrada; não usar centavos
+        # arredondados para desempatar. Compra mínima continua identificável.
+        planos = resultado['cenarios']
+        resultado['melhor_indice'] = min(completos, key=lambda i:(
+            planos[i]['area_cobrada_mm2'], planos[i]['area_compra_mm2'],
+            planos[i]['area_bruta_total_mm2'], planos[i]['quantidade_chapas']))
+    resultado['criterio'] = ('Menor custo estimado de reposição entre soluções completas encontradas; '
+        'compra nova bruta comparada separadamente. Sem impostos ou serviços; não garante ótimo global.')
+    return resultado
+
+
+def simular_arranjo_estoque(pedido, rows, user_id, cadastro=None):
+    reposicao = conferir_reposicao(pedido, cadastro) if pedido.material_id else None
     validar_rotacoes(pedido.rotacoes)
     parts=construir_partes(pedido.itens,pedido.tolerancia_mm)
     candidatos,pequenos=preparar_candidatos(pedido,rows,user_id)
@@ -83,7 +151,10 @@ def simular_arranjo_estoque(pedido, rows, user_id):
     dimensao=(candidatos[0]['largura'],candidatos[0]['comprimento']) if candidatos else (1.,1.)
     resultado=TrueShapeOrchestrator.execute([],dimensao,pedido.gap,rotations=pedido.rotacoes,
                                            canonical_parts=parts,candidatos_estoque=candidatos)
+    if reposicao:
+        valorar_cenarios(resultado, reposicao)
     return dict(resultado=resultado,geometrias=[p.model_dump() for p in parts],
                 registros_pequenos_ignorados=pequenos,simulacao_apenas=True,
                 reserva_realizada=False,liberado_para_fabricacao=False,
-                custo_monetario_calculado=False)
+                custo_monetario_calculado=bool(reposicao and resultado['completo']),
+                fonte_reposicao=reposicao)
