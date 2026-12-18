@@ -148,3 +148,110 @@ def simular(pedido, catalogo):
     r['fontes_cadastro']=fontes
     r['simulacao_apenas']=True
     return r
+
+
+class ComparacaoFormatosRetangular(DadosSimulacao):
+    itens: list[PecaConferida] = Field(min_length=1, max_length=50)
+    chapa_ids: list[str] = Field(min_length=1, max_length=4)
+
+
+def comparar_formatos_retangulares(pedido: ComparacaoFormatosRetangular, catalogo):
+    """Compara economicamente formatos comerciais para lotes retangulares conferidos.
+
+    Reutiliza integralmente simular() e a política conservadora de retalhos externos.
+    """
+    if len(set(pedido.chapa_ids)) != len(pedido.chapa_ids):
+        raise ValueError('Formatos de chapa repetidos na comparação econômica.')
+    if len({(p.material_id, p.espessura, p.material_cliente) for p in pedido.itens}) != 1:
+        raise ValueError('Comparação de formatos exige lote homogêneo (mesmo material, espessura e origem).')
+
+    cenarios = []
+    for cid in pedido.chapa_ids:
+        itens_fmt = [it.model_copy(update={'chapa_id': cid}) for it in pedido.itens]
+        sim_req = Simulacao(
+            estado=pedido.estado,
+            margem=pedido.margem,
+            ipi=pedido.ipi,
+            comissao=pedido.comissao,
+            itens=itens_fmt,
+        )
+        r = simular(sim_req, catalogo)
+        chapa_row = unico([c for c in catalogo['chapas'] if str(c['id']) == cid], 'Formato de chapa não encontrado.')
+        w, h = numero(chapa_row['largura']), numero(chapa_row['comprimento'])
+        bins = r.get('bins_utilizados') or []
+        completo = bool(r.get('completo'))
+        area_comprada = len(bins) * w * h
+        area_liquida = sum(
+            float(it.largura) * float(it.comprimento) * int(it.quantidade)
+            for it in pedido.itens
+        ) if completo else sum(
+            sum(float(p['w']) * float(p['h']) for p in (b.get('nesting_result') or {}).get('pecas_posicionadas', []))
+            for b in bins
+        )
+        area_credito = sum(float((b.get('analise_cobranca') or {}).get('area_credito_mm2', 0.0)) for b in bins)
+        area_cobrada = sum(float((b.get('analise_cobranca') or {}).get('area_cobrada_mm2', 0.0)) for b in bins)
+        retalhos = [
+            {**ret, 'chapa_indice': idx + 1}
+            for idx, b in enumerate(bins)
+            for ret in ((b.get('analise_cobranca') or {}).get('retalhos_candidatos') or [])
+        ]
+        cenarios.append({
+            'chapa_id': str(cid),
+            'formato': [w, h],
+            'completo': completo,
+            'quantidade_chapas': len(bins),
+            'area_comprada_mm2': round(area_comprada, 2),
+            'area_liquida_mm2': round(area_liquida, 2),
+            'area_credito_retalho_mm2': round(area_credito, 2),
+            'area_cobrada_mm2': round(area_cobrada, 2),
+            'aproveitamento_liquido_percentual': round((100.0 * area_liquida / area_comprada) if area_comprada > 0 else 0.0, 2),
+            'aproveitamento_cobrado_percentual': round((100.0 * area_liquida / area_cobrada) if area_cobrada > 0 else 0.0, 2),
+            'retalhos_aproveitaveis_count': len(retalhos),
+            'retalhos_candidatos': retalhos,
+            'custo_aquisicao_mp': round(float(r.get('total_custo_mp', 0.0)), 2) if completo else None,
+            'custo_fabricacao': round(float(r.get('total_fabricacao', 0.0)), 2) if completo else None,
+            'preco_venda': round(float(r.get('total_preco', 0.0)), 2) if completo else None,
+            'total_nf': round(float(r.get('total_nf', 0.0)), 2) if completo else None,
+            'simulacao': r,
+        })
+
+    melhor_eco = min(
+        range(len(cenarios)),
+        key=lambda i: (
+            not cenarios[i]['completo'],
+            cenarios[i]['total_nf'] if cenarios[i]['total_nf'] is not None else float('inf'),
+            cenarios[i]['custo_aquisicao_mp'] if cenarios[i]['custo_aquisicao_mp'] is not None else float('inf'),
+            cenarios[i]['area_cobrada_mm2'],
+            cenarios[i]['quantidade_chapas'],
+            cenarios[i]['area_comprada_mm2'],
+        ),
+    )
+    melhor_bruta = min(
+        range(len(cenarios)),
+        key=lambda i: (
+            not cenarios[i]['completo'],
+            cenarios[i]['area_comprada_mm2'],
+            cenarios[i]['quantidade_chapas'],
+        ),
+    )
+    completos = [c for c in cenarios if c['completo']]
+    nf_eco = cenarios[melhor_eco]['total_nf'] if cenarios[melhor_eco]['completo'] else None
+    nf_bruta = cenarios[melhor_bruta]['total_nf'] if cenarios[melhor_bruta]['completo'] else None
+    mp_eco = cenarios[melhor_eco]['custo_aquisicao_mp'] if cenarios[melhor_eco]['completo'] else None
+    mp_bruta = cenarios[melhor_bruta]['custo_aquisicao_mp'] if cenarios[melhor_bruta]['completo'] else None
+
+    for idx, c in enumerate(cenarios):
+        c['melhor_economico'] = idx == melhor_eco and c['completo']
+        c['melhor_area_bruta'] = idx == melhor_bruta and c['completo']
+
+    return {
+        'melhor_indice_economico': melhor_eco,
+        'melhor_indice_area_bruta': melhor_bruta,
+        'completo': bool(completos),
+        'divergencia_menor_area_bruta': bool(completos) and melhor_eco != melhor_bruta,
+        'economia_vs_menor_area_bruta_nf': round(nf_bruta - nf_eco, 2) if (nf_bruta is not None and nf_eco is not None) else 0.0,
+        'economia_vs_menor_area_bruta_mp': round(mp_bruta - mp_eco, 2) if (mp_bruta is not None and mp_eco is not None) else 0.0,
+        'cenarios': cenarios,
+        'criterio': 'Menor custo comercial final (Total NF) entre soluções completas, considerando crédito conservador de retalhos externos.',
+        'simulacao_apenas': True,
+    }

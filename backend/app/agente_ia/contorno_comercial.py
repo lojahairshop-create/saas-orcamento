@@ -113,3 +113,129 @@ def simular_contorno(pedido, catalogo):
                      liberado_para_fabricacao=False,liberado_para_rascunho=False,
                      total_peso_cobrado_kg=sum(b['analise_cobranca']['peso_cobrado_kg'] for b in bins))
     return resultado
+
+
+class CenarioFormatoContorno(Estrito):
+    chapa_id: str = Field(min_length=1, max_length=100)
+    chapas: list[ChapaContorno] = Field(min_length=1, max_length=60)
+
+
+class ComparacaoFormatosContorno(DadosSimulacao):
+    itens: list[PecaContorno] = Field(min_length=1, max_length=20)
+    cenarios: list[CenarioFormatoContorno] = Field(min_length=1, max_length=4)
+    gap: float = Field(ge=.1, le=100)
+    rotacoes: list[float] | None = Field(default=None, max_length=96)
+
+
+def _resumir_cenario_economico(chapa_id, sim):
+    bins = sim.get('bins_utilizados') or []
+    formato = list(bins[0]['dimensao']) if bins else [0.0, 0.0]
+    area_comprada = sum(float(b['dimensao'][0]) * float(b['dimensao'][1]) for b in bins)
+    area_liquida = sum(float(b.get('area_liquida_mm2', 0.0)) for b in bins)
+    area_credito = sum(float((b.get('analise_cobranca') or {}).get('area_credito_mm2', 0.0)) for b in bins)
+    area_cobrada = sum(float((b.get('analise_cobranca') or {}).get('area_cobrada_mm2', 0.0)) for b in bins)
+    retalhos = [
+        {**r, 'chapa_indice': idx + 1}
+        for idx, b in enumerate(bins)
+        for r in ((b.get('analise_cobranca') or {}).get('retalhos_candidatos') or [])
+    ]
+    aprov_liq = (100.0 * area_liquida / area_comprada) if area_comprada > 0 else 0.0
+    aprov_cob = (100.0 * area_liquida / area_cobrada) if area_cobrada > 0 else 0.0
+    return {
+        'chapa_id': str(chapa_id),
+        'formato': formato,
+        'completo': bool(sim.get('completo')),
+        'quantidade_chapas': len(bins),
+        'area_comprada_mm2': round(area_comprada, 2),
+        'area_liquida_mm2': round(area_liquida, 2),
+        'area_credito_retalho_mm2': round(area_credito, 2),
+        'area_cobrada_mm2': round(area_cobrada, 2),
+        'aproveitamento_liquido_percentual': round(aprov_liq, 2),
+        'aproveitamento_cobrado_percentual': round(aprov_cob, 2),
+        'retalhos_aproveitaveis_count': len(retalhos),
+        'retalhos_candidatos': retalhos,
+        'peso_liquido_kg': round(float(sim.get('total_peso', 0.0)), 4),
+        'peso_cobrado_kg': round(float(sim.get('total_peso_cobrado_kg', 0.0)), 4),
+        'custo_aquisicao_mp': round(float(sim.get('total_custo_mp', 0.0)), 2),
+        'custo_fabricacao': round(float(sim.get('total_fabricacao', 0.0)), 2),
+        'preco_venda': round(float(sim.get('total_preco', 0.0)), 2),
+        'total_tributos': round(float(sim.get('total_tributos', 0.0)), 2),
+        'total_comissao': round(float(sim.get('total_comissao', 0.0)), 2),
+        'total_nf': round(float(sim.get('total_nf', 0.0)), 2),
+        'simulacao': sim,
+    }
+
+
+def comparar_formatos_economico(pedido: ComparacaoFormatosContorno, catalogo):
+    """Compara economicamente múltiplos formatos comerciais com arranjos True Shape validados.
+
+    Reutiliza integralmente simular_contorno, PlacementValidator, avaliar_chapa e CalculoEngine.
+    A menor área bruta comprada nem sempre é o menor custo efetivo após crédito de retalhos externos.
+    """
+    chapa_ids = [c.chapa_id for c in pedido.cenarios]
+    if len(set(chapa_ids)) != len(chapa_ids):
+        raise ValueError('Formatos de chapa repetidos na comparação econômica.')
+
+    avaliados = []
+    for cen in pedido.cenarios:
+        itens_fmt = [it.model_copy(update={'chapa_id': cen.chapa_id}) for it in pedido.itens]
+        sim_req = SimulacaoContorno(
+            estado=pedido.estado,
+            margem=pedido.margem,
+            ipi=pedido.ipi,
+            comissao=pedido.comissao,
+            itens=itens_fmt,
+            chapas=cen.chapas,
+            gap=pedido.gap,
+            rotacoes=pedido.rotacoes,
+        )
+        sim = simular_contorno(sim_req, catalogo)
+        avaliados.append(_resumir_cenario_economico(cen.chapa_id, sim))
+
+    melhor_eco = min(
+        range(len(avaliados)),
+        key=lambda i: (
+            not avaliados[i]['completo'],
+            avaliados[i]['total_nf'],
+            avaliados[i]['custo_aquisicao_mp'],
+            avaliados[i]['area_cobrada_mm2'],
+            avaliados[i]['quantidade_chapas'],
+            avaliados[i]['area_comprada_mm2'],
+        ),
+    )
+    melhor_bruta = min(
+        range(len(avaliados)),
+        key=lambda i: (
+            not avaliados[i]['completo'],
+            avaliados[i]['area_comprada_mm2'],
+            avaliados[i]['quantidade_chapas'],
+        ),
+    )
+    pior_nf = max(a['total_nf'] for a in avaliados)
+    nf_bruta = avaliados[melhor_bruta]['total_nf']
+    mp_bruta = avaliados[melhor_bruta]['custo_aquisicao_mp']
+    nf_eco = avaliados[melhor_eco]['total_nf']
+    mp_eco = avaliados[melhor_eco]['custo_aquisicao_mp']
+
+    for idx, item in enumerate(avaliados):
+        item['melhor_economico'] = idx == melhor_eco
+        item['melhor_area_bruta'] = idx == melhor_bruta
+        item['economia_vs_pior_nf'] = round(pior_nf - item['total_nf'], 2)
+        item['diferenca_vs_melhor_nf'] = round(item['total_nf'] - nf_eco, 2)
+
+    divergente = melhor_eco != melhor_bruta
+    return {
+        'melhor_indice_economico': melhor_eco,
+        'melhor_indice_area_bruta': melhor_bruta,
+        'divergencia_menor_area_bruta': divergente,
+        'economia_vs_menor_area_bruta_nf': round(nf_bruta - nf_eco, 2),
+        'economia_vs_menor_area_bruta_mp': round(mp_bruta - mp_eco, 2),
+        'cenarios': avaliados,
+        'criterio': (
+            'Menor custo comercial final (Total NF), considerando custo efetivo de aquisição, '
+            'área cobrada após crédito conservador de retalhos externos, quantidade de chapas e aproveitamento líquido.'
+        ),
+        'simulacao_apenas': True,
+        'liberado_para_fabricacao': False,
+        'liberado_para_rascunho': False,
+    }

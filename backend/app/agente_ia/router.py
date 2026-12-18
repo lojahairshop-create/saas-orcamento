@@ -176,7 +176,26 @@ async def criar_rascunho(pedido: CriarRascunho, user: dict = Depends(get_current
         raise HTTPException(503,'Não foi possível confirmar a criação. Repita com a mesma solicitação.') from None
 
 
-from .contorno_comercial import SimulacaoContorno, simular_contorno
+from .contorno_comercial import (
+    SimulacaoContorno,
+    simular_contorno,
+    ComparacaoFormatosContorno,
+    comparar_formatos_economico,
+)
+from .catalogo import ComparacaoFormatosRetangular, comparar_formatos_retangulares
+
+
+@router.post('/comparar-formatos')
+def comparar_formatos_previa(pedido: ComparacaoFormatosRetangular, user: dict = Depends(get_current_user)):
+    exigir_simulacao()
+    try:
+        return comparar_formatos_retangulares(pedido, carregar_catalogo())
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except Exception:
+        raise HTTPException(503, 'Não foi possível comparar formatos.') from None
 
 
 @router.post('/simular-contorno')
@@ -192,3 +211,18 @@ def simular_previa_contorno(pedido: SimulacaoContorno, user: dict = Depends(get_
         raise HTTPException(422,str(exc)) from None
     except Exception:
         raise HTTPException(503,'Não foi possível calcular a prévia de contornos.') from None
+
+
+@router.post('/comparar-formatos-contorno')
+def comparar_formatos_previa_contorno(pedido: ComparacaoFormatosContorno, user: dict = Depends(get_current_user)):
+    exigir_simulacao()
+    if os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true':
+        raise HTTPException(503,'Prévia geométrica indisponível.')
+    try:
+        return comparar_formatos_economico(pedido, carregar_catalogo())
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except Exception:
+        raise HTTPException(503, 'Não foi possível comparar economicamente os formatos de contorno.') from None
