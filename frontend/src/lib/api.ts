@@ -5,6 +5,8 @@ import {
   ImpostoEstado,
   Material,
   ParametroLaser,
+  ParametroDobra,
+  ParametroDobraInput,
   CustoOperacao,
   MedidaChapa,
   DashboardResumo,
@@ -36,7 +38,13 @@ class ApiClient {
       let errorMessage = `Erro na requisição (Status: ${response.status})`;
       try {
         const errData = await response.json();
-        errorMessage = errData.detail || errorMessage;
+        if (typeof errData.detail === "string") {
+          errorMessage = errData.detail;
+        } else if (Array.isArray(errData.detail) && errData.detail.length > 0) {
+          errorMessage = errData.detail
+            .map((e: any) => (typeof e?.msg === "string" ? e.msg : JSON.stringify(e)))
+            .join("; ");
+        }
       } catch {
         // Ignorar se não for JSON
       }
@@ -311,6 +319,51 @@ class ApiClient {
 
   async deleteParametroLaser(id: string): Promise<void> {
     const res = await fetch(`${API_BASE_URL}/configuracoes/parametros-laser/${id}`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    return this.handleResponse<void>(res);
+  }
+
+  async getParametrosDobra(material?: string, espessuraMm?: number): Promise<ParametroDobra[]> {
+    const query = new URLSearchParams();
+    if (material && material.trim()) {
+      query.append("material", material.trim());
+    }
+    if (espessuraMm !== undefined && !Number.isNaN(espessuraMm)) {
+      query.append("espessura_mm", espessuraMm.toString());
+    }
+    const qs = query.toString();
+    const url = qs
+      ? `${API_BASE_URL}/configuracoes/parametros-dobra?${qs}`
+      : `${API_BASE_URL}/configuracoes/parametros-dobra`;
+    const res = await fetch(url, {
+      method: "GET",
+      headers: this.getHeaders(),
+    });
+    return this.handleResponse<ParametroDobra[]>(res);
+  }
+
+  async createParametroDobra(data: ParametroDobraInput): Promise<ParametroDobra> {
+    const res = await fetch(`${API_BASE_URL}/configuracoes/parametros-dobra`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    });
+    return this.handleResponse<ParametroDobra>(res);
+  }
+
+  async updateParametroDobra(id: string, data: ParametroDobraInput): Promise<ParametroDobra> {
+    const res = await fetch(`${API_BASE_URL}/configuracoes/parametros-dobra/${id}`, {
+      method: "PUT",
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    });
+    return this.handleResponse<ParametroDobra>(res);
+  }
+
+  async deleteParametroDobra(id: string): Promise<void> {
+    const res = await fetch(`${API_BASE_URL}/configuracoes/parametros-dobra/${id}`, {
       method: "DELETE",
       headers: this.getHeaders(),
     });

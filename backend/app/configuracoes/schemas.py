@@ -4,6 +4,7 @@ Schemas Pydantic para o módulo de configurações administrativas.
 
 from pydantic import BaseModel, Field
 from typing import Optional, List
+from app.calculo.planificacao import CondicaoDobra
 
 
 # ---------------------------------------------------------------------------
@@ -127,3 +128,18 @@ class MedidaChapaResponse(MedidaChapaBase):
 
     class Config:
         from_attributes = True
+
+
+# ---------------------------------------------------------------------------
+# Parâmetros Calibrados de Dobra (reutiliza CondicaoDobra do motor)
+# ---------------------------------------------------------------------------
+
+class ParametroDobraCreate(CondicaoDobra):
+    """Payload autenticado para criação/atualização de condição calibrada de dobra."""
+
+
+class ParametroDobraResponse(CondicaoDobra):
+    """Registro persistido de condição calibrada de dobra."""
+    id: str
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
