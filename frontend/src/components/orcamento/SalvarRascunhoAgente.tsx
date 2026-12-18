@@ -6,10 +6,10 @@ const base=process.env.NEXT_PUBLIC_API_URL||"http://localhost:8000";
 const field="block w-full rounded-lg border border-slate-300 p-2 mt-1 text-sm";
 type Pedido={chave:string;fingerprint:string;simulacao:unknown;cliente_nome:string;condicao_pagamento:string;prazo_entrega:string;frete:"FOB"|"CIF";validade:number;confirmado:true};
 type Salvo={id:string;numero:string;status:string};
+export type DadosRascunho={cliente:string;pagamento:string;prazo:string;frete:"FOB"|"CIF";validade:string};
 
-export default function SalvarRascunhoAgente({fingerprint,simulacao,bloqueio,desatualizar,endpoint="rascunho"}:{fingerprint:string;simulacao:unknown;bloqueio:(v:boolean)=>void;desatualizar:()=>void;endpoint?:string}){
-  const [cliente,setCliente]=useState(""),[pagamento,setPagamento]=useState(""),[prazo,setPrazo]=useState("");
-  const [frete,setFrete]=useState<"FOB"|"CIF">("FOB"),[validade,setValidade]=useState("30");
+export default function SalvarRascunhoAgente({fingerprint,simulacao,bloqueio,desatualizar,dados,onDados,endpoint="rascunho"}:{fingerprint:string;simulacao:unknown;bloqueio:(v:boolean)=>void;desatualizar:()=>void;dados:DadosRascunho;onDados:(patch:Partial<DadosRascunho>)=>void;endpoint?:string}){
+  const {cliente,pagamento,prazo,frete,validade}=dados;
   const [tentativa,setTentativa]=useState<Pedido|null>(null);
   const [salvo,setSalvo]=useState<Salvo|null>(null);
   const [busy,setBusy]=useState(false),[erro,setErro]=useState("");
@@ -44,11 +44,11 @@ export default function SalvarRascunhoAgente({fingerprint,simulacao,bloqueio,des
     {salvo?<div className="space-y-3"><p className="text-sm text-teal-800">Orçamento {salvo.numero} criado ou recuperado com sucesso. Status: {salvo.status}.</p><Link href={"/orcamentos/"+encodeURIComponent(salvo.id)} className="inline-block rounded-lg bg-teal-700 px-4 py-2 text-white text-sm">Abrir orçamento e exportar PDF original</Link></div>:<>
       <p className="text-xs text-slate-500">Cria um rascunho para conferência, sem aprovar, movimentar estoque ou gerar OP.</p>
       <fieldset disabled={busy||!!tentativa} className="grid sm:grid-cols-2 gap-3">
-        <label className="text-xs">Cliente<input className={field} value={cliente} maxLength={200} onChange={e=>setCliente(e.target.value)}/></label>
-        <label className="text-xs">Condição de pagamento<input className={field} value={pagamento} maxLength={200} onChange={e=>setPagamento(e.target.value)}/></label>
-        <label className="text-xs">Prazo comercial<input className={field} value={prazo} maxLength={200} onChange={e=>setPrazo(e.target.value)}/></label>
-        <label className="text-xs">Frete<select className={field} value={frete} onChange={e=>setFrete(e.target.value as "FOB"|"CIF")}><option>FOB</option><option>CIF</option></select></label>
-        <label className="text-xs">Validade (dias úteis)<input type="number" min="1" max="365" step="1" className={field} value={validade} onChange={e=>setValidade(e.target.value)}/></label>
+        <label className="text-xs">Cliente<input className={field} value={cliente} maxLength={200} onChange={e=>onDados({cliente:e.target.value})}/></label>
+        <label className="text-xs">Condição de pagamento<input className={field} value={pagamento} maxLength={200} onChange={e=>onDados({pagamento:e.target.value})}/></label>
+        <label className="text-xs">Prazo comercial<input className={field} value={prazo} maxLength={200} onChange={e=>onDados({prazo:e.target.value})}/></label>
+        <label className="text-xs">Frete<select className={field} value={frete} onChange={e=>onDados({frete:e.target.value as DadosRascunho["frete"]})}><option>FOB</option><option>CIF</option></select></label>
+        <label className="text-xs">Validade (dias úteis)<input type="number" min="1" max="365" step="1" className={field} value={validade} onChange={e=>onDados({validade:e.target.value})}/></label>
       </fieldset>
       {erro&&<p role="alert" className="text-sm text-red-700">{erro}</p>}
       {tentativa&&<p className="text-xs text-amber-800">Solicitação preservada para evitar duplicidade. Se a resposta falhar, repita sem alterar os dados; confira a lista antes de iniciar outra.</p>}
