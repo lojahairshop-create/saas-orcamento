@@ -2,7 +2,8 @@
 from decimal import Decimal
 from typing import Literal
 import unicodedata
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from app.calculo.planificacao import RecorteFuroBlank, TabelaDobra
 from .roteiro import SugestaoOperacao
 
 
@@ -42,6 +43,61 @@ class GeometriaChapa(Estrito):
     # até a interseção teórica das faces externas (vértice virtual).
     abas_externas_mm: list[float] = Field(default_factory=list)
     evidencia_abas_externas: str = ''
+
+
+MAX_CONDICOES_TABELA_INLINE = 5000
+
+
+class DobraParametrizada(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+    angulo_dobra_graus: float | None = None
+    raio_interno_mm: float | None = None
+    evidencia: str = ''
+    direcao: Literal['cima', 'baixo'] | None = None
+    fator_k: float | None = None
+    ferramenta: str | None = None
+    evidencia_fator_k: str = ''
+
+
+class GeometriaPlanificacao(GeometriaChapa):
+    dobras: list[DobraParametrizada] = Field(default_factory=list)
+
+
+class PlanificacaoRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+    geometria: GeometriaPlanificacao
+    espessura_mm: float = Field(gt=0, le=100)
+    material: str | None = Field(default=None, max_length=120)
+    ferramenta: str | None = Field(default=None, max_length=120)
+    tabela_dobra: TabelaDobra | None = None
+    usar_tabela_cadastrada: bool = True
+    cotagem_dobras_opostas_confirmada: bool = False
+    recortes_furos: list[RecorteFuroBlank] = Field(default_factory=list, max_length=50)
+
+    @field_validator('tabela_dobra')
+    @classmethod
+    def _limitar_tabela_inline(cls, v: TabelaDobra | None) -> TabelaDobra | None:
+        if v is not None and len(v.condicoes) > MAX_CONDICOES_TABELA_INLINE:
+            raise ValueError(
+                f'tabela_dobra inline aceita no máximo {MAX_CONDICOES_TABELA_INLINE} condições; '
+                'utilize o cadastro persistente para tabelas maiores.'
+            )
+        return v
+
+class RevisaoPlanificacaoComercial(Estrito):
+    """Dados de entrada da revisão humana, não resultados de cálculo do navegador."""
+    pedido: PlanificacaoRequest
+    recortes_completos: bool
+    fingerprint_planificacao: str = Field(pattern=r'^[a-f0-9]{64}$')
+    confirmado: Literal[True]
+
+    @model_validator(mode='after')
+    def validar_revisao(self):
+        if self.pedido.tabela_dobra is not None:
+            raise ValueError('Use calibração cadastrada ou K documentado por dobra para orçamento.')
+        if self.pedido.recortes_furos and not self.recortes_completos:
+            raise ValueError('Confirme todos os recortes antes de integrar ao orçamento.')
+        return self
 
 
 def avaliar_blank(

@@ -4,6 +4,7 @@ import {api} from "@/lib/api";
 import NestingViewerAdapter from "./NestingViewerAdapter";
 import SimulacaoAgente,{type ItemSimulacaoAgente,type ArranjoComercial} from "@/components/orcamento/SimulacaoAgente";
 import {formatoDoCenario} from "../../utils/simulacaoComercial";
+import type {Material} from "@/types";
 import type {CanonicalNestingDocument} from "@/types/nestingCanonical";
 
 type XY=[number,number];
@@ -15,10 +16,13 @@ type Cenario={formato:XY;chapas:{id:string;dimensao:XY;placements:Pos[];aproveit
 type Resultado={resultado:{melhor_indice:number;melhor_indice_area_bruta?:number;cenarios:Cenario[];completo:boolean;criterio:string};geometrias:Geometria[]};
 type Formato={id:string;largura:number;comprimento:number};
 type EstoqueItem=Formato&{material:string;tipo_material:string|null;espessura:number;quantidade:number;tipo_registro:string};
-type CenarioEstoque={politica:string;completo:boolean;faltantes:string[];quantidade_chapas:number;area_compra_mm2:number;area_estoque_mm2:number;area_bruta_total_mm2:number;area_cobrada_mm2:number;aproveitamento_percentual:number;chapas:(Cenario["chapas"][number]&{origem:"estoque"|"compra";tipo_registro:string;estoque_id:string|null})[];consumo_previsto:{estoque_id:string;quantidade:number;disponivel_na_consulta:number;tipo_registro:string;dimensao:XY}[]};
-type ResultadoEstoque={resultado:{melhor_indice:number;cenarios:CenarioEstoque[];completo:boolean;criterio:string};geometrias:Geometria[];registros_pequenos_ignorados:number};
+type Valorizacao={peso_cobrado_kg:number;custo_reposicao_estoque:number;custo_reposicao_compra:number;custo_reposicao_total:number;desembolso_compra_bruto:number};
+type CenarioEstoque={valorizacao?:Valorizacao|null;politica:string;completo:boolean;faltantes:string[];quantidade_chapas:number;area_compra_mm2:number;area_estoque_mm2:number;area_bruta_total_mm2:number;area_cobrada_mm2:number;aproveitamento_percentual:number;chapas:(Cenario["chapas"][number]&{origem:"estoque"|"compra";tipo_registro:string;estoque_id:string|null})[];consumo_previsto:{estoque_id:string;quantidade:number;disponivel_na_consulta:number;tipo_registro:string;dimensao:XY}[]};
+type ResultadoEstoque={fonte_reposicao?:{preco_kg:number;densidade:number;material:string;tipo:string}|null;resultado:{melhor_indice:number;melhor_indice_compra?:number|null;cenarios:CenarioEstoque[];completo:boolean;criterio:string};geometrias:Geometria[];registros_pequenos_ignorados:number};
 const estoqueHabilitado=process.env.NEXT_PUBLIC_TRUE_SHAPE_ESTOQUE_PREVIEW_HABILITADO==="true";
 const grupoEstoque=(e:EstoqueItem)=>JSON.stringify([e.material,e.tipo_material,e.espessura]);
+const moeda=(v:number)=>v.toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+const normMaterial=(v:string)=>v.trim().toUpperCase().normalize("NFKD").replace(/\p{M}/gu,"");
 const m2=(mm2:number)=>(mm2/1e6).toFixed(3)+" m²";
 const base=process.env.NEXT_PUBLIC_API_URL||"http://localhost:8000";
 async function request<T>(path:string,body:FormData|string,prefixo="engenharia"):Promise<T>{
@@ -41,6 +45,8 @@ export default function ImportarContornos(){
   const [modoEstoque,setModoEstoque]=useState(false);
   const [estoque,setEstoque]=useState<EstoqueItem[]>([]);
   const [grupo,setGrupo]=useState("");
+  const [materiais,setMateriais]=useState<Material[]>([]);
+  const [materialReposicao,setMaterialReposicao]=useState("");
   const [idsEstoque,setIdsEstoque]=useState<string[]>([]);
   const [estoqueCarregando,setEstoqueCarregando]=useState(false);
   const [resultadoEstoque,setResultadoEstoque]=useState<ResultadoEstoque|null>(null);
@@ -54,16 +60,20 @@ export default function ImportarContornos(){
     if(!modoEstoque)return;
     let ativo=true;
     setEstoqueCarregando(true);
-    api.getEstoque().then(r=>{
+    setMateriais([]);
+    Promise.all([api.getEstoque(),api.getMateriais()]).then(([r,m])=>{
       if(!ativo)return;
+      setMateriais(m);
       setEstoque(r.map(e=>({...e,id:String(e.id),espessura:Number(e.espessura),largura:Number(e.largura),comprimento:Number(e.comprimento),quantidade:Number(e.quantidade)}))
         .filter(e=>e.quantidade>0&&e.espessura>0&&e.material?.trim()&&e.tipo_material?.trim()&&["retalho","inteira"].includes(e.tipo_registro)));
-    }).catch(()=>{if(ativo)setErro("Não foi possível consultar o estoque.")})
+    }).catch(()=>{if(ativo)setErro("Não foi possível consultar o estoque e o cadastro de materiais.")})
       .finally(()=>{if(ativo)setEstoqueCarregando(false)});
     return()=>{ativo=false};
   },[modoEstoque]);
   const gruposEstoque=useMemo(()=>Array.from(new Map(estoque.map(e=>[grupoEstoque(e),e])).values()),[estoque]);
   const grupoSelecionado=gruposEstoque.find(e=>grupoEstoque(e)===grupo);
+  const materiaisCompativeis=materiais.filter(m=>grupoSelecionado&&normMaterial(m.nome)===normMaterial(grupoSelecionado.material)&&normMaterial(m.tipo)===normMaterial(grupoSelecionado.tipo_material||""));
+  const materialConfirmado=materiaisCompativeis.find(m=>m.id===materialReposicao&&Number.isFinite(Number(m.preco_kg))&&Number(m.preco_kg)>0&&Number.isFinite(Number(m.densidade))&&Number(m.densidade)>0);
   const estoqueCompativel=estoque.filter(e=>grupoEstoque(e)===grupo);
   async function importar(arquivos:File[]){
     if(lock.current||bloqueioComercial||!arquivos.length)return;
@@ -83,7 +93,7 @@ export default function ImportarContornos(){
   }
   const qtd=linhas.reduce((s,l)=>s+l.quantidade,0);
   const vertices=linhas.reduce((s,l)=>s+l.quantidade*(l.outer.length+l.holes.reduce((n,h)=>n+h.length,0)),0);
-  const valido=homogeneo&&linhas.length>0&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0)&&qtd<=60&&vertices<=3000&&(modoEstoque?!!grupoSelecionado&&idsEstoque.length>0&&idsEstoque.length<=12:selecionados.length>0)&&selecionados.length<=4&&gap.trim()!==""&&Number.isFinite(Number(gap))&&Number(gap)>=0&&Number(gap)<=99.9;
+  const valido=homogeneo&&linhas.length>0&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0)&&qtd<=60&&vertices<=3000&&(modoEstoque?!!grupoSelecionado&&!!materialConfirmado&&idsEstoque.length>0&&idsEstoque.length<=12:selecionados.length>0)&&selecionados.length<=4&&gap.trim()!==""&&Number.isFinite(Number(gap))&&Number(gap)>=0&&Number(gap)<=99.9;
   async function otimizar(){
     if(!valido||lock.current||bloqueioComercial)return;
     lock.current=true;setBusy(true);setErro("");invalidar();
@@ -94,7 +104,7 @@ export default function ImportarContornos(){
       if(modoEstoque&&grupoSelecionado){
         const r=await request<ResultadoEstoque>("arranjo-contornos",JSON.stringify({...comum,
           material:grupoSelecionado.material,tipo_material:grupoSelecionado.tipo_material,espessura:grupoSelecionado.espessura,
-          confirmar_lote:true,estoque_ids:idsEstoque,formatos_compra:Array.from(new Map(fs.map(f=>[f.join("x"),f])).values())}),"estoque");
+          confirmar_lote:true,material_id:materialReposicao,confirmar_material_proprio:true,estoque_ids:idsEstoque,formatos_compra:Array.from(new Map(fs.map(f=>[f.join("x"),f])).values())}),"estoque");
         setResultadoEstoque(r);setCenario(r.resultado.melhor_indice);
       }else if(!modoEstoque){
         const r=await request<Resultado>("nesting-contorno",JSON.stringify({...comum,chapa_l:fs[0][0],chapa_c:fs[0][1],formatos:fs}));
@@ -136,19 +146,20 @@ export default function ImportarContornos(){
       {linhas.map(l=><div key={l.id} className="flex flex-wrap gap-3 items-center border-b pb-2 text-sm"><div className="flex-1 min-w-40"><strong>{l.filename}</strong><p className="text-xs text-slate-500">{l.largura.toFixed(2)} × {l.comprimento.toFixed(2)} mm · {l.holes.length} recortes internos</p>{l.origem==="pdf_vetorial_calibrado"&&<p className="text-xs text-teal-800">PDF calibrado · divergência das cotas {l.divergencia_cotas_mm?.toFixed(3)} mm · perímetro {l.perimetro?.toFixed(2)} mm</p>}</div><label className="text-xs">Qtd.<input type="number" min="1" max="60" step="1" value={l.quantidade||""} className="block border rounded p-1 w-20" onChange={e=>{setLinhas(a=>a.map(i=>i.id===l.id?{...i,quantidade:Number(e.target.value)}:i));invalidar()}}/></label><button type="button" className="text-xs text-red-700" onClick={()=>{setLinhas(a=>a.filter(i=>i.id!==l.id));invalidar()}}>Remover</button></div>)}
       <p className="text-xs text-slate-500">{qtd} peças · {vertices} vértices expandidos (limites: 60 e 3.000).</p>
       {estoqueHabilitado&&<div className="rounded-lg border p-3 space-y-3">
-        <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={modoEstoque} onChange={e=>{setModoEstoque(e.target.checked);setGrupo("");setIdsEstoque([]);setEstoque([]);setHomogeneo(false);invalidar()}}/>Usar estoque de chapas e retalhos</label>
+        <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={modoEstoque} onChange={e=>{setModoEstoque(e.target.checked);setGrupo("");setMaterialReposicao("");setIdsEstoque([]);setEstoque([]);setHomogeneo(false);invalidar()}}/>Usar estoque de chapas e retalhos</label>
         {modoEstoque&&<>
-          <label className="text-sm block">Material, liga e espessura disponíveis<select className="block border rounded p-2 w-full mt-1" disabled={estoqueCarregando} value={grupo} onChange={e=>{const g=e.target.value;setGrupo(g);const ids=estoque.filter(i=>grupoEstoque(i)===g).map(i=>i.id);setIdsEstoque(ids.length<=12?ids:[]);setHomogeneo(false);invalidar()}}><option value="">{estoqueCarregando?"Carregando estoque…":"Selecione o material confirmado"}</option>{gruposEstoque.map(e=><option key={grupoEstoque(e)} value={grupoEstoque(e)}>{e.material} · {e.tipo_material} · {e.espessura} mm</option>)}</select></label>
+          <label className="text-sm block">Material, liga e espessura disponíveis<select className="block border rounded p-2 w-full mt-1" disabled={estoqueCarregando} value={grupo} onChange={e=>{const g=e.target.value;setGrupo(g);setMaterialReposicao("");const ids=estoque.filter(i=>grupoEstoque(i)===g).map(i=>i.id);setIdsEstoque(ids.length<=12?ids:[]);setHomogeneo(false);invalidar()}}><option value="">{estoqueCarregando?"Carregando estoque…":"Selecione o material confirmado"}</option>{gruposEstoque.map(e=><option key={grupoEstoque(e)} value={grupoEstoque(e)}>{e.material} · {e.tipo_material} · {e.espessura} mm</option>)}</select></label>
+          {grupo&&<label className="text-sm block">Cadastro para custo de reposição<select className="block border rounded p-2 w-full mt-1" value={materialReposicao} onChange={e=>{setMaterialReposicao(e.target.value);setHomogeneo(false);invalidar()}}><option value="">Selecione o cadastro exato</option>{materiaisCompativeis.map(m=><option key={m.id} value={m.id}>{m.nome} · {m.tipo} · {moeda(Number(m.preco_kg))}/kg</option>)}</select>{!materiaisCompativeis.length&&<span className="text-xs text-amber-800">Cadastre material e liga correspondentes em Configurações, com preço atual e densidade.</span>}{materialReposicao&&!materialConfirmado&&<span className="text-xs text-amber-800">Preço/kg ou densidade inválidos no cadastro.</span>}</label>}
           {grupo&&<div className="space-y-2"><p className="text-xs text-slate-600">Registros candidatos ({idsEstoque.length}/12). Quantidade será conferida no servidor.</p>
             <div className="max-h-56 overflow-y-auto space-y-1">{estoqueCompativel.map(e=><label key={e.id} className="flex items-center gap-2 text-sm border rounded p-2"><input type="checkbox" checked={idsEstoque.includes(e.id)} disabled={!idsEstoque.includes(e.id)&&idsEstoque.length>=12} onChange={v=>{setIdsEstoque(a=>v.target.checked?[...a,e.id]:a.filter(id=>id!==e.id));invalidar()}}/><span className="flex-1">{e.tipo_registro==="retalho"?"Retalho":"Chapa inteira"} · {e.largura} × {e.comprimento} mm</span><span>{e.quantidade} un.</span></label>)}</div></div>}
           {!estoqueCarregando&&!gruposEstoque.length&&<p className="text-sm text-amber-800">Nenhum registro com liga, espessura e saldo positivo confirmado no estoque.</p>}
-          <p className="text-xs text-slate-600">A prévia combina formatos e limita unidades ao saldo consultado. Os formatos comerciais abaixo são opções de compra nova (opcionais).</p>
+          <p className="text-xs text-slate-600">Apenas material próprio. Para material fornecido pelo cliente, desmarque esta opção e use a simulação comercial de serviços. Confira o preço de reposição no cadastro.</p>
         </>}
       </div>}
       <div><p className="text-sm font-medium">{modoEstoque?"Formatos de compra nova opcionais (até 4)":"Formatos comerciais (até 4)"}</p><div className="flex flex-wrap gap-2 mt-2">{formatos.map(f=><label key={f.id} className="flex gap-1 rounded border px-2 py-1 text-sm"><input type="checkbox" checked={selecionados.includes(f.id)} disabled={selecionados.length>=4&&!selecionados.includes(f.id)} onChange={e=>{setSelecionados(a=>e.target.checked?[...a,f.id]:a.filter(i=>i!==f.id));invalidar()}}/>{f.largura} × {f.comprimento}</label>)}</div></div>
       <div className="grid sm:grid-cols-2 gap-3"><label className="text-sm">Folga (mm)<input className="block border rounded p-2 w-full" type="number" min="0" max="99.9" step=".1" value={gap} onChange={e=>{setGap(e.target.value);invalidar()}}/></label><label className="text-sm">Rotação permitida<select className="block border rounded p-2 w-full" value={rotacao} onChange={e=>{setRotacao(e.target.value);invalidar()}}><option value="livre">Livre — sem restrição de sentido</option><option value="180">0° e 180° — direção preservada</option><option value="0">Sem rotação</option></select></label></div>
       <p className="text-xs text-slate-500">Aproximação de curvas: tolerância nominal 0,05 mm; folga adicional de 0,1 mm. Confirme as restrições de fabricação.</p>
-      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={homogeneo} onChange={e=>{setHomogeneo(e.target.checked);invalidar()}}/>{modoEstoque?"Confirmo mesmo material, liga e espessura para todas as peças e chapas selecionadas; contornos representam blanks para corte.":"Confirmo mesmo material, liga, espessura e preço/kg entre formatos e peças; contornos representam blanks para corte."}</label>
+      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={homogeneo} onChange={e=>{setHomogeneo(e.target.checked);invalidar()}}/>{modoEstoque?"Confirmo estoque próprio, preço/kg atual, mesmo material, liga e espessura das peças e chapas; contornos representam blanks para corte.":"Confirmo mesmo material, liga, espessura e preço/kg entre formatos e peças; contornos representam blanks para corte."}</label>
       <button type="button" disabled={!valido||bloqueado} onClick={otimizar} className="rounded-lg bg-teal-700 text-white px-4 py-2 text-sm disabled:opacity-40">{busy?"Processando…":modoEstoque?"Otimizar com estoque":"Comparar arranjos"}</button>
     </fieldset>
     {erro&&<p role="alert" className="text-sm text-red-700">{erro}</p>}
@@ -158,15 +169,16 @@ export default function ImportarContornos(){
       {resultadoEstoque.registros_pequenos_ignorados>0&&<p className="text-xs text-amber-800">{resultadoEstoque.registros_pequenos_ignorados} registro(s) sem dimensões suficientes para a folga selecionada.</p>}
       <div className="flex flex-wrap gap-2">{resultadoEstoque.resultado.cenarios.map((s,i)=><button type="button" key={s.politica} disabled={bloqueado} onClick={()=>setCenario(i)} className={"rounded-lg border p-3 text-left text-sm "+(i===cenario?"border-teal-600 bg-teal-50":"")}>
         <strong>{s.politica==="compra"?"Somente compra":s.politica==="compacto"?"Arranjo compacto":"Priorizar estoque"}</strong>
-        {i===resultadoEstoque.resultado.melhor_indice&&<span className="block text-teal-800">Melhor cenário encontrado</span>}
-        <p>{s.completo?"Completo":s.faltantes.length+" faltantes"} · {s.quantidade_chapas} chapas</p><p>Compra nova: {m2(s.area_compra_mm2)}</p><p>Estoque: {m2(s.area_estoque_mm2)} · {s.aproveitamento_percentual.toFixed(1)}%</p></button>)}</div>
+        {i===resultadoEstoque.resultado.melhor_indice&&s.completo&&<span className="block text-teal-800">{s.valorizacao?"Menor custo de reposição":"Melhor cenário encontrado"}</span>}
+        <p>{s.completo?"Completo":s.faltantes.length+" faltantes"} · {s.quantidade_chapas} chapas</p><p>Compra nova: {m2(s.area_compra_mm2)}</p>{s.valorizacao&&<><p className="font-semibold">{moeda(s.valorizacao.custo_reposicao_total)} em matéria-prima</p><p>Compra bruta: {moeda(s.valorizacao.desembolso_compra_bruto)}</p>{i===resultadoEstoque.resultado.melhor_indice_compra&&<p className="text-xs text-slate-600">Menor compra nova</p>}</>}<p>Estoque: {m2(s.area_estoque_mm2)} · {s.aproveitamento_percentual.toFixed(1)}%</p></button>)}</div>
+      {ce.valorizacao&&resultadoEstoque.fonte_reposicao&&<div className="rounded-lg bg-slate-50 p-3 text-sm space-y-1"><strong>Matéria-prima a custo de reposição</strong><p>{resultadoEstoque.fonte_reposicao.material} · {resultadoEstoque.fonte_reposicao.tipo} · {moeda(resultadoEstoque.fonte_reposicao.preco_kg)}/kg</p><p>Peso cobrado estimado: {ce.valorizacao.peso_cobrado_kg.toFixed(3)} kg</p><p>Estoque próprio: {moeda(ce.valorizacao.custo_reposicao_estoque)} · Material novo consumido: {moeda(ce.valorizacao.custo_reposicao_compra)}</p><p>Compra bruta: {moeda(ce.valorizacao.desembolso_compra_bruto)} (desembolso estimado, não somar novamente ao custo do material)</p><p className="text-xs text-slate-600">Sem impostos, serviços e margem. O custo de material desconta apenas sobras externas aproveitáveis estimadas.</p></div>}
       {ce.chapas.length>0&&<>
         <NestingViewerAdapter key={"estoque-"+cenario} nesting={[]} contornos={doc} isPreviewMode readOnly/>
         <div className="overflow-x-auto"><table className="text-sm w-full text-left"><thead><tr><th>Chapa</th><th>Origem</th><th>Formato</th><th>Aproveitamento</th></tr></thead><tbody>{ce.chapas.map((ch,i)=><tr key={ch.id} className="border-t"><td className="py-2">{i+1}</td><td>{ch.origem==="compra"?"Compra nova":ch.tipo_registro==="retalho"?"Retalho de estoque":"Chapa inteira de estoque"}</td><td>{ch.dimensao.join(" × ")} mm</td><td>{ch.aproveitamento_percentual.toFixed(1)}%</td></tr>)}</tbody></table></div>
       </>}
       {ce.consumo_previsto.length>0&&<div className="rounded-lg bg-slate-50 p-3 text-sm"><strong>Consumo previsto (sem reserva)</strong>{ce.consumo_previsto.map(r=><p key={r.estoque_id}>{r.tipo_registro==="retalho"?"Retalho":"Inteira"} {r.dimensao.join(" × ")} mm: {r.quantidade} de {r.disponivel_na_consulta} un. · registro {r.estoque_id.slice(0,8)}</p>)}</div>}
       {!ce.completo&&<p className="text-sm text-amber-800">Não posicionadas: {ce.faltantes.length}. Avalie saldo e compra de novos formatos. Não utilizar para produção.</p>}
-      <p className="text-xs text-slate-500">Simulação de área, não preço em R$. O estoque não foi reservado nem baixado; o saldo precisa ser reconferido antes da aprovação. Orçamento misto e liberação para produção aguardam homologação.</p>
+      <p className="text-xs text-slate-500">Prévia de matéria-prima, não preço final do orçamento. O estoque não foi reservado nem baixado; o saldo precisa ser reconferido antes da aprovação. Orçamento misto e liberação para produção aguardam homologação.</p>
     </div>}
     {resultado&&<div className="space-y-3 border-t pt-3">
       <p className="text-sm font-medium">{resultado.resultado.completo?"Melhor cenário completo encontrado":"Nenhuma solução completa no limite de busca"}</p><p className="text-xs text-slate-500">{resultado.resultado.criterio}</p>

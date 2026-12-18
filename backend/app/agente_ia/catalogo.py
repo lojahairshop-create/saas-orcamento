@@ -2,7 +2,9 @@
 import math
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
-from .regras import material_norm
+from .regras import material_norm, RevisaoPlanificacaoComercial
+from app.calculo.planificacao import avaliar_recortes_blank
+from fastapi import HTTPException
 from .roteiro import OperacaoConferida, preparar_operacoes
 
 UFS = {'AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'}
@@ -63,6 +65,7 @@ class PecaConferida(DadosComerciaisPeca):
     # Compatibilidade com a prévia anterior; novo cliente confirma o blank.
     chapa_plana_somente_laser: Literal[True] | None = None
     blank_retangular_conferido: Literal[True] | None = None
+    planificacao_conferida: RevisaoPlanificacaoComercial | None = None
 
 
 class DadosSimulacao(Estrito):
@@ -76,7 +79,40 @@ class Simulacao(DadosSimulacao):
     itens: list[PecaConferida] = Field(min_length=1, max_length=50)
 
 
-def preparar(pedido, catalogo, engine, *, geometrias=None):
+def conferir_planificacao_comercial(peca, resolver):
+    revisao = peca.planificacao_conferida
+    pedido = revisao.pedido
+    if not peca.blank_retangular_conferido or (
+        material_norm(pedido.material) != material_norm(peca.material_desenho)
+        or pedido.espessura_mm != peca.espessura
+    ):
+        raise ValueError(f'{peca.codigo}: material, espessura ou blank divergem da planificação confirmada.')
+    if resolver is None:
+        raise ValueError('Revisão de planificação indisponível.')
+    calculado = resolver(pedido)
+    if calculado.get('status') != 'conferir':
+        raise HTTPException(409, f'{peca.codigo}: planificação pendente; recalcule antes de continuar. {calculado.get("motivo", "")}')
+    if calculado.get('fingerprint_planificacao') != revisao.fingerprint_planificacao:
+        raise HTTPException(409, f'{peca.codigo}: parâmetros ou dados da planificação mudaram. Recalcule e confira.')
+    for campo in ('largura', 'comprimento'):
+        if not math.isclose(getattr(peca, campo), calculado[campo+'_mm'], rel_tol=0., abs_tol=1e-6):
+            raise HTTPException(409, f'{peca.codigo}: dimensões da planificação mudaram. Recalcule e confira.')
+    if revisao.recortes_completos:
+        # A lista vazia só significa peça sem furos quando confirmada explicitamente.
+        metricas, erro = avaliar_recortes_blank(
+            calculado['largura_mm'], calculado['comprimento_mm'], pedido.espessura_mm,
+            calculado.get('dobras_resolvidas', []), pedido.recortes_furos)
+        if erro:
+            raise ValueError(f'{peca.codigo}: {erro}')
+        if not math.isclose(peca.perimetro, metricas['perimetro_blank_mm'], rel_tol=0., abs_tol=0.0001) or peca.entradas != metricas['entradas_laser']:
+            raise HTTPException(409, f'{peca.codigo}: perímetro ou entradas divergentes. Recalcule a revisão.')
+        if not (0 < metricas['area_liquida_blank_mm2'] and 0 < metricas['perimetro_blank_mm'] <= 1_000_000 and 1 <= metricas['entradas_laser'] <= 10_000):
+            raise ValueError(f'{peca.codigo}: métricas do blank fora dos limites comerciais.')
+        calculado = {**calculado, **metricas}
+    return calculado
+
+
+def preparar(pedido, catalogo, engine, *, geometrias=None, resolver_planificacao=None):
     # geometrias só pode vir do serviço de contornos já validado, não do
     # payload da prévia retangular nem do fluxo de salvamento existente.
     contorno = geometrias is not None
@@ -90,6 +126,7 @@ def preparar(pedido, catalogo, engine, *, geometrias=None):
     laser = unico([r for r in catalogo['custos'] if r['operacao']=='CORTE LASER'], 'Cadastre um único custo/hora de corte laser.')
     custos['CORTE LASER'] = numero(laser['custo_hora'])
     for p in pedido.itens:
+        planificacao = None
         if contorno:
             g=geometrias[p.codigo]
             x,y,X,Y=g.bounds
@@ -103,6 +140,10 @@ def preparar(pedido, catalogo, engine, *, geometrias=None):
             if p.operacoes and not p.blank_retangular_conferido:
                 raise ValueError(f'{p.codigo}: confirme o blank antes de acrescentar processos.')
             largura,comprimento,perimetro,entradas=p.largura,p.comprimento,p.perimetro,p.entradas
+            if p.planificacao_conferida is not None:
+                planificacao = conferir_planificacao_comercial(p, resolver_planificacao)
+                if p.planificacao_conferida.recortes_completos:
+                    perimetro, entradas = planificacao['perimetro_blank_mm'], planificacao['entradas_laser']
         m = unico([r for r in catalogo['materiais'] if str(r['id'])==p.material_id], 'Material não encontrado.')
         if m not in candidatos(p.material_desenho, catalogo['materiais']):
             raise ValueError(f'{p.codigo}: material do cadastro não corresponde à especificação escrita no desenho.')
@@ -113,7 +154,7 @@ def preparar(pedido, catalogo, engine, *, geometrias=None):
         # O motor legado ainda calcula densidade por categoria; não permitir divergência silenciosa.
         if not contorno and not math.isclose(engine.get_densidade(m['nome']), densidade, abs_tol=.00001):
             raise ValueError(f'{p.codigo}: densidade cadastrada diverge do motor legado. Corrigir antes de simular.')
-        if not contorno and perimetro < 2*(largura+comprimento):
+        if not contorno and not (planificacao and p.planificacao_conferida.recortes_completos) and perimetro < 2*(largura+comprimento):
             raise ValueError(f'{p.codigo}: perímetro incompatível com a peça retangular confirmada.')
         laser_p = unico([r for r in catalogo['laser'] if r['material']==m['nome'] and float(r['espessura'])==p.espessura],
                         f'{p.codigo}: parâmetro laser exato por material e espessura ausente ou duplicado.')
@@ -133,16 +174,26 @@ def preparar(pedido, catalogo, engine, *, geometrias=None):
             source_metadata=dict(codigo=p.codigo,revisao=p.revisao,arquivo=p.arquivo,origem='agente_ia',conferencia='operador')))
         if contorno:
             items[-1].update(area_liquida_mm2=g.area,densidade_contorno=densidade)
+        if planificacao:
+            completa = p.planificacao_conferida.recortes_completos
+            items[-1]['source_metadata'].update(
+                geometria='blank_planificado_analitico', posicionamento_recortes_validado=False,
+                planificacao=p.planificacao_conferida.model_dump(mode='json'),
+                resultado_planificacao=planificacao)
+            if completa:
+                # O nesting continua retangular. O motor calcula peso líquido
+                # analítico usando o MESMO custo de MP rateado por chapa.
+                items[-1].update(area_liquida_mm2=min(largura*comprimento, planificacao['area_liquida_blank_mm2']),densidade_contorno=densidade)
         fontes.append(dict(codigo=p.codigo,material_id=p.material_id,chapa_id=p.chapa_id,preco_kg=preco,densidade=densidade,
                            parametro_laser_id=laser_p['id'],custo_hora_laser=custos['CORTE LASER'],setup_lote_min=p.setup_lote_min,operacoes=fontes_ops))
     cfg=dict(estado=pedido.estado,tipo_venda='pecas',ipi_rate=pedido.ipi,usar_nesting_2d=False,parametros_laser=params,custos_operacao=custos)
     return items,cfg,fontes
 
 
-def simular(pedido, catalogo):
+def simular(pedido, catalogo, *, resolver_planificacao=None):
     from app.calculo.engine import CalculoEngine
     from app.orcamentos.nesting_review import calculate_review
-    items,cfg,fontes=preparar(pedido,catalogo,CalculoEngine())
+    items,cfg,fontes=preparar(pedido,catalogo,CalculoEngine(),resolver_planificacao=resolver_planificacao)
     # Preview only. Engine tax and sale formula remain the legacy commercial method.
     r=calculate_review(items,cfg,'inteligente')
     r['fontes_cadastro']=fontes
@@ -155,7 +206,7 @@ class ComparacaoFormatosRetangular(DadosSimulacao):
     chapa_ids: list[str] = Field(min_length=1, max_length=4)
 
 
-def comparar_formatos_retangulares(pedido: ComparacaoFormatosRetangular, catalogo):
+def comparar_formatos_retangulares(pedido: ComparacaoFormatosRetangular, catalogo, *, resolver_planificacao=None):
     """Compara economicamente formatos comerciais para lotes retangulares conferidos.
 
     Reutiliza integralmente simular() e a política conservadora de retalhos externos.
@@ -175,15 +226,15 @@ def comparar_formatos_retangulares(pedido: ComparacaoFormatosRetangular, catalog
             comissao=pedido.comissao,
             itens=itens_fmt,
         )
-        r = simular(sim_req, catalogo)
+        r = simular(sim_req, catalogo, resolver_planificacao=resolver_planificacao)
         chapa_row = unico([c for c in catalogo['chapas'] if str(c['id']) == cid], 'Formato de chapa não encontrado.')
         w, h = numero(chapa_row['largura']), numero(chapa_row['comprimento'])
         bins = r.get('bins_utilizados') or []
         completo = bool(r.get('completo'))
         area_comprada = len(bins) * w * h
         area_liquida = sum(
-            float(it.largura) * float(it.comprimento) * int(it.quantidade)
-            for it in pedido.itens
+            (float(calc['area']) * 1_000_000 if it.planificacao_conferida and it.planificacao_conferida.recortes_completos else float(it.largura) * float(it.comprimento)) * int(it.quantidade)
+            for it, calc in zip(pedido.itens, r['items_calculados'])
         ) if completo else sum(
             sum(float(p['w']) * float(p['h']) for p in (b.get('nesting_result') or {}).get('pecas_posicionadas', []))
             for b in bins

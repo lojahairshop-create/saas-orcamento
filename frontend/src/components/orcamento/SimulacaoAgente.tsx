@@ -1,12 +1,14 @@
 "use client";
 import {useEffect,useState,useRef} from "react";
+import type {PlanificacaoResultado,RevisaoPlanificacaoComercialPayload} from "@/types";
+import {cortePlanificadoConfirmado} from "@/utils/planificacaoAgente";
 import {contextosPrecificacao,valorVigente,type RespostaContextual} from "../../utils/simulacaoComercial";
 import SalvarRascunhoAgente,{type DadosRascunho} from "./SalvarRascunhoAgente";
 import ChatAgente,{type ContextoChat,type PropostaChat} from "./ChatAgente";
 
 type Sugestao={nome:string;evidencia:string;tempo_min:number|null;base:'unitario'|'lote'|null;justificativa:string};
 type Op={nome:string;tempo:string;base:'unitario'|'lote'|'';sugestao?:Sugestao};
-export type ItemSimulacaoAgente={blank?:{status:string;largura_mm?:number;comprimento_mm?:number;origem?:string}|null;codigo:string;quantidade:number|null;status:string;arquivo?:string|null;desenho:{material:string|null;espessura_mm:number|null;largura_mm:number|null;comprimento_mm:number|null;descricao?:string|null;revisao?:string|null;roteiro?:Sugestao[]}|null};
+export type ItemSimulacaoAgente={blank?:PlanificacaoResultado|null;revisao_planificacao?:{comercial?:RevisaoPlanificacaoComercialPayload}|null;codigo:string;quantidade:number|null;status:string;arquivo?:string|null;desenho:{material:string|null;espessura_mm:number|null;largura_mm:number|null;comprimento_mm:number|null;descricao?:string|null;revisao?:string|null;roteiro?:Sugestao[]}|null};
 type Material={id:string;nome:string;tipo:string;preco_kg:number;densidade:number};
 type Chapa={id:string;descricao:string;largura:number;comprimento:number};
 type Catalogo={materiais:Material[];chapas:Chapa[];custos:{operacao:string;custo_hora:number}[]};
@@ -70,7 +72,7 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
     req<Catalogo>("catalogo").then(c=>{
       if(!ativo)return;
       setCat(c);
-      setLinhas(itens.map(i=>{const ms=candidatos(i,c);return {quantidade:i.quantidade??0,material_id:ms.length===1?ms[0].id:"",chapa_id:"",perimetro:"",entradas:"",setup:"",cliente:false,ops:(i.desenho?.roteiro||[]).filter(s=>!separado(s.nome)).map(s=>({nome:nomeOp(s.nome),tempo:s.tempo_min!=null&&s.tempo_min>0?String(s.tempo_min):"",base:s.base||"",sugestao:s}))}}));
+      setLinhas(itens.map(i=>{const ms=candidatos(i,c),corte=cortePlanificadoConfirmado(i.blank,i.revisao_planificacao?.comercial);return {quantidade:i.quantidade??0,material_id:ms.length===1?ms[0].id:"",chapa_id:"",perimetro:corte?.perimetro??"",entradas:corte?.entradas??"",setup:"",cliente:false,ops:(i.desenho?.roteiro||[]).filter(s=>!separado(s.nome)).map(s=>({nome:nomeOp(s.nome),tempo:s.tempo_min!=null&&s.tempo_min>0?String(s.tempo_min):"",base:s.base||"",sugestao:s}))}}));
     }).catch(e=>{if(ativo)setErro(e.message)});
     return()=>{ativo=false};
   },[itens]);
@@ -81,7 +83,7 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
   const chapaSelecionada=arranjo&&cat?.chapas.find(c=>String(c.id)===arranjo.chapa_id&&Number(c.largura)===arranjo.formato[0]&&Number(c.comprimento)===arranjo.formato[1]);
   function invalidar(){setConfirmacao(null);setPrevia(null);setComparacao(null)}
   const loteValido=!arranjo||arranjo.completo&&!!materialSelecionado&&!!chapaSelecionada&&espessuraLote.trim()!==""&&Number.isFinite(Number(espessuraLote))&&Number(espessuraLote)>0&&Number(espessuraLote)<=100;
-  const valido=loteValido&&itens.every(i=>i.blank?.status==="conferir"&&Number(i.blank.largura_mm)>0&&Number(i.blank.comprimento_mm)>0)&&!!cat&&linhas.length===itens.length&&itens.length>0&&confirmado&&[margem,ipi,comissao].every(v=>v.trim()!==""&&Number.isFinite(Number(v))&&Number(v)>=0)&&linhas.reduce((s,l)=>s+l.quantidade,0)<=500&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0&&l.quantidade<=500&&(!!arranjo||(l.material_id&&l.chapa_id&&l.perimetro.trim()!==""&&Number(l.perimetro)>0&&l.entradas.trim()!==""&&Number.isInteger(Number(l.entradas))&&Number(l.entradas)>0))&&l.setup.trim()!==""&&Number(l.setup)>=0&&l.ops.every(op=>nomesCatalogo.includes(op.nome)&&op.tempo.trim()!==""&&Number.isFinite(Number(op.tempo))&&Number(op.tempo)>0&&!!op.base)&&new Set(l.ops.map(op=>op.nome)).size===l.ops.length);
+  const valido=loteValido&&itens.every(i=>(!i.revisao_planificacao?.comercial?.recortes_completos||!!cortePlanificadoConfirmado(i.blank,i.revisao_planificacao.comercial))&&i.blank?.status==="conferir"&&Number(i.blank.largura_mm)>0&&Number(i.blank.comprimento_mm)>0)&&!!cat&&linhas.length===itens.length&&itens.length>0&&confirmado&&[margem,ipi,comissao].every(v=>v.trim()!==""&&Number.isFinite(Number(v))&&Number(v)>=0)&&linhas.reduce((s,l)=>s+l.quantidade,0)<=500&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0&&l.quantidade<=500&&(!!arranjo||(l.material_id&&l.chapa_id&&l.perimetro.trim()!==""&&Number(l.perimetro)>0&&l.entradas.trim()!==""&&Number.isInteger(Number(l.entradas))&&Number(l.entradas)>0))&&l.setup.trim()!==""&&Number(l.setup)>=0&&l.ops.every(op=>nomesCatalogo.includes(op.nome)&&op.tempo.trim()!==""&&Number.isFinite(Number(op.tempo))&&Number(op.tempo)>0&&!!op.base)&&new Set(l.ops.map(op=>op.nome)).size===l.ops.length);
   const numOuNull=(s:string)=>s.trim()!==""&&Number.isFinite(Number(s))?Number(s):null;
   const contextoChat:ContextoChat={margem_pct:numOuNull(margem),linhas:itens.map((i,j)=>({codigo:i.codigo,quantidade:linhas[j]?.quantidade??i.quantidade??0,material:i.desenho?.material||"",espessura:i.desenho?.espessura_mm??null,cliente:linhas[j]?.cliente??false,setup:numOuNull(linhas[j]?.setup??""),operacoes:(linhas[j]?.ops||[]).map(o=>({nome:o.nome,tempo:numOuNull(o.tempo),base:o.base||null}))}))};
   function aplicarChat(propostas:PropostaChat[]){
@@ -115,7 +117,7 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
       }
       return {...basePeca,material_desenho:d.material,material_id:l.material_id,chapa_id:l.chapa_id,
         espessura:d.espessura_mm,largura:i.blank?.largura_mm,comprimento:i.blank?.comprimento_mm,
-        perimetro:Number(l.perimetro),entradas:Number(l.entradas),material_cliente:l.cliente,blank_retangular_conferido:true};
+        perimetro:Number(l.perimetro),entradas:Number(l.entradas),material_cliente:l.cliente,blank_retangular_conferido:true,...(i.revisao_planificacao?.comercial?{planificacao_conferida:i.revisao_planificacao.comercial}:{})};
     });
     return {...comum,itens:pecas};
   }
@@ -162,7 +164,7 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
         {!chapaSelecionada&&<p className="text-xs text-amber-800">O formato comercial mudou ou não está cadastrado. Refaça o arranjo.</p>}
         <label className="flex gap-2 text-xs"><input type="checkbox" checked={clienteLote} onChange={e=>{setClienteLote(e.target.checked);invalidar()}}/>Todo o material é fornecido pelo cliente</label>
       </div>}
-      {itens.map((i,j)=>{const l=linhas[j],ms=candidatos(i,cat),g=arranjo?.itens.find(p=>p.id===i.codigo);return <article key={j} className="rounded-xl border border-slate-200 p-4 space-y-3">
+      {itens.map((i,j)=>{const l=linhas[j],ms=candidatos(i,cat),corte=cortePlanificadoConfirmado(i.blank,i.revisao_planificacao?.comercial),g=arranjo?.itens.find(p=>p.id===i.codigo);return <article key={j} className="rounded-xl border border-slate-200 p-4 space-y-3">
         <h3 className="font-medium">{arranjo?(i.desenho?.descricao||i.codigo):i.codigo} · {l.quantidade>0?l.quantidade+" un.":"Quantidade a informar"}</h3><p className="text-xs text-slate-600">Blank para corte: {i.blank?.largura_mm?.toFixed(2)} × {i.blank?.comprimento_mm?.toFixed(2)} mm — conferir.</p>{i.quantidade!=null&&l.quantidade!==i.quantidade&&<p className="text-xs text-amber-800">Quantidade comercial alterada: solicitação original {i.quantidade} un.</p>}
         <div className="grid sm:grid-cols-2 gap-3">
           {arranjo?<p className="text-xs text-slate-600 sm:col-span-2">Contorno: {g?.area_liquida_mm2.toFixed(2)} mm² de área líquida · {g?.perimetro?.toFixed(2)??"calculado no servidor"} mm de perímetro · {g?.num_entradas??"calculadas"} entradas. Quantidade e formato vêm do cenário.</p>:<>
@@ -171,7 +173,9 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
           <label className="text-xs">Chapa comercial<select className={field} value={l.chapa_id} onChange={e=>editar(j,{chapa_id:e.target.value})}><option value="">Selecione</option>{cat.chapas.map(c=><option key={c.id} value={c.id}>{c.largura} × {c.comprimento} mm</option>)}</select></label>
           {!ms.length&&<p className="text-xs text-amber-800">Nenhuma correspondência exata no cadastro de materiais.</p>}
           </>}
-          {(arranjo?([["setup","Preparação do lote (min)"]] as const):([["perimetro","Perímetro total por peça (mm)"],["entradas","Entradas laser por peça"],["setup","Preparação do lote (min)"]] as const)).map(([k,label])=><label key={k} className="text-xs">{label}<input className={field} type="number" min={k==="setup"?0:1} step={k==="entradas"?1:"any"} value={l[k]} onChange={e=>editar(j,{[k]:e.target.value})}/></label>)}
+          {(arranjo?([["setup","Preparação do lote (min)"]] as const):([["perimetro","Perímetro total por peça (mm)"],["entradas","Entradas laser por peça"],["setup","Preparação do lote (min)"]] as const)).map(([k,label])=><label key={k} className="text-xs">{label}<input className={field} type="number" min={k==="setup"?0:1} step={k==="entradas"?1:"any"} readOnly={!!corte&&k!=="setup"} value={l[k]} onChange={e=>editar(j,{[k]:e.target.value})}/></label>)}
+          {!arranjo&&corte&&<p className="text-xs text-teal-800 sm:col-span-2">Perímetro e entradas importados da planificação conferida. Para alterar, revise a planificação. Peso líquido calculado; ocupação continua retangular (posições de recortes não validadas).</p>}
+          {!arranjo&&i.revisao_planificacao?.comercial?.recortes_completos&&!corte&&<p className="text-xs text-amber-800 sm:col-span-2">Métricas da planificação fora dos limites comerciais; revise antes de simular.</p>}
         </div>
         <div className="border-t pt-3 space-y-3">
           <div className="flex justify-between items-center"><h4 className="text-sm font-medium">Roteiro de fabricação</h4><button type="button" className="text-sm text-teal-700" onClick={()=>editar(j,{ops:[...l.ops,{nome:"",tempo:"",base:""}]})}>+ Operação</button></div>
@@ -208,6 +212,7 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
     {resultado&&(!resultado.completo?<p className="text-sm text-amber-800">Arranjo incompleto. Confira dimensões e formatos de chapa; não há preço final.</p>:<div className="border-t pt-4 space-y-2 text-sm">
       <p>Matéria-prima: {brl(resultado.total_custo_mp??0)}</p><p>Fabricação: {brl(resultado.total_fabricacao??0)}</p><p>Venda estimada: {brl(resultado.total_preco??0)}</p><p className="text-xl font-semibold">Total NF estimado: {brl(resultado.total_nf??0)}</p>
       {arranjo&&<><p>Peso líquido das peças: {resultado.total_peso?.toFixed(3)} kg · peso de matéria-prima cobrado: {resultado.total_peso_cobrado_kg?.toFixed(3)} kg</p><div className="overflow-x-auto"><table className="w-full text-xs text-left"><thead><tr><th>Peça</th><th>Peso líquido</th><th>Matéria-prima</th><th>Fabricação</th><th>Total NF</th></tr></thead><tbody>{resultado.items_calculados?.map((it,j)=><tr key={itens[j]?.codigo||j} className="border-t"><td className="py-2">{itens[j]?.desenho?.descricao}</td><td>{it.peso_total.toFixed(3)} kg</td><td>{brl(it.custo_mp)}</td><td>{brl(it.total_fabricacao)}</td><td>{brl(it.total_nf)}</td></tr>)}</tbody></table></div>{!resultado.liberado_para_rascunho&&<p className="text-xs text-amber-800">Simulação de contornos: não salva orçamento enquanto a flag de rascunho por contorno estiver desabilitada.</p>}</>}
+      {!arranjo&&itens.some(i=>cortePlanificadoConfirmado(i.blank,i.revisao_planificacao?.comercial))&&<div className="border-t pt-2 space-y-1"><h3 className="font-medium text-sm">Peças planificadas com corte conferido</h3>{resultado.items_calculados?.map((it,j)=>cortePlanificadoConfirmado(itens[j]?.blank,itens[j]?.revisao_planificacao?.comercial)&&<p key={itens[j].codigo} className="text-xs text-slate-700">{itens[j].codigo}: {it.peso_total.toFixed(3)} kg líquidos estimados no lote · {it.tempo_corte_laser.toFixed(2)} min de laser.</p>)}</div>}
       {resultado.bins_utilizados?.map((b,j)=>b.analise_cobranca&&<p key={j} className="text-xs text-slate-600">Chapa {j+1}: {b.analise_cobranca.percentual_cobrado.toFixed(2)}% · {b.analise_cobranca.motivo}</p>)}
     </div>)}
     {!arranjo&&process.env.NEXT_PUBLIC_AGENTE_IA_RASCUNHO_HABILITADO==="true" && resultado?.completo && resultado.fingerprint && simulacaoConfirmada!=null && valido && <SalvarRascunhoAgente key={resultado.fingerprint} fingerprint={resultado.fingerprint} simulacao={simulacaoConfirmada} dados={dadosRascunho} onDados={editarDadosRascunho} bloqueio={setSalvamentoBloqueia} desatualizar={()=>{invalidar();setSalvamentoBloqueia(false)}}/>}

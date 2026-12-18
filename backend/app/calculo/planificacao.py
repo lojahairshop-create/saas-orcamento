@@ -53,7 +53,10 @@ def decimal_exato_dobra(valor: float, campo: str) -> Decimal:
     dec = _para_decimal(valor)
     if dec is None:
         raise ValueError(f'{campo} deve ser um número finito válido.')
-    quantizado = dec.quantize(QUANTUM_DECIMAL_DOBRA)
+    try:
+        quantizado = dec.quantize(QUANTUM_DECIMAL_DOBRA)
+    except InvalidOperation:
+        raise ValueError(f'{campo} fora dos limites de precisão.') from None
     if dec != quantizado:
         raise ValueError(
             f'{campo} aceita no máximo {CASAS_DECIMAIS_DOBRA} casas decimais '
@@ -67,7 +70,10 @@ def decimal_compativel_dobra(valor: float) -> Optional[Decimal]:
     dec = _para_decimal(valor)
     if dec is None:
         return None
-    if dec != dec.quantize(QUANTUM_DECIMAL_DOBRA):
+    try:
+        if dec != dec.quantize(QUANTUM_DECIMAL_DOBRA):
+            return None
+    except InvalidOperation:
         return None
     return Decimal('0') if dec == 0 else dec
 
@@ -397,6 +403,18 @@ def avaliar_recortes_blank(
             a, p, ent = calcular_geometria_recorte(rec)
         except ValueError as exc:
             return {}, str(exc)
+        if not rec.evidencia.strip():
+            return {}, f'Recorte/furo {idx}: evidência no desenho obrigatória.'
+        # Sem coordenadas, estes são apenas limites dimensionais necessários,
+        # não uma validação de posicionamento, sobreposição ou distância à borda.
+        if rec.tipo == 'furo_circular':
+            cabe = rec.diametro_mm < min(largura_mm, comprimento_mm)
+        else:
+            menor = min(rec.largura_mm, rec.comprimento_mm)
+            maior = max(rec.largura_mm, rec.comprimento_mm)
+            cabe = menor < min(largura_mm, comprimento_mm) and maior < math.hypot(largura_mm, comprimento_mm)
+        if not cabe:
+            return {}, f'Recorte/furo {idx}: dimensões incompatíveis com o blank.'
         area_recortes += a
         perimetro_recortes += p
         entradas_recortes += ent
