@@ -9,7 +9,7 @@ from app.calculo.true_shape.strategy_b import otimizar_estoque
 from app.calculo.true_shape.models import Placement
 from app.calculo.true_shape.validator import PlacementValidator
 from app.engenharia.contornos import construir_partes
-from app.estoque.arranjo import ArranjoEstoqueInput, preparar_candidatos
+from app.estoque.arranjo import ArranjoEstoqueInput, preparar_candidatos, conferir_reposicao, valorar_cenarios
 from app.estoque import router as estoque_router
 from app.estoque import service
 
@@ -163,3 +163,78 @@ def test_baseline_compra_comparavel_e_melhor_plano():
     assert compra['completo'] and escolhido['completo']
     assert compra['area_compra_mm2']==3*80*60
     assert escolhido['area_compra_mm2']==2*80*60
+
+MAT = '00000000-0000-0000-0000-000000000003'
+
+
+def cadastro(**alteracoes):
+    return dict(id=MAT,nome='Aço Carbono',tipo='SAE 1020',preco_kg=10.,densidade=7.85)|alteracoes
+
+
+def pedido_valorizado(**kw):
+    return pedido(material_id=MAT,confirmar_material_proprio=True,**kw)
+
+
+def test_valorizacao_separa_consumo_de_desembolso_e_recomenda_menor_custo():
+    reposicao=conferir_reposicao(pedido_valorizado(),cadastro())
+    # Cenário com menor compra nova pode consumir muito mais matéria-prima própria.
+    def c(origem, bruta, cobrada, completo=True):
+        return dict(completo=completo,chapas=[dict(origem=origem,area_cobrada_mm2=cobrada)],
+                    area_compra_mm2=bruta if origem=='compra' else 0.,
+                    area_bruta_total_mm2=bruta,area_cobrada_mm2=cobrada,quantidade_chapas=1)
+    r=dict(cenarios=[c('estoque',2e6,1.8e6),c('compra',1e6,.8e6),c('estoque',.1e6,.1e6,False)],
+           melhor_indice=0,completo=True)
+    valorar_cenarios(r,reposicao)
+    assert r['melhor_indice_compra']==0
+    assert r['melhor_indice']==1
+    assert r['cenarios'][0]['valorizacao']['custo_reposicao_estoque']==423.90
+    v=r['cenarios'][1]['valorizacao']
+    assert v['peso_cobrado_kg']==pytest.approx(18.84)
+    assert v['custo_reposicao_total']==188.40
+    assert v['desembolso_compra_bruto']==235.50
+    assert v['custo_reposicao_estoque']==0
+    assert r['cenarios'][2]['valorizacao'] is None
+
+
+@pytest.mark.parametrize('alteracao',[dict(tipo='SAE 1045'),dict(nome='INOX'),dict(id=B),
+    dict(preco_kg=0),dict(preco_kg=-1),dict(preco_kg=float('nan')),
+    dict(densidade=0),dict(densidade=None),dict(densidade=float('inf'))])
+def test_valorizacao_rejeita_cadastro_incompativel(alteracao):
+    with pytest.raises(ValueError):
+        conferir_reposicao(pedido_valorizado(),cadastro(**alteracao))
+
+
+def test_valorizacao_exige_confirmacao_material_proprio_e_preco_do_servidor():
+    from pydantic import ValidationError
+    for kw in (dict(material_id=MAT),dict(confirmar_material_proprio=True),
+               dict(material_id=MAT,confirmar_material_proprio=False),
+               dict(material_id=MAT,confirmar_material_proprio=True,preco_kg=0)):
+        with pytest.raises(ValidationError):
+            pedido(**kw)
+
+
+def test_valorizacao_endpoint_worker_real_sem_reservar(monkeypatch):
+    app=FastAPI()
+    app.include_router(estoque_router.router,prefix='/estoque')
+    app.dependency_overrides[estoque_router.get_current_user]=lambda:{'id':USER}
+    client=TestClient(app)
+    monkeypatch.setenv('TRUE_SHAPE_ESTOQUE_PREVIEW_HABILITADO','true')
+    monkeypatch.setenv('TRUE_SHAPE_PREVIEW_HABILITADO','true')
+    monkeypatch.setattr(estoque_router,'consultar_estoque_arranjo',lambda user,*args:[row(q=1)])
+    monkeypatch.setattr(estoque_router,'consultar_material_reposicao',lambda id_:cadastro())
+    payload=pedido_valorizado(formatos_compra=[(80,60)]).model_dump(mode='json')
+    res=client.post('/estoque/arranjo-contornos',json=payload)
+    assert res.status_code==200,res.text
+    r=res.json()
+    assert r['custo_monetario_calculado'] and not r['reserva_realizada']
+    assert not r['liberado_para_fabricacao'] and r['simulacao_apenas']
+    plano=r['resultado']['cenarios'][r['resultado']['melhor_indice']]
+    v=plano['valorizacao']
+    assert v['custo_reposicao_total']==round(plano['area_cobrada_mm2']*3*7.85*10/1e6,2)
+    for c in r['resultado']['cenarios']:
+        if c['completo'] and c['area_estoque_mm2']>0:
+            assert c['valorizacao']['custo_reposicao_estoque']>0
+    monkeypatch.setattr(estoque_router,'consultar_material_reposicao',lambda id_:cadastro(preco_kg=20.))
+    r2=client.post('/estoque/arranjo-contornos',json=payload)
+    assert r2.status_code==200
+    assert r2.json()['fonte_reposicao']['preco_kg']==20

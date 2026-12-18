@@ -151,3 +151,13 @@ def consultar_estoque_arranjo(user_id: str, material: str, tipo_material: str, e
     if ids is not None:
         query=query.in_('id',[str(id_) for id_ in ids])
     return query.order('id').limit(MAX_REGISTROS+1).execute().data or []
+
+
+def consultar_material_reposicao(material_id):
+    """Consulta pontual no catálogo de materiais existente; não altera preços."""
+    db = get_supabase_service_client()
+    rows = db.table('materiais').select('id,nome,tipo,preco_kg,densidade').eq(
+        'id', str(material_id)).limit(2).execute().data or []
+    if len(rows) != 1:
+        raise ValueError('Material de reposição não encontrado.')
+    return rows[0]
