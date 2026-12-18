@@ -10,6 +10,7 @@ from shapely.ops import unary_union
 
 from app.calculo.true_shape.models import Placement
 from app.calculo.true_shape.nfp_real import RealNfpProvider
+from app.calculo.true_shape.rotation_fit import angular_candidates, envelope_orientation
 
 EPS = 1e-6
 
@@ -177,6 +178,7 @@ class _GeometryCache:
             Optional[Tuple[Any, Tuple[float, float, float, float]]],
         ] = {}
         self._obb_dims_cache: Dict[Tuple, Tuple[float, float]] = {}
+        self._fit_cache: Dict[Tuple, List[float]] = {}
 
     def obb_dims(self, skey: Tuple, poly: Polygon) -> Tuple[float, float]:
         dims = self._obb_dims_cache.get(skey)
@@ -260,6 +262,22 @@ class _GeometryCache:
         res = (ortho_angles, diag_angles, fine_angles)
         self._angles_cache[ckey] = res
         return res
+
+    def fits_envelope(self, skey, poly, angle, width, height):
+        _, b, _ = self.get_rotated(skey, poly, angle)
+        return b[2] - b[0] <= width + EPS and b[3] - b[1] <= height + EPS
+
+    def fit_angles(self, skey, poly, width, height, orthos, deadline):
+        key = (skey, width, height)
+        if key in self._fit_cache:
+            return self._fit_cache[key]
+        angles = [a for a in orthos if self.fits_envelope(skey, poly, a, width, height)]
+        if not angles:
+            angles = angular_candidates(poly, width, height, deadline)
+            if angles is None:
+                return []
+        self._fit_cache[key] = angles
+        return angles
 
     def get_rotated(
         self, skey: Tuple, poly: Polygon, angle: float
@@ -419,8 +437,10 @@ class StrategyBNfp:
         eff_h = self.sheet_height - 2.0 * self.clearance
         if eff_w <= 0 or eff_h <= 0:
             return False
-        min_d, max_d = cache.obb_dims(skey, poly)
-        if min_d > min(eff_w, eff_h) + EPS:
+        _, max_d = cache.obb_dims(skey, poly)
+        # The short side of a minimum-area OBB is not necessarily the minimum
+        # projection width. Never prune a valid off-grid orientation on that basis.
+        if poly.area > eff_w * eff_h + EPS:
             return False
         if max_d > math.hypot(eff_w, eff_h) + EPS:
             return False
@@ -452,6 +472,7 @@ class StrategyBNfp:
         placed_meta: List[Tuple[Polygon, Tuple[float, float, float, float], Tuple, float, float, float, Polygon]] = []
         # Active holes of placed parts: (raw_hole_poly, raw_hole_bounds, shrunk_hole_poly, shrunk_bounds, shrunk_centroid, shrunk_area)
         active_holes: List[Tuple[Polygon, Tuple[float, float, float, float], Polygon, Tuple[float, float, float, float], Tuple[float, float], float]] = []
+        hole_envelopes = []
 
         # Incremental feasible region cache per (skey, angle): (applied_placed_count, free_geom, lo_x, lo_y, hi_x, hi_y)
         free_region_state: Dict[Tuple[Tuple, float], Tuple[int, Any, float, float, float, float]] = {}
@@ -495,6 +516,36 @@ class StrategyBNfp:
                     angle_passes.append(fine_angles)
             else:
                 angle_passes = [ortho_angles + diag_angles + fine_angles]
+
+            if rotations is None:
+                known = ortho_angles + diag_angles + fine_angles
+                # If every sampled orientation misses the sheet, solve the
+                # continuous width/height constraints for this contour.
+                if not any(cache.fits_envelope(skey, poly, a, sw-2*gap, sh-2*gap) for a in known):
+                    extra = cache.fit_angles(skey, poly, sw-2*gap, sh-2*gap, ortho_angles, deadline)
+                    angle_passes[0] = angle_passes[0] + extra
+
+                # Align against the axes of already placed holes, not only the
+                # sheet axes. Try feasible local angles on the first pass even
+                # when the part also fits somewhere outside the hole.
+                extras = []
+                angular_holes_seen = set()
+                for sh_area, align, hw, hh in hole_envelopes:
+                    if time.monotonic() >= deadline:
+                        break
+                    if sh_area + EPS < poly.area:
+                        continue
+                    key = (align, hw, hh)
+                    if key in angular_holes_seen:
+                        continue
+                    angular_holes_seen.add(key)
+                    for a in cache.fit_angles(skey, poly, hw, hh, ortho_angles, deadline):
+                        world = (a - align) % 360.0
+                        # Do not round or collapse distinct narrow feasible angles.
+                        if not any(min(abs(world - old), 360 - abs(world - old)) < 1e-8
+                                   for old in angle_passes[0] + extras):
+                            extras.append(world)
+                angle_passes[0] = angle_passes[0] + extras
 
             choice = None
             score = None
@@ -575,6 +626,22 @@ class StrategyBNfp:
 
                     if not free_reg.is_empty:
                         raw_candidates.extend(_extract_pocket_points(free_reg))
+                    # GEOS difference of closed regions can erase a legal
+                    # zero-width corridor or point of exact contact. Add only
+                    # bounding-edge contact anchors in such degenerate cases;
+                    # the same precise gap/collision checks still decide.
+                    if free_reg.is_empty or hi_x - lo_x < EPS or hi_y - lo_y < EPS:
+                        raw_candidates.extend(((lo_x, lo_y), (hi_x, lo_y),
+                                               (lo_x, hi_y), (hi_x, hi_y)))
+                        for _, fb, *_ in placed_meta:
+                            if time.monotonic() >= deadline:
+                                break
+                            left, right = fb[0] - gap - x1, fb[2] + gap - x0
+                            below, above = fb[1] - gap - y1, fb[3] + gap - y0
+                            raw_candidates.extend((x, y) for x in (left, right)
+                                for y in (lo_y, hi_y, fb[1] - y0, fb[3] - y1))
+                            raw_candidates.extend((x, y) for y in (below, above)
+                                for x in (lo_x, hi_x, fb[0] - x0, fb[2] - x1))
 
                     if not raw_candidates:
                         continue
@@ -678,6 +745,10 @@ class StrategyBNfp:
                         if matched_raw is None:
                             matched_raw = sh_t
                         active_holes.append((matched_raw, matched_raw.bounds, sh_t, shb_t, (shcx + pl_x, shcy + pl_y), sh_area))
+                        if rotations is None:
+                            align = envelope_orientation(sh_poly)
+                            bounds = rotate(sh_poly, align, origin=(0, 0)).bounds
+                            hole_envelopes.append((sh_area, align, bounds[2]-bounds[0], bounds[3]-bounds[1]))
             else:
                 if suffix_max_hole[idx + 1] < part_area - EPS:
                     failed_shapes.add(skey)

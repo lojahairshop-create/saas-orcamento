@@ -43,3 +43,27 @@ Interface de homologação incorporada à página existente Arranjo de Chapas: N
 - **Frontend (`ImportarContornos.tsx`, `SimulacaoAgente.tsx`, `simulacaoComercial.ts`):**
   - Na tela `/arranjo-chapas`, o fluxo **Usar estoque de chapas e retalhos** agora integra diretamente `SimulacaoAgente` (com material/espessura sincronizados ao lote de estoque validado, comparação econômica comercial entre `Priorizar estoque`, `Arranjo compacto` e `Somente compra`, destaque de divergência entre maior aproveitamento geométrico e menor Total NF, e decomposição de reposição estoque vs compra nova vs compra bruta).
 - **Limitações / próximas pendências:** sem reserva ou baixa transacional de estoque nesta etapa; propriedade explícita por registro de estoque (próprio vs cliente), consumo real de retalhos gerados e homologação ponta a ponta com banco de staging e desenhos industriais reais permanecem para as próximas etapas.
+
+### Rotação adaptativa e encaixes de contato exato (continuação do fluxo industrial)
+
+- O mesmo `StrategyBNfp` mantém as rotações cardinais, alinhamento de arestas e grade de 15° como caminho rápido. Se nenhuma orientação amostrada couber na chapa, `rotation_fit.angular_candidates` resolve os intervalos angulares viáveis pelas projeções do fecho convexo (eventos de troca dos vértices de suporte e raízes trigonométricas). Examina extremos e interior dos intervalos e ambas as orientações separadas por 180°; sem arredondar os novos ângulos. O cálculo tem limite de tempo e não guarda falhas de orçamento como impossibilidade geométrica.
+- Para furos de contornos já posicionados, o envelope orientado do miolo com desconto da folga fornece candidatos locais de rotação, mesmo quando a peça também caberia fora do furo. O envelope apenas propõe ângulos: NFP, contenção no polígono real e testes de colisão/folga continuam determinando a posição. Não são presumidos espelhamentos, rotações autorizadas explicitamente não são ampliadas.
+- Quando a diferença de regiões fechadas do GEOS elimina posições de contato pontual ou linear, acrescenta âncoras de contato entre bordas das caixas envolventes e da chapa. A posição é submetida à mesma validação geométrica; não se altera a folga solicitada. A poda pela menor dimensão do retângulo de área mínima foi removida por não ser um limite seguro da menor projeção possível.
+- Reutilizado automaticamente em chapa única, `otimizar_formatos` e `otimizar_estoque`; nenhum motor paralelo, endpoint novo, alteração de contrato, migração, reserva ou baixa.
+
+**Benchmark reproduzível** — `cd backend && python tests/benchmark_true_shape.py --json resultado.json`. Comparação executada no mesmo ambiente com o motor da base `f5193fc3ce706c6cdcde7cf2b22ad2bf0f86b827` e as mesmas 18 entradas sintéticas (incluindo os cinco novos casos):
+
+| Cenário | Base | Adaptativo |
+|---|---:|---:|
+| Barra 1080 × 10 mm, chapa 1000 × 500, folga 2 mm | 0/1 | 1/1 |
+| Miolo estreito inclinado 23° | 1/2 | 2/2, insert dentro |
+| Miolo inclinado 17°, insert maior que o lado longo | 1/2 | 2/2, insert dentro |
+| Duas peças, folga exata de 2 mm | 1/2 | 2/2 |
+| Duas peças, folga 0 (apenas teste geométrico) | 1/2 | 2/2 |
+| Lote de 20 peças em L (2 chapas) | 480.000 mm² comprados | 400.000 mm² comprados (-16,67%) |
+| Cenários completos / geometricamente válidos | 13/18; 18/18 | 18/18; 18/18 |
+| Tempo total (medição local) | 1,266 s | 2,604 s |
+
+**Trade-off:** a busca geométrica mais abrangente custa mais CPU nos lotes densos (aprox. 2,1× no benchmark); mantido o orçamento de tempo, sem garantia de ótimo global nem de encontrar toda possibilidade de posicionamento em polígonos irregulares. A análise angular contínua vale para viabilidade no envelope retangular; posições/ordens, escolhas de furo e cenários comerciais seguem heurísticas. Folga zero é caso de regressão matemática, não recomendação de corte industrial. A homologação com DXF/PDF reais, dimensões/kerf da máquina e peças com restrição de sentido de laminação permanece necessária.
+
+**Regressão local:** `python -m pytest -q --ignore=tests/qa_scripts`: 387 aprovados, incluindo oito novos casos de rotação, restrições explícitas, miolos, contato exato, 50 janelas angulares conhecidas, orçamento de tempo, formatos e estoque. Os scripts de QA não estavam presentes neste checkout. Sem alteração no frontend.

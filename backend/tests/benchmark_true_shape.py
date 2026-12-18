@@ -18,7 +18,8 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from shapely.geometry import Point, Polygon
+from shapely.affinity import rotate, translate
+from shapely.geometry import Point, Polygon, box
 
 # Allow running directly as `python tests/benchmark_true_shape.py` from backend/
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -90,6 +91,13 @@ def make_frame(part_id: str, outer_w: float, outer_h: float, border: float) -> C
         (border, outer_h - border),
     ]
     return make_part(part_id, outer, [hole])
+
+
+def make_oblique_hole_frame(part_id: str, size: float, hole_w: float, hole_h: float, angle: float) -> CanonicalPartGeometry:
+    hole = translate(rotate(box(-hole_w/2, -hole_h/2, hole_w/2, hole_h/2),
+                            angle, origin=(0, 0)), size/2, size/2)
+    return make_part(part_id, [(0, 0), (size, 0), (size, size), (0, size)],
+                     [list(hole.exterior.coords)[:-1]])
 
 
 def make_ring(part_id: str, r_outer: float, r_inner: float, segments: int = 24) -> CanonicalPartGeometry:
@@ -313,6 +321,23 @@ def build_scenarios() -> List[Dict[str, Any]]:
             + [make_rect(f"S_{i}", 70, 50) for i in range(6)]
         ),
     })
+
+    # Tight rotation intervals outside the original 15-degree grid, including
+    # a rotated rectangular hole and a non-axis-aligned fit within its envelope.
+    for name, sheet, gap, parts in (
+        ("14_barra_intervalo_angular_estreito", (1000.0, 500.0), 2.0,
+         [make_rect("bar", 1080, 10)]),
+        ("15_miolo_inclinado_23_graus", (318.0, 318.0), 2.0,
+         [make_oblique_hole_frame("frame", 300, 220, 28, 23), make_rect("insert", 210, 20)]),
+        ("16_miolo_diagonal_fora_da_grade", (318.0, 318.0), 2.0,
+         [make_oblique_hole_frame("frame", 300, 220, 110, 17), make_rect("insert", 225, 18)]),
+        ("17_contato_exato_com_folga", (204.0, 104.0), 2.0,
+         [make_rect("a", 99, 100), make_rect("b", 99, 100)]),
+        ("18_contato_exato_sem_folga", (200.0, 100.0), 0.0,
+         [make_rect("a", 100, 100), make_rect("b", 100, 100)]),
+    ):
+        scenarios.append(dict(name=name, kind="single", sheet=sheet, gap=gap,
+                              rotations=None, budget=5.0, parts=parts))
 
     return scenarios
 
