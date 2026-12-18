@@ -23,7 +23,7 @@ create table if not exists public.agente_ia_memoria (
 );
 alter table public.agente_ia_memoria enable row level security;
 -- O backend é a única via de acesso. O service role exige filtro explícito por user_id.
-revoke all on table public.agente_ia_memoria from public, anon, authenticated;
+revoke all on table public.agente_ia_memoria from public, anon, authenticated, service_role;
 grant select, insert, update on table public.agente_ia_memoria to service_role;
 create index if not exists agente_ia_memoria_usuario_contexto_idx
     on public.agente_ia_memoria(user_id, chave_contexto, created_at desc) where ativo;
