@@ -1,0 +1,291 @@
+"""Motor de planificação de chapas dobradas (Etapa C).
+
+Suporta:
+- Múltiplas dobras (perfis L, U, C, Z, cartola/ômega e canais) por trechos entre
+  tangências ou por cotas externas até vértices virtuais.
+- Tabela parametrizada e calibrada de dobra por material, espessura, raio interno
+  e ferramenta (sem jamais presumir fator K ou dimensões ausentes).
+- Posições exatas das linhas de dobra no blank desenvolvido.
+- Recortes e furos confirmados no blank, com cálculo de área líquida, perímetro
+  total de corte laser, entradas e verificação de distância mínima à linha de dobra.
+"""
+from __future__ import annotations
+
+import math
+import unicodedata
+from typing import Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+def _norm_key(value: Optional[str]) -> str:
+    txt = unicodedata.normalize('NFC', value or '').strip().upper()
+    return ''.join(c for c in unicodedata.normalize('NFKD', txt) if not unicodedata.combining(c))
+
+
+class _Estrito(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+
+
+class CondicaoDobra(_Estrito):
+    """Entrada calibrada de dobra para uma combinação específica de processo."""
+    material: str = Field(min_length=1, max_length=120)
+    espessura_mm: float = Field(gt=0, le=100)
+    raio_interno_mm: float = Field(ge=0, le=500)
+    ferramenta: str = Field(min_length=1, max_length=120)
+    fator_k: float = Field(ge=0, le=0.5)
+    matriz_v_mm: Optional[float] = Field(default=None, gt=0, le=500)
+    deducao_dobra_90_mm: Optional[float] = Field(default=None, ge=0, le=500)
+    metodo: Literal['air_bending', 'bottoming', 'coining'] = 'air_bending'
+    origem_calibracao: str = Field(min_length=1, max_length=250)
+
+
+class TabelaDobra(_Estrito):
+    """Conjunto de condições calibradas de dobra cadastradas pelo operador/fábrica."""
+    condicoes: list[CondicaoDobra] = Field(default_factory=list, max_length=500)
+
+    def buscar_unica(
+        self,
+        material: Optional[str],
+        espessura_mm: float,
+        raio_interno_mm: float,
+        ferramenta: Optional[str] = None,
+    ) -> Optional[CondicaoDobra]:
+        """Retorna correspondência única e exata; nunca interpola nem escolhe arbitrariamente."""
+        mat_k = _norm_key(material)
+        if not mat_k or not math.isfinite(espessura_mm) or not math.isfinite(raio_interno_mm):
+            return None
+        ferr_k = _norm_key(ferramenta) if ferramenta else ''
+        matches = []
+        for c in self.condicoes:
+            if _norm_key(c.material) != mat_k:
+                continue
+            if not math.isclose(c.espessura_mm, espessura_mm, rel_tol=0.0, abs_tol=1e-4):
+                continue
+            if not math.isclose(c.raio_interno_mm, raio_interno_mm, rel_tol=0.0, abs_tol=1e-4):
+                continue
+            if ferr_k and _norm_key(c.ferramenta) != ferr_k:
+                continue
+            matches.append(c)
+        if len(matches) != 1:
+            return None
+        return matches[0]
+
+
+class RecorteFuroBlank(_Estrito):
+    """Furo ou recorte interno confirmado no blank planificado."""
+    tipo: Literal['furo_circular', 'recorte_retangular', 'oblongo']
+    quantidade: int = Field(default=1, ge=1, le=500)
+    diametro_mm: Optional[float] = Field(default=None, gt=0, le=5000)
+    largura_mm: Optional[float] = Field(default=None, gt=0, le=20000)
+    comprimento_mm: Optional[float] = Field(default=None, gt=0, le=20000)
+    distancia_linha_dobra_mm: Optional[float] = Field(default=None, ge=0, le=20000)
+    evidencia: str = Field(min_length=1, max_length=250)
+
+
+def calcular_geometria_recorte(recorte: RecorteFuroBlank) -> tuple[float, float, int]:
+    """Retorna (area_total_mm2, perimetro_total_mm, entradas_laser) para um recorte/furo."""
+    q = recorte.quantidade
+    if recorte.tipo == 'furo_circular':
+        if recorte.diametro_mm is None:
+            raise ValueError('Furo circular exige diametro_mm.')
+        r = recorte.diametro_mm / 2.0
+        return (q * math.pi * r * r, q * math.pi * recorte.diametro_mm, q)
+    if recorte.tipo == 'recorte_retangular':
+        if recorte.largura_mm is None or recorte.comprimento_mm is None:
+            raise ValueError('Recorte retangular exige largura_mm e comprimento_mm.')
+        return (
+            q * recorte.largura_mm * recorte.comprimento_mm,
+            q * 2.0 * (recorte.largura_mm + recorte.comprimento_mm),
+            q,
+        )
+    # oblongo (slot): largura_mm = largura (diâmetro das extremidades), comprimento_mm = comprimento total
+    if recorte.largura_mm is None or recorte.comprimento_mm is None:
+        raise ValueError('Oblongo exige largura_mm e comprimento_mm.')
+    if recorte.comprimento_mm < recorte.largura_mm:
+        raise ValueError('Oblongo exige comprimento_mm >= largura_mm.')
+    d = recorte.largura_mm
+    reta = recorte.comprimento_mm - d
+    r = d / 2.0
+    area_u = math.pi * r * r + reta * d
+    perim_u = math.pi * d + 2.0 * reta
+    return (q * area_u, q * perim_u, q)
+
+
+def resolver_parametros_dobra(
+    dobras,
+    espessura_mm: float,
+    fator_k_global: Optional[float],
+    evidencia_fator_k: str,
+    tabela_dobra: Optional[TabelaDobra] = None,
+    material: Optional[str] = None,
+    ferramenta: Optional[str] = None,
+) -> tuple[Optional[list[dict]], Optional[str]]:
+    """Resolve K (e eventual dedução empírica 90°) para cada dobra sem presumir valores."""
+    resolvidas = []
+    for idx, d in enumerate(dobras):
+        ang = d.angulo_dobra_graus
+        ri = d.raio_interno_mm
+        if ang is None or not 0 < ang < 180 or ri is None or ri < 0 or not d.evidencia.strip():
+            return None, 'Ângulo de dobra, raio interno ou evidência ausente.'
+
+        d_k = getattr(d, 'fator_k', None)
+        d_ferr = getattr(d, 'ferramenta', None) or ferramenta
+        d_ev_k = getattr(d, 'evidencia_fator_k', '') or ''
+        origem_k = None
+        deducao_empirica_90 = None
+
+        if d_k is not None:
+            if not 0 <= d_k <= 0.5 or not (d_ev_k.strip() or evidencia_fator_k.strip()):
+                return None, f'Fator K da dobra {idx + 1} sem valor válido ou evidência.'
+            k_final = float(d_k)
+            origem_k = 'dobra_explicita'
+            ev_final = d_ev_k.strip() or evidencia_fator_k.strip()
+        elif fator_k_global is not None and evidencia_fator_k.strip():
+            if not 0 <= fator_k_global <= 0.5:
+                return None, 'Fator K documentado fora do intervalo válido [0, 0.5].'
+            k_final = float(fator_k_global)
+            origem_k = 'perfil_explicito'
+            ev_final = evidencia_fator_k.strip()
+        elif tabela_dobra is not None:
+            cond = tabela_dobra.buscar_unica(material, espessura_mm, ri, d_ferr)
+            if cond is None:
+                return (
+                    None,
+                    f'Condição calibrada única não encontrada na tabela de dobra para dobra {idx + 1} '
+                    f'(material={material or "?"}, t={espessura_mm}mm, R={ri}mm, ferramenta={d_ferr or "não informada"}).',
+                )
+            k_final = cond.fator_k
+            origem_k = 'tabela_calibrada'
+            ev_final = f'{cond.ferramenta}: {cond.origem_calibracao}'
+            if cond.deducao_dobra_90_mm is not None and math.isclose(ang, 90.0, abs_tol=1e-4):
+                deducao_empirica_90 = cond.deducao_dobra_90_mm
+        else:
+            return None, 'Fator K documentado para material, raio e ferramenta necessário; não será presumido.'
+
+        recuo = (ri + espessura_mm) * math.tan(math.radians(ang) / 2.0)
+        arco = math.radians(ang) * (ri + k_final * espessura_mm)
+        deducao = deducao_empirica_90 if deducao_empirica_90 is not None else (2.0 * recuo - arco)
+        # Se houver dedução empírica 90°, derivar BA consistente: BA = 2*OSSB - BD
+        if deducao_empirica_90 is not None:
+            arco = 2.0 * recuo - deducao_empirica_90
+            if arco <= 0:
+                return None, f'Dedução empírica de dobra inválida na dobra {idx + 1}.'
+
+        resolvidas.append({
+            'indice': idx + 1,
+            'angulo_dobra_graus': ang,
+            'raio_interno_mm': ri,
+            'direcao': getattr(d, 'direcao', None),
+            'fator_k': k_final,
+            'origem_k': origem_k,
+            'evidencia_fator_k': ev_final,
+            'recuo_externo_mm': recuo,
+            'arco_neutro_mm': arco,
+            'deducao_dobra_mm': deducao,
+        })
+    return resolvidas, None
+
+
+def calcular_trechos_abas_externas(
+    abas_externas_mm: list[float],
+    dobras_resolvidas: list[dict],
+    cotagem_dobras_opostas_confirmada: bool = False,
+) -> tuple[Optional[list[float]], Optional[str]]:
+    """Converte N+1 abas externas (até vértices virtuais) em N+1 trechos retos entre tangências.
+
+    Para múltiplas dobras:
+    - Primeira aba desconta OSSB[0].
+    - Cada alma intermediária k desconta OSSB[k-1] + OSSB[k].
+    - Última aba desconta OSSB[N-1].
+    Quando há inversão de sentido entre dobras adjacentes (ex.: perfil Z), exige
+    confirmação explícita de que as cotas intermediárias são entre vértices virtuais.
+    """
+    n_dobras = len(dobras_resolvidas)
+    if len(abas_externas_mm) != n_dobras + 1:
+        if n_dobras == 1:
+            return None, 'Cotas externas somente para uma dobra, com duas abas até o vértice virtual e evidência.'
+        return None, f'Para {n_dobras} dobras por abas externas, informe exatamente {n_dobras + 1} segmentos externos.'
+
+    if any(v is None or not math.isfinite(v) or v <= 0 for v in abas_externas_mm):
+        return None, 'Todas as abas externas devem ser positivas e finitas.'
+
+    # Verificar inversão de sentido em dobras adjacentes (perfil Z / contra-dobra)
+    for i in range(n_dobras - 1):
+        d1 = dobras_resolvidas[i].get('direcao')
+        d2 = dobras_resolvidas[i + 1].get('direcao')
+        if d1 and d2 and d1 != d2 and not cotagem_dobras_opostas_confirmada:
+            return (
+                None,
+                f'Dobras {i + 1} e {i + 2} possuem sentidos opostos (ex.: perfil Z). '
+                'Confirme cotagem entre vértices virtuais ou informe trechos entre tangências.',
+            )
+
+    trechos = []
+    for j, aba in enumerate(abas_externas_mm):
+        desconto = 0.0
+        if j > 0:
+            desconto += dobras_resolvidas[j - 1]['recuo_externo_mm']
+        if j < n_dobras:
+            desconto += dobras_resolvidas[j]['recuo_externo_mm']
+        reta = aba - desconto
+        if not math.isfinite(reta) or reta < -1e-9:
+            return None, 'Abas externas incompatíveis com raio, espessura e ângulo.'
+        trechos.append(max(0.0, reta))
+    return trechos, None
+
+
+def calcular_linhas_dobra(trechos: list[float], dobras_resolvidas: list[dict]) -> list[float]:
+    """Retorna a coordenada acumulada (mm) do centro de cada linha de dobra ao longo do blank."""
+    pos = 0.0
+    linhas = []
+    for i, d in enumerate(dobras_resolvidas):
+        pos += trechos[i]
+        linhas.append(round(pos + d['arco_neutro_mm'] * 0.5, 4))
+        pos += d['arco_neutro_mm']
+    return linhas
+
+
+def avaliar_recortes_blank(
+    largura_mm: float,
+    comprimento_mm: float,
+    espessura_mm: float,
+    dobras_resolvidas: list[dict],
+    recortes: list[RecorteFuroBlank],
+) -> tuple[dict, Optional[str]]:
+    """Calcula área líquida, perímetro total, entradas laser e alertas de deformação perto de dobras."""
+    area_bruta = largura_mm * comprimento_mm
+    perimetro_externo = 2.0 * (largura_mm + comprimento_mm)
+    area_recortes = 0.0
+    perimetro_recortes = 0.0
+    entradas_recortes = 0
+    alertas = []
+
+    max_raio = max((d['raio_interno_mm'] for d in dobras_resolvidas), default=0.0)
+    dist_min_segura = 2.0 * espessura_mm + max_raio
+
+    for idx, rec in enumerate(recortes, 1):
+        try:
+            a, p, ent = calcular_geometria_recorte(rec)
+        except ValueError as exc:
+            return {}, str(exc)
+        area_recortes += a
+        perimetro_recortes += p
+        entradas_recortes += ent
+        if rec.distancia_linha_dobra_mm is not None and rec.distancia_linha_dobra_mm < dist_min_segura:
+            alertas.append(
+                f'Recorte/furo {idx} ({rec.tipo}) está a {rec.distancia_linha_dobra_mm:.2f} mm da linha de dobra '
+                f'(mínimo recomendado 2t+R = {dist_min_segura:.2f} mm): risco de deformação na dobra.'
+            )
+
+    if area_recortes >= area_bruta:
+        return {}, 'Área dos recortes/furos excede ou iguala a área do blank.'
+
+    return {
+        'area_bruta_blank_mm2': round(area_bruta, 4),
+        'area_recortes_mm2': round(area_recortes, 4),
+        'area_liquida_blank_mm2': round(area_bruta - area_recortes, 4),
+        'perimetro_blank_mm': round(perimetro_externo + perimetro_recortes, 4),
+        'entradas_laser': 1 + entradas_recortes,
+        'alertas_fabricacao': alertas,
+    }, None

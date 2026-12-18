@@ -226,3 +226,50 @@ def comparar_formatos_previa_contorno(pedido: ComparacaoFormatosContorno, user: 
         raise HTTPException(422, str(exc)) from None
     except Exception:
         raise HTTPException(503, 'Não foi possível comparar economicamente os formatos de contorno.') from None
+
+
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
+from app.calculo.planificacao import RecorteFuroBlank, TabelaDobra
+from .regras import GeometriaChapa, avaliar_blank
+
+
+class DobraParametrizada(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+    angulo_dobra_graus: float | None = None
+    raio_interno_mm: float | None = None
+    evidencia: str = ''
+    direcao: Literal['cima', 'baixo'] | None = None
+    fator_k: float | None = None
+    ferramenta: str | None = None
+    evidencia_fator_k: str = ''
+
+
+class GeometriaPlanificacao(GeometriaChapa):
+    dobras: list[DobraParametrizada] = Field(default_factory=list)
+
+
+class PlanificacaoRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+    geometria: GeometriaPlanificacao
+    espessura_mm: float = Field(gt=0, le=100)
+    material: str | None = Field(default=None, max_length=120)
+    ferramenta: str | None = Field(default=None, max_length=120)
+    tabela_dobra: TabelaDobra | None = None
+    cotagem_dobras_opostas_confirmada: bool = False
+    recortes_furos: list[RecorteFuroBlank] = Field(default_factory=list, max_length=50)
+
+
+@router.post('/planificar')
+def planificar_peca(pedido: PlanificacaoRequest, user: dict = Depends(get_current_user)):
+    if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
+        raise HTTPException(503, 'Agente IA desabilitado.')
+    return avaliar_blank(
+        pedido.geometria,
+        pedido.espessura_mm,
+        tabela_dobra=pedido.tabela_dobra,
+        material=pedido.material,
+        ferramenta=pedido.ferramenta,
+        cotagem_dobras_opostas_confirmada=pedido.cotagem_dobras_opostas_confirmada,
+        recortes_furos=pedido.recortes_furos or None,
+    )
