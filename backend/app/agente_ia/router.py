@@ -158,7 +158,7 @@ async def chat_previa(ctx: ChatRequest, user: dict = Depends(get_current_user)):
         raise HTTPException(502,'Chat temporariamente indisponível. Nenhum dado foi alterado.') from None
 
 
-from .rascunho import CriarRascunho, criar
+from .rascunho import CriarRascunho, CriarRascunhoContorno, criar, criar_contorno
 
 
 @router.post('/rascunho', status_code=201)
@@ -176,7 +176,45 @@ async def criar_rascunho(pedido: CriarRascunho, user: dict = Depends(get_current
         raise HTTPException(503,'Não foi possível confirmar a criação. Repita com a mesma solicitação.') from None
 
 
-from .contorno_comercial import SimulacaoContorno, simular_contorno
+@router.post('/rascunho-contorno', status_code=201)
+async def criar_rascunho_contorno(pedido: CriarRascunhoContorno, user: dict = Depends(get_current_user)):
+    exigir_simulacao()
+    if (
+        os.getenv('AGENTE_IA_RASCUNHO_HABILITADO', '').lower() != 'true'
+        or os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO', '').lower() != 'true'
+        or os.getenv('AGENTE_IA_RASCUNHO_CONTORNO_HABILITADO', '').lower() != 'true'
+    ):
+        raise HTTPException(503, 'Criação de rascunho por contorno indisponível neste ambiente.')
+    try:
+        return await criar_contorno(pedido, user['id'], carregar_catalogo)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except Exception:
+        raise HTTPException(503, 'Não foi possível confirmar a criação do orçamento por contorno. Repita com a mesma solicitação.') from None
+
+
+from .contorno_comercial import (
+    SimulacaoContorno,
+    simular_contorno,
+    ComparacaoFormatosContorno,
+    comparar_formatos_economico,
+)
+from .catalogo import ComparacaoFormatosRetangular, comparar_formatos_retangulares
+
+
+@router.post('/comparar-formatos')
+def comparar_formatos_previa(pedido: ComparacaoFormatosRetangular, user: dict = Depends(get_current_user)):
+    exigir_simulacao()
+    try:
+        return comparar_formatos_retangulares(pedido, carregar_catalogo())
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except Exception:
+        raise HTTPException(503, 'Não foi possível comparar formatos.') from None
 
 
 @router.post('/simular-contorno')
@@ -192,3 +230,65 @@ def simular_previa_contorno(pedido: SimulacaoContorno, user: dict = Depends(get_
         raise HTTPException(422,str(exc)) from None
     except Exception:
         raise HTTPException(503,'Não foi possível calcular a prévia de contornos.') from None
+
+
+@router.post('/comparar-formatos-contorno')
+def comparar_formatos_previa_contorno(pedido: ComparacaoFormatosContorno, user: dict = Depends(get_current_user)):
+    exigir_simulacao()
+    if os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true':
+        raise HTTPException(503,'Prévia geométrica indisponível.')
+    try:
+        return comparar_formatos_economico(pedido, carregar_catalogo())
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except Exception:
+        raise HTTPException(503, 'Não foi possível comparar economicamente os formatos de contorno.') from None
+
+
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
+from app.calculo.planificacao import RecorteFuroBlank, TabelaDobra
+from .regras import GeometriaChapa, avaliar_blank
+
+
+class DobraParametrizada(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+    angulo_dobra_graus: float | None = None
+    raio_interno_mm: float | None = None
+    evidencia: str = ''
+    direcao: Literal['cima', 'baixo'] | None = None
+    fator_k: float | None = None
+    ferramenta: str | None = None
+    evidencia_fator_k: str = ''
+
+
+class GeometriaPlanificacao(GeometriaChapa):
+    dobras: list[DobraParametrizada] = Field(default_factory=list)
+
+
+class PlanificacaoRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+    geometria: GeometriaPlanificacao
+    espessura_mm: float = Field(gt=0, le=100)
+    material: str | None = Field(default=None, max_length=120)
+    ferramenta: str | None = Field(default=None, max_length=120)
+    tabela_dobra: TabelaDobra | None = None
+    cotagem_dobras_opostas_confirmada: bool = False
+    recortes_furos: list[RecorteFuroBlank] = Field(default_factory=list, max_length=50)
+
+
+@router.post('/planificar')
+def planificar_peca(pedido: PlanificacaoRequest, user: dict = Depends(get_current_user)):
+    if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
+        raise HTTPException(503, 'Agente IA desabilitado.')
+    return avaliar_blank(
+        pedido.geometria,
+        pedido.espessura_mm,
+        tabela_dobra=pedido.tabela_dobra,
+        material=pedido.material,
+        ferramenta=pedido.ferramenta,
+        cotagem_dobras_opostas_confirmada=pedido.cotagem_dobras_opostas_confirmada,
+        recortes_furos=pedido.recortes_furos or None,
+    )

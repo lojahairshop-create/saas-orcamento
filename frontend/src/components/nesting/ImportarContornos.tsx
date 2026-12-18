@@ -10,8 +10,8 @@ type Contorno={filename:string;outer:XY[];holes:XY[][];largura:number;compriment
 type Linha=Contorno&{id:string;quantidade:number};
 type Geometria={id:string;outer:XY[];holes:XY[][];bounds:[number,number,number,number];source_metadata:{codigo:string}};
 type Pos={part_id:string;x:number;y:number;rotation:number;mirror_x?:boolean;mirror_y?:boolean};
-type Cenario={formato:XY;chapas:{id:string;dimensao:XY;placements:Pos[];aproveitamento_percentual:number}[];completo:boolean;faltantes:string[];quantidade_chapas:number;area_comprada_mm2:number;aproveitamento_percentual:number};
-type Resultado={resultado:{melhor_indice:number;cenarios:Cenario[];completo:boolean;criterio:string};geometrias:Geometria[]};
+type Cenario={formato:XY;chapas:{id:string;dimensao:XY;placements:Pos[];aproveitamento_percentual:number}[];completo:boolean;faltantes:string[];quantidade_chapas:number;area_comprada_mm2:number;area_cobrada_mm2?:number;area_credito_retalho_mm2?:number;aproveitamento_percentual:number;aproveitamento_efetivo_percentual?:number;retalhos_aproveitaveis_count?:number};
+type Resultado={resultado:{melhor_indice:number;melhor_indice_area_bruta?:number;cenarios:Cenario[];completo:boolean;criterio:string};geometrias:Geometria[]};
 type Formato={id:string;largura:number;comprimento:number};
 const base=process.env.NEXT_PUBLIC_API_URL||"http://localhost:8000";
 async function request<T>(path:string,body:FormData|string):Promise<T>{
@@ -71,6 +71,11 @@ export default function ImportarContornos(){
     desenho:{material:null,espessura_mm:null,largura_mm:l.largura,comprimento_mm:l.comprimento,descricao:l.filename}
   })),[linhas]);
   const formatoComercial=c&&formatos.find(f=>selecionados.includes(f.id)&&f.largura===c.formato[0]&&f.comprimento===c.formato[1]);
+  const cenariosEconomicos=useMemo(()=>(resultado?.resultado.cenarios||[]).map((s,idx)=>{
+    const fmt=formatos.find(f=>selecionados.includes(f.id)&&f.largura===s.formato[0]&&f.comprimento===s.formato[1]);
+    if(!s.completo||!fmt)return null;
+    return {indice:idx,chapa_id:fmt.id,formato:s.formato,chapas:s.chapas.map(ch=>({placements:ch.placements.map(p=>({part_id:p.part_id,x:p.x,y:p.y,rotation:p.rotation,mirror_x:p.mirror_x??false,mirror_y:p.mirror_y??false}))}))};
+  }).filter((x):x is NonNullable<typeof x>=>x!==null),[resultado,formatos,selecionados]);
   const arranjoComercial:ArranjoComercial|undefined=c?.completo&&formatoComercial?{
     chapa_id:formatoComercial.id,formato:c.formato,gap:Number(gap)+.1,
     rotacoes:rotacao==="livre"?null:rotacao==="180"?[0,180]:[0],itens:linhas,
@@ -98,11 +103,11 @@ export default function ImportarContornos(){
     {erro&&<p role="alert" className="text-sm text-red-700">{erro}</p>}
     {resultado&&<div className="space-y-3 border-t pt-3">
       <p className="text-sm font-medium">{resultado.resultado.completo?"Melhor cenário completo encontrado":"Nenhuma solução completa no limite de busca"}</p><p className="text-xs text-slate-500">{resultado.resultado.criterio}</p>
-      <div className="flex flex-wrap gap-2">{resultado.resultado.cenarios.map((s,i)=><button type="button" key={i} onClick={()=>setCenario(i)} className={"rounded-lg border p-3 text-left text-sm "+(i===cenario?"border-teal-600 bg-teal-50":"")}><strong>{s.formato.join(" × ")} mm</strong><p>{s.quantidade_chapas} chapas · {s.aproveitamento_percentual.toFixed(1)}%</p><p>{(s.area_comprada_mm2/1e6).toFixed(3)} m² · {s.completo?"Completo":s.faltantes.length+" faltantes"}</p>{i===resultado.resultado.melhor_indice&&s.completo&&<p className="text-teal-800">Menor área comprada</p>}</button>)}</div>
+      <div className="flex flex-wrap gap-2">{resultado.resultado.cenarios.map((s,i)=><button type="button" key={i} onClick={()=>setCenario(i)} className={"rounded-lg border p-3 text-left text-sm "+(i===cenario?"border-teal-600 bg-teal-50":"")}><strong>{s.formato.join(" × ")} mm</strong><p>{s.quantidade_chapas} chapas · {s.aproveitamento_percentual.toFixed(1)}%</p><p>{(s.area_comprada_mm2/1e6).toFixed(3)} m² bruta{s.area_cobrada_mm2!=null?` · ${(s.area_cobrada_mm2/1e6).toFixed(3)} m² cobrada`:""} · {s.completo?"Completo":s.faltantes.length+" faltantes"}</p>{i===resultado.resultado.melhor_indice&&s.completo&&<p className="text-teal-800">{s.area_cobrada_mm2!=null?"Menor área cobrada":"Menor área comprada"}</p>}{resultado.resultado.melhor_indice_area_bruta!=null&&i===resultado.resultado.melhor_indice_area_bruta&&i!==resultado.resultado.melhor_indice&&s.completo&&<p className="text-slate-600 text-xs">Menor área bruta</p>}</button>)}</div>
       {c?.chapas.length? <NestingViewerAdapter key={cenario} nesting={[]} contornos={doc} isPreviewMode readOnly/>:null}
       {c&&!c.completo&&<p className="text-sm text-amber-800">Peças não posicionadas: {c.faltantes.length}. Não utilizar como orçamento ou arranjo final.</p>}
       {process.env.NEXT_PUBLIC_AGENTE_IA_HABILITADO==="true"&&process.env.NEXT_PUBLIC_AGENTE_IA_SIMULACAO_HABILITADA==="true"&&arranjoComercial&&
-        <SimulacaoAgente key={cenario+":"+arranjoComercial.chapa_id} itens={itensComerciais} arranjo={arranjoComercial}/>}
+        <SimulacaoAgente key={cenario+":"+arranjoComercial.chapa_id} itens={itensComerciais} arranjo={arranjoComercial} cenariosEconomicos={cenariosEconomicos} onSelecionarCenario={setCenario}/>}
       <p className="text-xs text-slate-500">Prévia de homologação; não libera fabricação, não gera CNC e não altera orçamentos ou estoque.</p>
     </div>}
   </section>

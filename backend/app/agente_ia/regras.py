@@ -44,58 +44,123 @@ class GeometriaChapa(Estrito):
     evidencia_abas_externas: str = ''
 
 
-def avaliar_blank(g, espessura):
-    """Não confunde cota final com dimensão de corte. Sem K presumido."""
+def avaliar_blank(
+    g,
+    espessura,
+    *,
+    tabela_dobra=None,
+    material=None,
+    ferramenta=None,
+    cotagem_dobras_opostas_confirmada: bool = False,
+    recortes_furos=None,
+):
+    """Não confunde cota final com dimensão de corte. Sem K presumido.
+
+    Suporta:
+    - cota explícita do blank;
+    - desenvolvimento por trechos entre tangências (1..20 dobras);
+    - desenvolvimento por abas externas até vértices virtuais (1 dobra ou múltiplas dobras com N+1 segmentos);
+    - tabela de dobra calibrada por material, espessura, raio e ferramenta (sem interpolar nem presumir K);
+    - recortes/furos confirmados no blank com verificação de proximidade à linha de dobra.
+    """
     import math
+    from app.calculo.planificacao import (
+        avaliar_recortes_blank,
+        calcular_linhas_dobra,
+        calcular_trechos_abas_externas,
+        resolver_parametros_dobra,
+    )
+
     if g is None:
         return {'status':'pendente','motivo':'Tipo de geometria e blank não confirmados.'}
     if g.tipo not in ('plana','dobrada') or g.blank_retangular is not True:
         return {'status':'pendente','motivo':'Contorno não retangular, conjunto ou geometria desconhecida exige análise própria.'}
     if positivo(g.largura_blank_mm) and positivo(g.comprimento_blank_mm) and g.evidencia_blank.strip():
-        return {'status':'conferir','origem':'cota_explicita','largura_mm':g.largura_blank_mm,
-                'comprimento_mm':g.comprimento_blank_mm,'evidencia':g.evidencia_blank}
+        res = {'status':'conferir','origem':'cota_explicita','largura_mm':g.largura_blank_mm,
+               'comprimento_mm':g.comprimento_blank_mm,'evidencia':g.evidencia_blank}
+        if recortes_furos and positivo(espessura):
+            rec_info, rec_err = avaliar_recortes_blank(g.largura_blank_mm, g.comprimento_blank_mm, espessura, [], recortes_furos)
+            if rec_err:
+                return {'status':'pendente','motivo':rec_err}
+            res.update(rec_info)
+        return res
     if g.tipo!='dobrada' or g.perfil_simples is not True:
         return {'status':'pendente','motivo':'Dimensões planificadas explícitas não disponíveis.'}
     if not positivo(espessura) or not positivo(g.largura_constante_mm) or not g.evidencia_blank.strip():
         return {'status':'pendente','motivo':'Espessura, largura constante ou evidência da seção pendente.'}
-    if g.fator_k is None or not 0<=g.fator_k<=0.5 or not g.evidencia_fator_k.strip():
-        return {'status':'pendente','motivo':'Fator K documentado para material, raio e ferramenta necessário; não será presumido.'}
     if not g.dobras or len(g.dobras)>20:
         return {'status':'pendente','motivo':'Confirme todas as dobras da seção.'}
+
+    dobras_resolvidas, err_dobra = resolver_parametros_dobra(
+        g.dobras,
+        espessura,
+        g.fator_k,
+        g.evidencia_fator_k,
+        tabela_dobra=tabela_dobra,
+        material=material,
+        ferramenta=ferramenta,
+    )
+    if err_dobra or not dobras_resolvidas:
+        return {'status':'pendente','motivo':err_dobra or 'Parâmetros de dobra pendentes.'}
+
     trechos = g.trechos_tangentes_mm
     if trechos and (len(trechos)!=len(g.dobras)+1 or any(v<0 or not math.isfinite(v) for v in trechos)):
         return {'status':'pendente','motivo':'Confirme todos os trechos retos entre tangências.'}
-    arcos=[]
-    for d in g.dobras:
-        a,ri=d.angulo_dobra_graus,d.raio_interno_mm
-        if a is None or not 0<a<180 or ri is None or ri<0 or not d.evidencia.strip():
-            return {'status':'pendente','motivo':'Ângulo de dobra, raio interno ou evidência ausente.'}
-        arcos.append(math.radians(a)*(ri+g.fator_k*espessura))
+
+    arcos = [d['arco_neutro_mm'] for d in dobras_resolvidas]
     origem = 'desenvolvimento_tangente'
     detalhes = {}
     if g.abas_externas_mm:
-        if len(g.dobras)!=1 or len(g.abas_externas_mm)!=2 or not g.evidencia_abas_externas.strip() or any(not positivo(v) or not math.isfinite(v) for v in g.abas_externas_mm):
-            return {'status':'pendente','motivo':'Cotas externas somente para uma dobra, com duas abas até o vértice virtual e evidência.'}
-        d = g.dobras[0]
-        recuo = (d.raio_interno_mm+espessura)*math.tan(math.radians(d.angulo_dobra_graus)/2)
-        calculados = [v-recuo for v in g.abas_externas_mm]
-        if not math.isfinite(recuo) or any(v<0 for v in calculados):
-            return {'status':'pendente','motivo':'Abas externas incompatíveis com raio, espessura e ângulo.'}
+        if not g.evidencia_abas_externas.strip():
+            return {'status':'pendente','motivo':'Cotas externas exigem evidência explícita das abas até os vértices virtuais.'}
+        calculados, err_abas = calcular_trechos_abas_externas(
+            g.abas_externas_mm,
+            dobras_resolvidas,
+            cotagem_dobras_opostas_confirmada=cotagem_dobras_opostas_confirmada,
+        )
+        if err_abas or calculados is None:
+            return {'status':'pendente','motivo':err_abas or 'Abas externas inválidas.'}
         if trechos and any(not math.isclose(a,b,rel_tol=0,abs_tol=1e-6) for a,b in zip(trechos,calculados)):
             return {'status':'pendente','motivo':'Cotas externas e trechos tangentes divergentes; confirme a seção.'}
         trechos = calculados
-        origem = 'desenvolvimento_abas_externas'
-        detalhes = {'recuo_externo_mm':recuo, 'deducao_dobra_mm':2*recuo-arcos[0],
-                    'evidencia_abas_externas':g.evidencia_abas_externas}
+        origem = 'desenvolvimento_abas_externas' if len(dobras_resolvidas) == 1 else 'desenvolvimento_multiplas_abas_externas'
+        detalhes = {
+            'recuos_externos_mm': [d['recuo_externo_mm'] for d in dobras_resolvidas],
+            'deducoes_dobra_mm': [d['deducao_dobra_mm'] for d in dobras_resolvidas],
+            'evidencia_abas_externas': g.evidencia_abas_externas,
+        }
+        if len(dobras_resolvidas) == 1:
+            detalhes['recuo_externo_mm'] = dobras_resolvidas[0]['recuo_externo_mm']
+            detalhes['deducao_dobra_mm'] = dobras_resolvidas[0]['deducao_dobra_mm']
     if not trechos:
-        return {'status':'pendente','motivo':'Confirme todos os trechos retos entre tangências ou as duas abas externas de uma única dobra.'}
+        return {'status':'pendente','motivo':'Confirme todos os trechos retos entre tangências ou as abas externas até os vértices virtuais.'}
     comprimento=sum(trechos)+sum(arcos)
     if not positivo(comprimento) or not math.isfinite(comprimento):
         return {'status':'pendente','motivo':'Comprimento desenvolvido inválido.'}
-    return {'status':'conferir','origem':origem,'largura_mm':g.largura_constante_mm,
-            'comprimento_mm':comprimento,'fator_k':g.fator_k,'arcos_neutros_mm':arcos,
-            'evidencia':g.evidencia_blank,'evidencia_fator_k':g.evidencia_fator_k,
-            **detalhes}
+
+    linhas_dobra = calcular_linhas_dobra(trechos, dobras_resolvidas)
+    k_principal = dobras_resolvidas[0]['fator_k']
+    ev_k_principal = dobras_resolvidas[0]['evidencia_fator_k']
+    res = {
+        'status':'conferir',
+        'origem':origem,
+        'largura_mm':g.largura_constante_mm,
+        'comprimento_mm':comprimento,
+        'fator_k':k_principal,
+        'arcos_neutros_mm':arcos,
+        'trechos_retos_mm':trechos,
+        'linhas_dobra_mm':linhas_dobra,
+        'dobras_resolvidas':dobras_resolvidas,
+        'evidencia':g.evidencia_blank,
+        'evidencia_fator_k':ev_k_principal,
+        **detalhes,
+    }
+    if recortes_furos:
+        rec_info, rec_err = avaliar_recortes_blank(g.largura_constante_mm, comprimento, espessura, dobras_resolvidas, recortes_furos)
+        if rec_err:
+            return {'status':'pendente','motivo':rec_err}
+        res.update(rec_info)
+    return res
 
 
 class Desenho(Estrito):

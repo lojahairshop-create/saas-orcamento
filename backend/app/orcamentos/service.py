@@ -126,16 +126,17 @@ def _build_item_response(
         chapa_arranjada=item_input.get("chapa_arranjada", False),
         origem_material=item_input.get("origem_material", "chapa_inteira"),
         vetor_svg=item_input.get("vetor_svg"),
-        velocidade=calc_result.get("velocidade", 0),
-        peck=calc_result.get("peck", 0),
-        tempo_corte_laser=calc_result.get("tempo_corte_laser", 0),
-        area=calc_result.get("area", 0),
-        peso_unitario=calc_result.get("peso_unitario", 0),
-        peso_chapa=calc_result.get("peso_chapa", 0),
-        pecas_por_chapa=calc_result.get("pecas_por_chapa", 0),
-        qtd_chapas=calc_result.get("qtd_chapas", 0),
-        sobra=calc_result.get("sobra", 0),
-        retalho=calc_result.get("retalho", 0),
+        source_metadata=item_input.get("source_metadata"),
+        velocidade=calc_result.get("velocidade") or 0,
+        peck=calc_result.get("peck") or 0,
+        tempo_corte_laser=calc_result.get("tempo_corte_laser") or 0,
+        area=calc_result.get("area") or 0,
+        peso_unitario=calc_result.get("peso_unitario") or 0,
+        peso_chapa=calc_result.get("peso_chapa") or 0,
+        pecas_por_chapa=calc_result.get("pecas_por_chapa") or 0,
+        qtd_chapas=calc_result.get("qtd_chapas") or 0,
+        sobra=calc_result.get("sobra") or 0,
+        retalho=calc_result.get("retalho") or 0,
         peso_total=calc_result.get("peso_total", 0),
         custo_mp=calc_result.get("custo_mp", 0),
         total_fabricacao=calc_result.get("total_fabricacao", 0),
@@ -226,7 +227,16 @@ async def create_orcamento(
     orc_id_pre = str(uuid.uuid4())
     numero = data.numero.strip() if (data.numero and data.numero.strip()) else _generate_numero_orcamento()
 
-    if data.modo_cobranca_nesting:
+    if agente_contexto is not None and agente_contexto.get('resultado_contorno') is not None:
+        resultado = copy.deepcopy(agente_contexto['resultado_contorno'])
+        if not resultado.get('completo'):
+            raise HTTPException(422, 'Arranjo de contornos incompleto.')
+        if not simulation_fingerprint or resultado.get('fingerprint') != simulation_fingerprint:
+            raise HTTPException(409, 'O arranjo de contornos ou os custos mudaram. Confirme novamente na revisão.')
+        for sheet in resultado.get('bins_utilizados', []):
+            sheet['modo_cobranca'] = 'contorno_inteligente'
+        usar_nesting_2d = False
+    elif data.modo_cobranca_nesting:
         resultado = calculate_review(items_dicts, config, data.modo_cobranca_nesting, data.layout_revisao)
         if not resultado.get('completo'):
             raise HTTPException(422, 'Arranjo incompleto.')
@@ -370,10 +380,10 @@ async def create_orcamento(
             "area": calc.get("area", 0),
             "peso_unitario": calc.get("peso_unitario", 0),
             "peso_chapa": calc.get("peso_chapa", 0),
-            "pecas_por_chapa": calc.get("pecas_por_chapa", 0),
-            "qtd_chapas": calc.get("qtd_chapas", 0),
-            "sobra": calc.get("sobra", 0),
-            "retalho": calc.get("retalho", 0),
+            "pecas_por_chapa": calc.get("pecas_por_chapa") or 0,
+            "qtd_chapas": calc.get("qtd_chapas") or 0,
+            "sobra": calc.get("sobra") or 0,
+            "retalho": calc.get("retalho") or 0,
             "peso_total": calc.get("peso_total", 0),
             "custo_mp": calc.get("custo_mp", 0),
             "total_fabricacao": calc.get("total_fabricacao", 0),
@@ -584,16 +594,17 @@ async def get_orcamento(orcamento_id: str, user_id: str) -> OrcamentoResponse:
                 chapa_arranjada=item_dict.get("chapa_arranjada", False),
                 origem_material=item_dict["origem_material"],
                 vetor_svg=item_db.get("vetor_svg"),
-                velocidade=calc.get("velocidade", 0),
-                peck=calc.get("peck", 0),
-                tempo_corte_laser=calc.get("tempo_corte_laser", 0),
-                area=calc.get("area", 0),
-                peso_unitario=calc.get("peso_unitario", 0),
-                peso_chapa=calc.get("peso_chapa", 0),
-                pecas_por_chapa=calc.get("pecas_por_chapa", 0),
-                qtd_chapas=calc.get("qtd_chapas", 0),
-                sobra=calc.get("sobra", 0),
-                retalho=calc.get("retalho", 0),
+                source_metadata=item_db.get("source_metadata"),
+                velocidade=calc.get("velocidade") or 0,
+                peck=calc.get("peck") or 0,
+                tempo_corte_laser=calc.get("tempo_corte_laser") or 0,
+                area=calc.get("area") or 0,
+                peso_unitario=calc.get("peso_unitario") or 0,
+                peso_chapa=calc.get("peso_chapa") or 0,
+                pecas_por_chapa=calc.get("pecas_por_chapa") or 0,
+                qtd_chapas=calc.get("qtd_chapas") or 0,
+                sobra=calc.get("sobra") or 0,
+                retalho=calc.get("retalho") or 0,
                 peso_total=calc.get("peso_total", 0),
                 custo_mp=calc.get("custo_mp", 0),
                 total_fabricacao=calc.get("total_fabricacao", 0),
