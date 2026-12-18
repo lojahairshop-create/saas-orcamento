@@ -137,14 +137,16 @@ export default function OrcamentoDetailPage() {
             <ArrowLeft className="h-4 w-4" /> Voltar para lista
           </Link>
           
-          <div className="flex items-start gap-2">
-            <Button
-              variant="secondary"
-              onClick={() => router.push(`/orcamentos/novo?id=${orcamento.id}`)}
-              className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white border-none"
-            >
-              <Edit className="h-4 w-4" /> Editar Orçamento
-            </Button>
+          <div className="flex flex-wrap items-start gap-2">
+            {orcamento.status !== OrcamentoStatus.APROVADO && (
+              <Button
+                variant="primary"
+                onClick={() => router.push(`/orcamentos/novo?id=${orcamento.id}`)}
+                className="flex items-center gap-1.5 !bg-blue-600 hover:!bg-blue-700 !text-white !border-none"
+              >
+                <Edit className="h-4 w-4" /> Editar Orçamento
+              </Button>
+            )}
 
             <div className="flex flex-col gap-2">
               <Button
@@ -166,18 +168,18 @@ export default function OrcamentoDetailPage() {
 
             {activeTab === "nesting" && (
               <Button
-                variant="secondary"
+                variant="primary"
                 onClick={handleDownloadNestingPdf}
-                className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white border-none shadow-[0_0_15px_rgba(16,185,129,0.15)]"
+                className="flex items-center gap-1.5 !bg-emerald-600 hover:!bg-emerald-700 !text-white !border-none shadow-[0_0_15px_rgba(16,185,129,0.15)]"
               >
                 <FileDown className="h-4 w-4" /> PDF do Arranjo
               </Button>
             )}
 
             <Button
-              variant="secondary"
+              variant="primary"
               onClick={handleDownloadRelatorio}
-              className="flex items-center gap-1.5 bg-slate-700 hover:bg-slate-800 text-white border-none"
+              className="flex items-center gap-1.5 !bg-slate-700 hover:!bg-slate-800 !text-white !border-none"
             >
               <FileDown className="h-4 w-4" /> Relatório de Custos
             </Button>
@@ -426,7 +428,11 @@ export default function OrcamentoDetailPage() {
 
         {/* Tab 2: Arranjo de Chapas / Nesting */}
         {activeTab === "nesting" && (
-          <NestingViewerAdapter nesting={orcamento?.nesting_json || []} itens={orcamento?.itens || []} readOnly={false} />
+          <NestingViewerAdapter
+            nesting={orcamento?.nesting_json || []}
+            itens={orcamento?.itens || []}
+            readOnly={orcamento.status === OrcamentoStatus.APROVADO}
+          />
         )}
       </div>
     </AppLayout>

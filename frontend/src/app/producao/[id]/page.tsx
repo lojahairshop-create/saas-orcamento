@@ -22,8 +22,8 @@ export default function OrdemPage(){
       <div className="flex justify-between print:hidden"><Link href="/producao">Voltar às ordens</Link><button onClick={()=>window.print()} className="rounded-lg bg-teal-700 text-white px-4 py-2">Imprimir / salvar PDF</button></div>
       <article id="ordem-impressao" className="bg-white p-5 rounded-xl border border-slate-200 space-y-5">
         <header className="border-b pb-4"><h1 className="text-2xl font-semibold">Ordem de produção {ordem.numero}</h1><p>Cliente: {ordem.cliente_nome} · Orçamento: {ordem.orcamento_numero}</p><p>Prazo: {ordem.prazo_entrega||"A definir"} · Emissão: {new Date(ordem.created_at).toLocaleDateString("pt-BR")}</p><p className="font-medium">Aguardando conferência técnica — não liberada para fabricação</p></header>
-        {ordem.itens.map((i,n)=><section key={i.item_id} className="border-b pb-4 space-y-2 break-inside-avoid text-sm">
-          <h2 className="text-base font-semibold">{n+1}. {i.codigo||"Código a confirmar"} · {i.descricao} · {i.quantidade} un.</h2>
+        {ordem.itens.map((i,n)=>{const descLimpa=i.codigo&&i.descricao.startsWith(i.codigo+" - ")?i.descricao.slice(i.codigo.length+3):i.descricao;return <section key={i.item_id} className="border-b pb-4 space-y-2 break-inside-avoid text-sm">
+          <h2 className="text-base font-semibold">{n+1}. {i.codigo||"Código a confirmar"} · {descLimpa} · {i.quantidade} un.</h2>
           <p>Revisão: {i.revisao||"A confirmar"} · Desenho: {i.arquivo||"A anexar/conferir"}</p>
           <p>Material: {i.material} {i.tipo_material||""} · {fmt(i.espessura_mm)} mm · Dimensões: {fmt(i.largura_mm)} × {fmt(i.comprimento_mm)} mm</p>
           <p>Peso unitário: {fmt(i.peso_unitario_kg)} kg · Total: {fmt(i.peso_total_kg)} kg · Origem: {i.origem_material||"A confirmar"}</p>
@@ -33,7 +33,7 @@ export default function OrdemPage(){
           {i.operacoes.length===0?<p>Confirmar roteiro de fabricação.</p>:i.operacoes.map((op,j)=><p key={j}>{op.nome||"Operação a confirmar"} — {fmt(op.tempo_min_registrado)} min registrados</p>)}
           <p className="text-xs">Confirmar se os tempos registrados são unitários ou de lote antes do planejamento.</p>
           {ordem.pendencias.filter(p=>p.item_id===i.item_id).map((p,j)=><p key={j} className="font-medium text-amber-900">{p.mensagem}</p>)}
-        </section>)}
+        </section>})}
         <p className="text-xs">Conferir desenhos vigentes, tolerâncias, roteiro, ferramentas e materiais antes de iniciar a fabricação.</p>
       </article>
       {reservaHabilitada&&<MateriaisOP id={id}/> }

@@ -7,7 +7,7 @@ export type ChapaPlano = {indice:number; material:string;tipo_material:string|nu
   candidatos:RetalhoMedido[]; origem_fixa:Origem|null; estoque_id_fixo:string|null;
   opcoes:{id:string;tipo_registro:string;quantidade:number}[]};
 export type PreviaReserva = {fingerprint:string;chapas:ChapaPlano[]};
-export type ChapaOP = Omit<ChapaPlano,"origem_fixa"|"estoque_id_fixo"|"opcoes"> & {id:string;origem:Origem;estoque_id:string|null;estado:string};
+export type ChapaOP = Omit<ChapaPlano,"origem_fixa"|"estoque_id_fixo"|"opcoes"> & {id:string;origem:Origem;estoque_id:string|null;estado:string;confirmacao?:Confirmacao|null};
 export type Confirmacao = {acao:"corte"|"liberar";confirmado:true;compra_recebida:boolean;retalhos:RetalhoMedido[]};
 const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 async function request<T>(path:string,body?:Confirmacao):Promise<T>{

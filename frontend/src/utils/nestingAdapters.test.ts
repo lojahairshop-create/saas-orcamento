@@ -99,4 +99,64 @@ describe('nestingAdapters', () => {
     expect(nestingJson).toEqual(cloneNesting);
     expect(itens).toEqual(cloneItens);
   });
+
+  it('11. adapta contorno_inteligente com polígonos reais, furos, rotação e origem de estoque', () => {
+    const nestingJson = [{
+      id: 'chapa-1',
+      modo_cobranca: 'contorno_inteligente',
+      dimensao: [1000, 1200],
+      origem: 'estoque',
+      tipo_registro: 'inteira',
+      aproveitamento_percentual: 16.8,
+      source_item_ids: ['it-1', 'it-2'],
+      placements: [
+        { part_id: 'MOLDURA_0', x: 5.1, y: 5.1, rotation: 0 },
+        { part_id: 'INSERTO_L_0', x: 520, y: 10, rotation: 180 },
+      ],
+    }];
+    const itens = [
+      {
+        id: 'it-1',
+        descricao: 'MOLDURA - moldura.dxf',
+        material: 'INOX',
+        espessura: 2,
+        largura: 500,
+        comprimento: 400,
+        source_metadata: {
+          codigo: 'MOLDURA',
+          outer: [[0, 0], [500, 0], [500, 400], [0, 400]],
+          holes: [[[90, 90], [410, 90], [410, 310], [90, 310]]],
+        },
+      },
+      {
+        id: 'it-2',
+        descricao: 'INSERTO_L - inserto.dxf',
+        material: 'INOX',
+        espessura: 2,
+        largura: 160,
+        comprimento: 100,
+        source_metadata: {
+          codigo: 'INSERTO_L',
+          outer: [[0, 0], [160, 0], [160, 45], [55, 45], [55, 100], [0, 100]],
+          holes: [],
+        },
+      },
+    ];
+
+    const doc = adaptBudgetNesting(nestingJson, itens);
+    expect(doc.sheets).toHaveLength(1);
+    const sheet = doc.sheets[0];
+    expect(sheet.width).toBe(1000);
+    expect(sheet.height).toBe(1200);
+    expect(sheet.utilization).toBe(16.8);
+    expect(sheet.sourceType).toBe('inteira');
+    expect(sheet.material).toBe('INOX');
+    expect(sheet.thickness).toBe(2);
+    expect(sheet.placements).toHaveLength(2);
+    expect(sheet.placements[0].name).toBe('MOLDURA - moldura.dxf');
+    expect(sheet.placements[0].polygon?.points).toEqual([0, 0, 500, 0, 500, 400, 0, 400]);
+    expect(sheet.placements[0].polygon?.holes).toEqual([[90, 90, 410, 90, 410, 310, 90, 310]]);
+    expect(sheet.placements[1].rotation).toBe(180);
+    expect(sheet.placements[1].engineRotated).toBe(true);
+  });
 });

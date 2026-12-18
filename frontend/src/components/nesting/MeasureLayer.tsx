@@ -4,12 +4,8 @@ import { useNestingStore } from '../../store/nestingStore';
 
 // React.memo used for 60FPS requirement
 export const MeasureLayer = React.memo(() => {
-  const { sheet, showGrid, gridSize, stageScale } = useNestingStore((state) => ({
-    sheet: state.sheet,
-    showGrid: state.showGrid,
-    gridSize: state.gridSize,
-    stageScale: 1 // If we want scaling we'd need it from context, or just draw fixed rulers
-  }));
+  const sheet = useNestingStore((state) => state.sheet);
+  const showGrid = useNestingStore((state) => state.showGrid);
 
   if (!showGrid) return null;
 
