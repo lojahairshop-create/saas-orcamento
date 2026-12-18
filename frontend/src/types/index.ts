@@ -179,6 +179,98 @@ export interface ParametroDobra extends ParametroDobraInput {
   updated_at?: string | null;
 }
 
+export type DirecaoDobra = "cima" | "baixo";
+export type TipoGeometriaChapa = "plana" | "dobrada" | "conjunto" | "outra" | "desconhecida";
+export type TipoRecorteBlank = "furo_circular" | "recorte_retangular" | "oblongo";
+
+export interface DobraParametrizadaInput {
+  angulo_dobra_graus: number | null;
+  raio_interno_mm: number | null;
+  evidencia: string;
+  direcao: DirecaoDobra | null;
+  fator_k: number | null;
+  ferramenta: string | null;
+  evidencia_fator_k: string;
+}
+
+export interface GeometriaPlanificacaoInput {
+  tipo: TipoGeometriaChapa;
+  blank_retangular: boolean | null;
+  largura_blank_mm: number | null;
+  comprimento_blank_mm: number | null;
+  evidencia_blank: string;
+  perfil_simples: boolean | null;
+  largura_constante_mm: number | null;
+  trechos_tangentes_mm: number[];
+  dobras: DobraParametrizadaInput[];
+  fator_k: number | null;
+  evidencia_fator_k: string;
+  abas_externas_mm: number[];
+  evidencia_abas_externas: string;
+}
+
+export interface RecorteFuroBlankInput {
+  tipo: TipoRecorteBlank;
+  quantidade: number;
+  diametro_mm?: number | null;
+  largura_mm?: number | null;
+  comprimento_mm?: number | null;
+  distancia_linha_dobra_mm?: number | null;
+  evidencia: string;
+}
+
+export interface PlanificacaoRequestPayload {
+  geometria: GeometriaPlanificacaoInput;
+  espessura_mm: number;
+  material: string | null;
+  ferramenta: string | null;
+  usar_tabela_cadastrada: boolean;
+  cotagem_dobras_opostas_confirmada: boolean;
+  recortes_furos: RecorteFuroBlankInput[];
+}
+
+export interface DobraResolvida {
+  indice: number;
+  angulo_dobra_graus: number;
+  raio_interno_mm: number;
+  direcao?: DirecaoDobra | null;
+  fator_k: number;
+  origem_k: "tabela_calibrada" | "perfil_explicito" | "dobra_explicita" | string;
+  evidencia_fator_k: string;
+  recuo_externo_mm: number;
+  arco_neutro_mm: number;
+  deducao_dobra_mm: number;
+  ferramenta?: string | null;
+  metodo?: MetodoDobra | null;
+  matriz_v_mm?: number | null;
+}
+
+export interface PlanificacaoResultado {
+  status: "conferir" | "pendente" | string;
+  motivo?: string;
+  origem?: string;
+  largura_mm?: number;
+  comprimento_mm?: number;
+  fator_k?: number;
+  arcos_neutros_mm?: number[];
+  trechos_retos_mm?: number[];
+  linhas_dobra_mm?: number[];
+  dobras_resolvidas?: DobraResolvida[];
+  recuo_externo_mm?: number;
+  deducao_dobra_mm?: number;
+  recuos_externos_mm?: number[];
+  deducoes_dobra_mm?: number[];
+  evidencia?: string;
+  evidencia_fator_k?: string;
+  evidencia_abas_externas?: string;
+  area_bruta_blank_mm2?: number;
+  area_recortes_mm2?: number;
+  area_liquida_blank_mm2?: number;
+  perimetro_blank_mm?: number;
+  entradas_laser?: number;
+  alertas_fabricacao?: string[];
+}
+
 export interface CustoOperacao {
   id: string;
   operacao: string;

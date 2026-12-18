@@ -7,6 +7,8 @@ import {
   ParametroLaser,
   ParametroDobra,
   ParametroDobraInput,
+  PlanificacaoRequestPayload,
+  PlanificacaoResultado,
   CustoOperacao,
   MedidaChapa,
   DashboardResumo,
@@ -368,6 +370,16 @@ class ApiClient {
       headers: this.getHeaders(),
     });
     return this.handleResponse<void>(res);
+  }
+
+  async planificarPeca(payload: PlanificacaoRequestPayload): Promise<PlanificacaoResultado> {
+    const res = await fetch(`${API_BASE_URL}/agente-ia/planificar`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(30000),
+    });
+    return this.handleResponse<PlanificacaoResultado>(res);
   }
 
   async getCustosOperacao(): Promise<CustoOperacao[]> {
