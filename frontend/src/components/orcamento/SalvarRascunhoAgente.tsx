@@ -7,7 +7,7 @@ const field="block w-full rounded-lg border border-slate-300 p-2 mt-1 text-sm";
 type Pedido={chave:string;fingerprint:string;simulacao:unknown;cliente_nome:string;condicao_pagamento:string;prazo_entrega:string;frete:"FOB"|"CIF";validade:number;confirmado:true};
 type Salvo={id:string;numero:string;status:string};
 
-export default function SalvarRascunhoAgente({fingerprint,simulacao,bloqueio,desatualizar}:{fingerprint:string;simulacao:unknown;bloqueio:(v:boolean)=>void;desatualizar:()=>void}){
+export default function SalvarRascunhoAgente({fingerprint,simulacao,bloqueio,desatualizar,endpoint="rascunho"}:{fingerprint:string;simulacao:unknown;bloqueio:(v:boolean)=>void;desatualizar:()=>void;endpoint?:string}){
   const [cliente,setCliente]=useState(""),[pagamento,setPagamento]=useState(""),[prazo,setPrazo]=useState("");
   const [frete,setFrete]=useState<"FOB"|"CIF">("FOB"),[validade,setValidade]=useState("30");
   const [tentativa,setTentativa]=useState<Pedido|null>(null);
@@ -27,7 +27,7 @@ export default function SalvarRascunhoAgente({fingerprint,simulacao,bloqueio,des
       }
       const token=localStorage.getItem("token");
       if(!token)throw new Error("Sessão expirada. Entre novamente antes de repetir.");
-      const res=await fetch(base+"/agente-ia/rascunho",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(pedido),signal:AbortSignal.timeout(120000)});
+      const res=await fetch(base+"/agente-ia/"+endpoint,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(pedido),signal:AbortSignal.timeout(120000)});
       const data=await res.json();
       if(!res.ok){
         if(res.status===409){setErro("Dados alterados ou solicitação em conflito. Confira a lista de orçamentos antes de recalcular.");return;}

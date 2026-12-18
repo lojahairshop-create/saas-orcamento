@@ -1,5 +1,8 @@
-"""Prévia comercial de arranjo True Shape, sem escrita ou rascunho retangular."""
+"""Prévia comercial de arranjo True Shape, com fingerprint determinístico e integração controlada."""
+import hashlib
+import json
 import math
+import os
 from typing import Literal
 from pydantic import Field
 from shapely.geometry import Polygon
@@ -38,7 +41,38 @@ class SimulacaoContorno(DadosSimulacao):
     rotacoes: list[float] | None = Field(default=None,max_length=96)
 
 
-def simular_contorno(pedido, catalogo):
+def _contorno_para_svg(outer, holes) -> str:
+    """Converte contorno externo e furos em SVG path M...L...Z compatível com vetor_svg."""
+    partes = []
+    for ring in [outer, *holes]:
+        if len(ring) < 3:
+            continue
+        cmds = [f"M {ring[0][0]:.3f} {ring[0][1]:.3f}"]
+        cmds.extend(f"L {pt[0]:.3f} {pt[1]:.3f}" for pt in ring[1:])
+        cmds.append("Z")
+        partes.append(" ".join(cmds))
+    return " ".join(partes)
+
+
+def _fingerprint_contorno(pedido, bins, resultado, fontes) -> str:
+    payload = {
+        'pedido': pedido.model_dump(mode='json'),
+        'bins': bins,
+        'fontes': fontes,
+        'totais': {
+            'total_preco': round(float(resultado.get('total_preco', 0.0)), 4),
+            'total_nf': round(float(resultado.get('total_nf', 0.0)), 4),
+            'total_custo_mp': round(float(resultado.get('total_custo_mp', 0.0)), 4),
+            'total_fabricacao': round(float(resultado.get('total_fabricacao', 0.0)), 4),
+            'total_peso': round(float(resultado.get('total_peso', 0.0)), 6),
+        },
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, allow_nan=False).encode('utf-8')
+    return hashlib.sha256(raw).hexdigest()
+
+
+def simular_contorno_com_contexto(pedido, catalogo):
+    """Executa a simulação de contornos reais e devolve (resultado, itens_preparados, cfg)."""
     validar_rotacoes(pedido.rotacoes)
     if len({(p.material_id,p.chapa_id,p.espessura,p.material_cliente) for p in pedido.itens})!=1:
         raise ValueError('Arranjo homogêneo exige mesma liga, espessura, formato e origem do material.')
@@ -106,12 +140,32 @@ def simular_contorno(pedido, catalogo):
     if usados!=set(mapa):
         raise ValueError('Arranjo incompleto. Posicione todas as peças antes de simular custos.')
     for i,it in enumerate(items):
+        p_in=pedido.itens[i]
         it['custo_mp_override']=rateios[i]
+        it['vetor_svg']=_contorno_para_svg(p_in.outer,p_in.holes)
+        it['source_metadata']={
+            **(it.get('source_metadata') or {}),
+            'geometria':'contorno_real',
+            'outer':p_in.outer,
+            'holes':p_in.holes,
+            'area_liquida_mm2':it['area_liquida_mm2'],
+            'densidade_contorno':it['densidade_contorno'],
+            'perimetro_mm':it['perimetro'],
+            'entradas':it['num_entradas'],
+        }
         fontes[i].update(area_liquida_mm2=it['area_liquida_mm2'],perimetro_mm=it['perimetro'],entradas=it['num_entradas'])
     resultado=engine.calcular_orcamento(items,cfg)
+    rascunho_habilitado = os.getenv('AGENTE_IA_RASCUNHO_CONTORNO_HABILITADO', '').lower() == 'true'
+    fp = _fingerprint_contorno(pedido, bins, resultado, fontes)
     resultado.update(bins_utilizados=bins,fontes_cadastro=fontes,completo=True,simulacao_apenas=True,
-                     liberado_para_fabricacao=False,liberado_para_rascunho=False,
+                     liberado_para_fabricacao=False,liberado_para_rascunho=rascunho_habilitado,
+                     fingerprint=fp,
                      total_peso_cobrado_kg=sum(b['analise_cobranca']['peso_cobrado_kg'] for b in bins))
+    return resultado, items, cfg
+
+
+def simular_contorno(pedido, catalogo):
+    resultado, _, _ = simular_contorno_com_contexto(pedido, catalogo)
     return resultado
 
 

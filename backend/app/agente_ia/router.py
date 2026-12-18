@@ -158,7 +158,7 @@ async def chat_previa(ctx: ChatRequest, user: dict = Depends(get_current_user)):
         raise HTTPException(502,'Chat temporariamente indisponível. Nenhum dado foi alterado.') from None
 
 
-from .rascunho import CriarRascunho, criar
+from .rascunho import CriarRascunho, CriarRascunhoContorno, criar, criar_contorno
 
 
 @router.post('/rascunho', status_code=201)
@@ -174,6 +174,25 @@ async def criar_rascunho(pedido: CriarRascunho, user: dict = Depends(get_current
         raise HTTPException(422,str(exc)) from None
     except Exception:
         raise HTTPException(503,'Não foi possível confirmar a criação. Repita com a mesma solicitação.') from None
+
+
+@router.post('/rascunho-contorno', status_code=201)
+async def criar_rascunho_contorno(pedido: CriarRascunhoContorno, user: dict = Depends(get_current_user)):
+    exigir_simulacao()
+    if (
+        os.getenv('AGENTE_IA_RASCUNHO_HABILITADO', '').lower() != 'true'
+        or os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO', '').lower() != 'true'
+        or os.getenv('AGENTE_IA_RASCUNHO_CONTORNO_HABILITADO', '').lower() != 'true'
+    ):
+        raise HTTPException(503, 'Criação de rascunho por contorno indisponível neste ambiente.')
+    try:
+        return await criar_contorno(pedido, user['id'], carregar_catalogo)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except Exception:
+        raise HTTPException(503, 'Não foi possível confirmar a criação do orçamento por contorno. Repita com a mesma solicitação.') from None
 
 
 from .contorno_comercial import (
