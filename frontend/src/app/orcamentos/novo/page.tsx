@@ -14,6 +14,7 @@ import NestingComparisonModal from "@/components/orcamento/NestingComparisonModa
 import NestingPreviewModal from "@/components/orcamento/NestingPreviewModal";
 import { SimulacaoComparacaoResponse } from "@/types";
 import { api } from "@/lib/api";
+import { producaoHabilitada } from "@/lib/producao";
 import { DXFResult, Material } from "@/types";
 import {
   calcularArea,
@@ -902,7 +903,7 @@ function NovoOrcamentoWizardContent() {
       }
 
       // Atualizar status
-      if (resultId) {
+      if (resultId && !(status === "aprovado" && producaoHabilitada)) {
         await api.updateStatus(resultId, status);
       }
 
@@ -1996,7 +1997,7 @@ function NovoOrcamentoWizardContent() {
                       loading={loading}
                       onClick={() => handleSave("aprovado")}
                     >
-                      <CheckCircle className="h-4.5 w-4.5" /> Aprovar Orçamento
+                      <CheckCircle className="h-4.5 w-4.5" /> {producaoHabilitada ? "Salvar e revisar aprovação" : "Aprovar Orçamento"}
                     </Button>
 
                     <Button

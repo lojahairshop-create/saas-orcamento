@@ -80,11 +80,11 @@ export default function OrcamentosListPage() {
     loadOrcamentos();
   }, [statusFilter, page, debouncedSearchTerm]);
 
-  const decidir = async (id: string, status: "aprovado" | "reprovado", prazo?: string) => {
+  const decidir = async (id: string, status: "aprovado" | "reprovado", prazo?: string, plano?: import("@/lib/reservaProducao").PlanoReserva) => {
     if (decisaoLock.current) return;
     decisaoLock.current = true; setDecidindoId(id); setDecisaoMsg(""); setDecisaoErro(false);
     try {
-      const atual = await api.updateStatus(id, status, prazo);
+      const atual = await api.updateStatus(id, status, prazo, plano);
       setPrazoAlvo(null);
       setDecisaoMsg("Orçamento " + atual.numero + " " + atual.status + ". Consulte a ordem na área Produção quando aprovado.");
     } catch (e) {
@@ -187,7 +187,7 @@ export default function OrcamentosListPage() {
           </div>
         </Card>
 
-        {prazoAlvo && <PrazoOP key={prazoAlvo.id} numero={prazoAlvo.numero} busy={!!decidindoId} onCancel={()=>setPrazoAlvo(null)} onConfirm={prazo=>decidir(prazoAlvo.id,"aprovado",prazo)}/>}
+        {prazoAlvo && <PrazoOP id={prazoAlvo.id} key={prazoAlvo.id} numero={prazoAlvo.numero} busy={!!decidindoId} onCancel={()=>setPrazoAlvo(null)} onConfirm={(prazo,plano)=>decidir(prazoAlvo.id,"aprovado",prazo,plano)}/>}
         {decisaoMsg && <p role="status" className={decisaoErro?"text-sm text-red-700":"text-sm text-teal-800"}>{decisaoMsg}</p>}
         {/* List Content */}
         <Card>

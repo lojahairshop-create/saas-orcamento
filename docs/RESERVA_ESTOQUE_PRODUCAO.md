@@ -1,0 +1,37 @@
+# Reserva de material por ordem de produção
+
+## Regras aprovadas
+- Material do cliente: apenas serviços, sem reservar material próprio ou registrar sobras da empresa.
+- Material próprio (inteira/retalho): valor de reposição atual por kg; a precificação continua no motor comercial. Esta etapa não calcula preço.
+- Aprovação + criação da OP: reserva transacional de **uma unidade física por chapa do arranjo confirmado**.
+- Corte realizado e sobras físicas conferidas: baixa definitiva; retalhos medidos e confirmados entram no estoque. Nenhuma sobra teórica é cadastrada.
+- Reserva não cortada pode ser devolvida exatamente uma vez. A devolução não cancela a OP nem autoriza fabricação; revisão/cancelamento formal da OP é outra etapa.
+
+## Homologação, não produção
+
+Aplicar `backend/sql/016_reserva_estoque_producao.sql` depois das migrações anteriores, em banco de homologação. Habilitar no backend `ORDENS_PRODUCAO_HABILITADAS=true` e `ESTOQUE_RESERVA_HABILITADA=true`; no frontend, as equivalentes `NEXT_PUBLIC_ORDENS_PRODUCAO_HABILITADAS=true` e `NEXT_PUBLIC_ESTOQUE_RESERVA_HABILITADA=true` durante o build. Flags padrão desligadas. Não aplicar em produção sem homologação. Não desligar o fluxo novo para realizar baixa pelo legado após iniciar OPs controladas.
+
+`quantidade` = disponível; `quantidade_reservada` = comprometida. Saldo físico antes do corte = soma. Ex.: 3 disponíveis + 0 reservadas → aprovar 1 → 2 disponíveis + 1 reservada → cortar → 2 disponíveis + 0 reservadas. Não há segunda dedução. Saldo exibido na tela Estoque. Edição/exclusão direta de um registro com reserva ativa é travada até encerrar. O plano de orçamento aprovado permanece imutável. RLS de estoque passa a filtrar pelo proprietário, e RPCs antigas de estoque só ficam disponíveis ao service_role do backend.
+
+## Fluxo e contrato
+1. `GET /orcamentos/{id}/plano-reserva`: lê snapshot canônico do banco e reconstrói uma chapa por bin. Exige layout inteligente retangular ou de contorno real completo e IDs de origem de cada item. Cada chapa deve conter material, liga, espessura e origem cliente/próprio homogêneos.
+2. `PATCH /orcamentos/{id}/status`: status aprovado, prazo_op e `plano_estoque={fingerprint,chapas:[{indice,origem,estoque_id}]}`. As dimensões e quantidades são reconstruídas no backend, jamais aceitas do navegador. Se houver ID de estoque no layout salvo, ele é fixo; caso contrário, o operador escolhe entre estoque compatível e compra. Cliente é fixo. As orientações de largura/comprimento devem corresponder exatamente; não se troca orientação implicitamente.
+3. RPC `aprovar_reserva_op` trava orçamento, revalida snapshot e linhas de estoque em ordem determinística, impede saldo negativo, aprova e cria OP via trigger 013, insere as chapas físicas; qualquer falha reverte toda a transação. Retry com plano e prazo iguais devolve a mesma OP. Estoque projetado não entra no saldo. O fluxo de baixa antigo não é executado nesta aprovação.
+4. `GET /producao/{id}/chapas`: mostra status e material por chapa. Compra permanece pendente até confirmação de recebimento. Cliente nunca gera retalho próprio.
+5. `POST /producao/{id}/chapas/{chapa_id}/confirmar`: `{acao:"corte"|"liberar",confirmado:true,compra_recebida:false,retalhos:[{x,y,largura,comprimento}]}`. Serviço confirma cabeçalho/tenant e trava chapa da OP. Somente medidas reais, dentro da mesma faixa externa conservadora da prévia comercial e sem sobreposição, com dimensão até duas casas decimais. As faixas são um limite conservador, não uma sugestão automática de peças recuperadas. Sobras de cliente permanecem fora do estoque. Compra exige confirmação física do recebimento. Repetição idêntica não gera nova baixa/retalho; divergência devolve 409.
+6. Layout legado que reserva sobras antes de aprovar é bloqueado com a flag nova; sem flag continua o fluxo anterior. Orçamentos antigos com reservas/sobras legadas precisam revisão, não se migram automaticamente.
+
+## Integração com arranjo misto (trabalho em paralelo)
+O motor comercial deve salvar `nesting_json` como uma lista de bins físicos completos com:
+- `modo_cobranca`: `inteligente` (retangular) ou `contorno_inteligente` (True Shape); `source_item_ids` ordenado por índice do layout; `dimensao:[largura,comprimento]`.
+- `nesting_result.pecas_posicionadas[*].id` (índice inteiro) ou `placements[*].part_id` (`codigo_indiceDaInstancia`, índice a partir de zero).
+- `origem:"estoque"|"compra"|"cliente"` e `estoque_id` somente para estoque — jamais trocar uma origem já confirmada. `analise_cobranca.decisao` deve ser `material_cliente` se cliente; `analise_cobranca.retalhos_candidatos` contém os retângulos externos conservadores (x,y,largura,comprimento).
+- Itens persistidos com liga/material/espessura e quantidades correspondentes. Não usar marcador legado `origem_material=retalho_<uuid>`.
+A integração mista precisa ser homologada junto à branch comercial; nenhuma baixa, reserva ou segundo motor deve ser implementado lá.
+
+## Testes
+`pytest tests/test_reserva_estoque_producao.py`; regressão geral `pytest tests/ --ignore=tests/qa_scripts`. O teste SQL `backend/tests/sql/test_reserva_estoque_producao.sql` usa um usuário de teste e reverte todos os seus fixtures:
+```
+psql -v usuario_id=UUID -f backend/tests/sql/test_reserva_estoque_producao.sql
+```
+Validação local em PostgreSQL 16.2 modo single-user (schema real 001,003,008 sem cron,013,016; colunas adicionais de nesting e metadata). Não substitui concorrência com sessões simultâneas e PostgREST/Supabase real — ambiente local bloqueia sockets. Antes de habilitar: validar concorrência real de 2 aprovações disputando a mesma unidade, rollback numa reserva multi-chapas parcialmente indisponível, sessão de outro usuário, revisão concorrente e duas confirmações simultâneas, interface e PDFs industriais. Fazer backup de staging e inspecionar RLS/grants e RPCs existentes. Somente retalhos retangulares externos são registrados aqui; retalho irregular requer geometria e cadastro próprio futuro.

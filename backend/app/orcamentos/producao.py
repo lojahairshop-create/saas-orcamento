@@ -47,3 +47,16 @@ def obter(ordem_id: UUID, user: dict = Depends(get_current_user)):
     if not rows:
         raise HTTPException(404, 'Ordem não encontrada.')
     return rows[0]
+
+
+from app.estoque.reservas import ConfirmacaoCorte, listar_chapas, finalizar
+
+
+@router.get("/{ordem_id}/chapas")
+def materiais(ordem_id: UUID, user: dict = Depends(get_current_user)):
+    return listar_chapas(str(ordem_id), user["id"])
+
+
+@router.post("/{ordem_id}/chapas/{chapa_id}/confirmar")
+def confirmar(ordem_id: UUID, chapa_id: UUID, payload: ConfirmacaoCorte, user: dict = Depends(get_current_user)):
+    return finalizar(str(ordem_id), str(chapa_id), user["id"], payload)

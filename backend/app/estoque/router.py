@@ -4,6 +4,7 @@ Rotas para o estoque de chapas e sugestões de retalhos/chapas.
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import List
+from postgrest.exceptions import APIError
 
 from app.auth.dependencies import get_current_user
 from app.estoque.schemas import (
@@ -51,6 +52,10 @@ async def atualizar_chapa(
     user_id = current_user["id"]
     try:
         return await update_estoque(id, payload, user_id)
+    except APIError as e:
+        if e.code == "P0001":
+            raise HTTPException(409, e.message) from None
+        raise
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -65,7 +70,12 @@ async def remover_chapa(
 ):
     """Remove um item do estoque de chapas."""
     user_id = current_user["id"]
-    success = await delete_estoque(id, user_id)
+    try:
+        success = await delete_estoque(id, user_id)
+    except APIError as e:
+        if e.code == "P0001":
+            raise HTTPException(409, e.message) from None
+        raise
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
