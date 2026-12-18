@@ -5,8 +5,9 @@ from uuid import UUID
 from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from app.auth.dependencies import get_current_user
+from app.configuracoes.dobras_store import ParametrosDobraStore
 from .provedor import extrair
-from .regras import conferir
+from .regras import conferir, positivo
 from .memoria import Correcao
 from .memoria_store import MemoriaStore
 
@@ -37,8 +38,18 @@ async def analisar(solicitacao: str = Form(""), autorizacao: bool = Form(False),
             documentos.append((f'A{i}', nome, dados))
         try:
             resultado = await extrair(modelo, chave, solicitacao, documentos)
+            tabela_dobra = None
+            pendencia_dobras = None
+            if any(_precisa_tabela_dobra(d.geometria) for d in resultado.desenhos):
+                try:
+                    tabela_dobra = await run_in_threadpool(lambda: carregar_tabela_dobra_usuario(user["id"]))
+                except Exception:
+                    pendencia_dobras = 'Tabela cadastrada de dobras temporariamente indisponível; parâmetros de dobra não consultados.'
             resposta = conferir(resultado, {aid: nome for aid, nome, _ in documentos},
-                                 somente_desenhos=not solicitacao.strip())
+                                 somente_desenhos=not solicitacao.strip(),
+                                 tabela_dobra=tabela_dobra)
+            if pendencia_dobras:
+                resposta['pendencias'].append(pendencia_dobras)
             if memoria_habilitada():
                 try:
                     await run_in_threadpool(lambda: MemoriaStore(user["id"]).anexar_referencias(resposta))
@@ -275,18 +286,44 @@ class PlanificacaoRequest(BaseModel):
     material: str | None = Field(default=None, max_length=120)
     ferramenta: str | None = Field(default=None, max_length=120)
     tabela_dobra: TabelaDobra | None = None
+    usar_tabela_cadastrada: bool = True
     cotagem_dobras_opostas_confirmada: bool = False
     recortes_furos: list[RecorteFuroBlank] = Field(default_factory=list, max_length=50)
+
+
+def _precisa_tabela_dobra(g) -> bool:
+    if g is None or g.tipo != 'dobrada' or g.blank_retangular is not True or g.perfil_simples is not True:
+        return False
+    if positivo(g.largura_blank_mm) and positivo(g.comprimento_blank_mm) and g.evidencia_blank.strip():
+        return False
+    if not g.dobras:
+        return False
+    if g.fator_k is not None and g.evidencia_fator_k.strip():
+        return False
+    return any(getattr(d, 'fator_k', None) is None for d in g.dobras)
+
+
+def carregar_tabela_dobra_usuario(user_id: str, material: str | None = None) -> TabelaDobra:
+    return ParametrosDobraStore(user_id).carregar_tabela(material=material)
 
 
 @router.post('/planificar')
 def planificar_peca(pedido: PlanificacaoRequest, user: dict = Depends(get_current_user)):
     if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
         raise HTTPException(503, 'Agente IA desabilitado.')
+    tabela = pedido.tabela_dobra
+    if tabela is None and pedido.usar_tabela_cadastrada and _precisa_tabela_dobra(pedido.geometria):
+        try:
+            tabela = carregar_tabela_dobra_usuario(user['id'], material=pedido.material)
+        except Exception:
+            return {
+                'status': 'pendente',
+                'motivo': 'Tabela cadastrada de dobras temporariamente indisponível; fator K não será presumido.',
+            }
     return avaliar_blank(
         pedido.geometria,
         pedido.espessura_mm,
-        tabela_dobra=pedido.tabela_dobra,
+        tabela_dobra=tabela,
         material=pedido.material,
         ferramenta=pedido.ferramenta,
         cotagem_dobras_opostas_confirmada=pedido.cotagem_dobras_opostas_confirmada,

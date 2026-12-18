@@ -2,11 +2,16 @@
 Rotas para CRUD de tabelas de configurações administrativas (Impostos, Materiais, Parâmetros Laser, Custos/Hora).
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from typing import List, Optional
+from uuid import UUID
 
 from app.auth.dependencies import get_current_user
 from app.database import get_supabase_service_client
+from app.configuracoes.dobras_store import (
+    ParametroDobraDuplicadoError,
+    ParametrosDobraStore,
+)
 from app.configuracoes.schemas import (
     ConfigGlobaisResponse,
     ConfigGlobaisBase,
@@ -16,6 +21,8 @@ from app.configuracoes.schemas import (
     MaterialBase,
     ParametroLaserResponse,
     ParametroLaserBase,
+    ParametroDobraCreate,
+    ParametroDobraResponse,
     CustoOperacaoResponse,
     CustoOperacaoBase,
     MedidaChapaResponse,
@@ -295,5 +302,112 @@ async def deletar_medida_chapa(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Medida de chapa não encontrada.",
+        )
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Parâmetros Calibrados de Dobra (isolados por usuário/tenant)
+# ---------------------------------------------------------------------------
+
+def obter_dobras_store(user_id: str) -> ParametrosDobraStore:
+    return ParametrosDobraStore(user_id)
+
+
+@router.get("/parametros-dobra", response_model=List[ParametroDobraResponse])
+def listar_parametros_dobra(
+    material: Optional[str] = Query(default=None, max_length=120),
+    espessura_mm: Optional[float] = Query(default=None, gt=0, le=100),
+    current_user: dict = Depends(get_current_user),
+):
+    """Lista os parâmetros calibrados de dobra cadastrados pelo usuário autenticado."""
+    try:
+        return obter_dobras_store(current_user["id"]).listar(
+            material=material,
+            espessura_mm=espessura_mm,
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Parâmetros de dobra temporariamente indisponíveis.",
+        ) from None
+
+
+@router.post(
+    "/parametros-dobra",
+    response_model=ParametroDobraResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def criar_parametro_dobra(
+    payload: ParametroDobraCreate,
+    current_user: dict = Depends(get_current_user),
+):
+    """Cadastra uma nova condição calibrada de dobra para o usuário autenticado."""
+    try:
+        return obter_dobras_store(current_user["id"]).criar(payload)
+    except ParametroDobraDuplicadoError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from None
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Não foi possível salvar o parâmetro de dobra.",
+        ) from None
+
+
+@router.put("/parametros-dobra/{param_id}", response_model=ParametroDobraResponse)
+def atualizar_parametro_dobra(
+    param_id: UUID,
+    payload: ParametroDobraCreate,
+    current_user: dict = Depends(get_current_user),
+):
+    """Atualiza uma condição calibrada de dobra pertencente ao usuário autenticado."""
+    try:
+        atualizado = obter_dobras_store(current_user["id"]).atualizar(str(param_id), payload)
+    except ParametroDobraDuplicadoError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from None
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Não foi possível atualizar o parâmetro de dobra.",
+        ) from None
+    if atualizado is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Parâmetro de dobra não encontrado.",
+        )
+    return atualizado
+
+
+@router.delete("/parametros-dobra/{param_id}", status_code=status.HTTP_204_NO_CONTENT)
+def deletar_parametro_dobra(
+    param_id: UUID,
+    current_user: dict = Depends(get_current_user),
+):
+    """Remove uma condição calibrada de dobra pertencente ao usuário autenticado."""
+    try:
+        removido = obter_dobras_store(current_user["id"]).deletar(str(param_id))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Não foi possível remover o parâmetro de dobra.",
+        ) from None
+    if not removido:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Parâmetro de dobra não encontrado.",
         )
     return None

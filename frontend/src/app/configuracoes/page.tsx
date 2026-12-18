@@ -13,6 +13,8 @@ import {
   ImpostoEstado,
   Material,
   ParametroLaser,
+  ParametroDobra,
+  MetodoDobra,
   CustoOperacao,
 } from "@/types";
 import {
@@ -28,10 +30,32 @@ import {
   Copy,
   Building,
   Image,
+  Wrench,
+  AlertTriangle,
 } from "lucide-react";
 
+const METODO_DOBRA_LABELS: Record<MetodoDobra, string> = {
+  air_bending: "Dobramento ao ar (Air Bending)",
+  bottoming: "Encosto / Bottoming",
+  coining: "Cunhagem (Coining)",
+};
+
+const EMPTY_DOBRA_FORM = {
+  material: "AÇO CARBONO SAE 1020",
+  espessura_mm: "",
+  raio_interno_mm: "",
+  ferramenta: "",
+  fator_k: "",
+  metodo: "air_bending" as MetodoDobra,
+  matriz_v_mm: "",
+  deducao_dobra_90_mm: "",
+  origem_calibracao: "",
+};
+
 export default function ConfiguracoesPage() {
-  const [activeTab, setActiveTab] = useState<"impostos" | "materiais" | "laser" | "custos" | "empresa">("impostos");
+  const [activeTab, setActiveTab] = useState<
+    "impostos" | "materiais" | "laser" | "dobras" | "custos" | "empresa"
+  >("impostos");
   const [loading, setLoading] = useState(true);
   const [saveLoading, setSaveLoading] = useState(false);
 
@@ -70,6 +94,15 @@ export default function ConfiguracoesPage() {
   // Tab 4: Custos Operação
   const [custosOperacao, setCustosOperacao] = useState<CustoOperacao[]>([]);
 
+  // Tab 6: Parâmetros Calibrados de Dobra
+  const [parametrosDobra, setParametrosDobra] = useState<ParametroDobra[]>([]);
+  const [editingDobraId, setEditingDobraId] = useState<string | null>(null);
+  const [dobraForm, setDobraForm] = useState(EMPTY_DOBRA_FORM);
+  const [dobraFiltroMaterial, setDobraFiltroMaterial] = useState("");
+  const [dobraError, setDobraError] = useState<string | null>(null);
+  const [dobraSuccess, setDobraSuccess] = useState<string | null>(null);
+  const [dobraSaving, setDobraSaving] = useState(false);
+
   async function loadData() {
     setLoading(true);
     try {
@@ -86,12 +119,19 @@ export default function ConfiguracoesPage() {
       } else if (activeTab === "laser") {
         const list = await api.getParametrosLaser();
         setParametrosLaser(list || []);
+      } else if (activeTab === "dobras") {
+        setDobraError(null);
+        const list = await api.getParametrosDobra();
+        setParametrosDobra(list || []);
       } else if (activeTab === "custos") {
         const list = await api.getCustosOperacao();
         setCustosOperacao(list || []);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Erro ao carregar configurações:", err);
+      if (activeTab === "dobras") {
+        setDobraError(err?.message || "Erro ao carregar parâmetros de dobra.");
+      }
     } finally {
       setLoading(false);
     }
@@ -248,6 +288,135 @@ export default function ConfiguracoesPage() {
     }
   };
 
+  // Parâmetros Calibrados de Dobra CRUD
+  const parseDobraPayload = () => {
+    const material = dobraForm.material.trim();
+    const ferramenta = dobraForm.ferramenta.trim();
+    const origem = dobraForm.origem_calibracao.trim();
+    const espessura = Number(dobraForm.espessura_mm);
+    const raio = Number(dobraForm.raio_interno_mm);
+    const fatorK = Number(dobraForm.fator_k);
+    const matrizV = dobraForm.matriz_v_mm.trim() === "" ? null : Number(dobraForm.matriz_v_mm);
+    const deducao90 =
+      dobraForm.deducao_dobra_90_mm.trim() === "" ? null : Number(dobraForm.deducao_dobra_90_mm);
+
+    if (!material) return { error: "Informe o material (ex.: AÇO CARBONO SAE 1020)." };
+    if (!Number.isFinite(espessura) || espessura <= 0 || espessura > 100) {
+      return { error: "Espessura deve ser maior que 0 e no máximo 100 mm." };
+    }
+    if (dobraForm.raio_interno_mm.trim() === "" || !Number.isFinite(raio) || raio < 0 || raio > 500) {
+      return { error: "Raio interno deve estar entre 0 e 500 mm." };
+    }
+    if (!ferramenta) return { error: "Informe a ferramenta/punção-matriz (ex.: V16-P3)." };
+    if (dobraForm.fator_k.trim() === "" || !Number.isFinite(fatorK) || fatorK < 0 || fatorK > 0.5) {
+      return { error: "Fator K deve estar entre 0 e 0,5." };
+    }
+    if (matrizV !== null && (!Number.isFinite(matrizV) || matrizV <= 0 || matrizV > 500)) {
+      return { error: "Abertura da matriz V deve ser maior que 0 e no máximo 500 mm." };
+    }
+    if (deducao90 !== null && (!Number.isFinite(deducao90) || deducao90 < 0 || deducao90 > 500)) {
+      return { error: "Dedução de dobra 90° deve estar entre 0 e 500 mm." };
+    }
+    if (!origem) return { error: "Informe a origem da calibração (ensaio, ficha técnica ou máquina)." };
+
+    return {
+      payload: {
+        material,
+        espessura_mm: espessura,
+        raio_interno_mm: raio,
+        ferramenta,
+        fator_k: fatorK,
+        metodo: dobraForm.metodo,
+        matriz_v_mm: matrizV,
+        deducao_dobra_90_mm: deducao90,
+        origem_calibracao: origem,
+      },
+    };
+  };
+
+  const handleSaveDobra = async () => {
+    setDobraError(null);
+    setDobraSuccess(null);
+    const parsed = parseDobraPayload();
+    if ("error" in parsed) {
+      setDobraError(parsed.error || "Confira os campos informados.");
+      return;
+    }
+    setDobraSaving(true);
+    try {
+      if (editingDobraId) {
+        await api.updateParametroDobra(editingDobraId, parsed.payload);
+        setDobraSuccess("Parâmetro de dobra atualizado com sucesso.");
+      } else {
+        await api.createParametroDobra(parsed.payload);
+        setDobraSuccess("Parâmetro de dobra cadastrado com sucesso.");
+      }
+      setDobraForm(EMPTY_DOBRA_FORM);
+      setEditingDobraId(null);
+      const list = await api.getParametrosDobra();
+      setParametrosDobra(list || []);
+    } catch (err: any) {
+      setDobraError(err?.message || "Erro ao salvar parâmetro de dobra.");
+    } finally {
+      setDobraSaving(false);
+    }
+  };
+
+  const handleEditDobra = (item: ParametroDobra) => {
+    setDobraError(null);
+    setDobraSuccess(null);
+    setEditingDobraId(item.id);
+    setDobraForm({
+      material: item.material,
+      espessura_mm: String(item.espessura_mm),
+      raio_interno_mm: String(item.raio_interno_mm),
+      ferramenta: item.ferramenta,
+      fator_k: String(item.fator_k),
+      metodo: item.metodo,
+      matriz_v_mm: item.matriz_v_mm !== null && item.matriz_v_mm !== undefined ? String(item.matriz_v_mm) : "",
+      deducao_dobra_90_mm:
+        item.deducao_dobra_90_mm !== null && item.deducao_dobra_90_mm !== undefined
+          ? String(item.deducao_dobra_90_mm)
+          : "",
+      origem_calibracao: item.origem_calibracao,
+    });
+  };
+
+  const handleCancelEditDobra = () => {
+    setEditingDobraId(null);
+    setDobraForm(EMPTY_DOBRA_FORM);
+    setDobraError(null);
+    setDobraSuccess(null);
+  };
+
+  const handleDeleteDobra = async (id: string) => {
+    if (!window.confirm("Excluir este parâmetro calibrado de dobra?")) return;
+    setDobraError(null);
+    setDobraSuccess(null);
+    try {
+      await api.deleteParametroDobra(id);
+      if (editingDobraId === id) {
+        handleCancelEditDobra();
+      }
+      setDobraSuccess("Parâmetro de dobra excluído.");
+      const list = await api.getParametrosDobra();
+      setParametrosDobra(list || []);
+    } catch (err: any) {
+      setDobraError(err?.message || "Erro ao excluir parâmetro de dobra.");
+    }
+  };
+
+  const parametrosDobraFiltrados = dobraFiltroMaterial.trim()
+    ? parametrosDobra.filter((item) => {
+        const needle = dobraFiltroMaterial.trim().toLowerCase();
+        return (
+          item.material.toLowerCase().includes(needle) ||
+          item.ferramenta.toLowerCase().includes(needle) ||
+          item.origem_calibracao.toLowerCase().includes(needle)
+        );
+      })
+    : parametrosDobra;
+
   return (
     <AppLayout>
       <div className="flex flex-col gap-6">
@@ -260,10 +429,10 @@ export default function ConfiguracoesPage() {
         </div>
 
         {/* Tab Selector */}
-        <div className="flex border-b border-gray-200 gap-1 bg-white rounded-xl p-1 max-w-2xl">
+        <div className="flex flex-wrap border-b border-gray-200 gap-1 bg-white rounded-xl p-1 max-w-4xl">
           <button
             onClick={() => setActiveTab("impostos")}
-            className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
               activeTab === "impostos"
                 ? "bg-blue-600 text-white shadow-sm"
                 : "text-slate-600 hover:text-slate-700 hover:bg-gray-50"
@@ -273,7 +442,7 @@ export default function ConfiguracoesPage() {
           </button>
           <button
             onClick={() => setActiveTab("empresa")}
-            className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
               activeTab === "empresa"
                 ? "bg-blue-600 text-white shadow-sm"
                 : "text-slate-600 hover:text-slate-700 hover:bg-gray-50"
@@ -283,7 +452,7 @@ export default function ConfiguracoesPage() {
           </button>
           <button
             onClick={() => setActiveTab("materiais")}
-            className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
               activeTab === "materiais"
                 ? "bg-blue-600 text-white shadow-sm"
                 : "text-slate-600 hover:text-slate-700 hover:bg-gray-50"
@@ -293,7 +462,7 @@ export default function ConfiguracoesPage() {
           </button>
           <button
             onClick={() => setActiveTab("laser")}
-            className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
               activeTab === "laser"
                 ? "bg-blue-600 text-white shadow-sm"
                 : "text-slate-600 hover:text-slate-700 hover:bg-gray-50"
@@ -302,8 +471,18 @@ export default function ConfiguracoesPage() {
             <Zap className="h-4.5 w-4.5" /> Laser / Peck
           </button>
           <button
+            onClick={() => setActiveTab("dobras")}
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
+              activeTab === "dobras"
+                ? "bg-blue-600 text-white shadow-sm"
+                : "text-slate-600 hover:text-slate-700 hover:bg-gray-50"
+            }`}
+          >
+            <Wrench className="h-4.5 w-4.5" /> Dobras / Fator K
+          </button>
+          <button
             onClick={() => setActiveTab("custos")}
-            className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
               activeTab === "custos"
                 ? "bg-blue-600 text-white shadow-sm"
                 : "text-slate-600 hover:text-slate-700 hover:bg-gray-50"
@@ -611,7 +790,249 @@ export default function ConfiguracoesPage() {
           </div>
         )}
 
-        {/* Tab 4: Custos/Hora */}
+        {/* Tab 4: Parâmetros Calibrados de Dobra */}
+        {activeTab === "dobras" && !loading && (
+          <div className="flex flex-col gap-6">
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Tabela Calibrada de Planificação (sem estimativa nem interpolação)</p>
+                <p className="mt-0.5 text-amber-800">
+                  O motor de planificação consulta exclusivamente os parâmetros calibrados deste usuário.
+                  Valores ausentes nunca são presumidos ou interpolados; quando houver mais de uma ferramenta
+                  para o mesmo material, espessura e raio interno, a correspondência ambígua é bloqueada até
+                  que a ferramenta exata seja informada.
+                </p>
+              </div>
+            </div>
+
+            {dobraError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+                {dobraError}
+              </div>
+            )}
+            {dobraSuccess && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-700 flex items-center gap-2">
+                <CheckCircle className="h-4 w-4 shrink-0" />
+                <span>{dobraSuccess}</span>
+              </div>
+            )}
+
+            <Card
+              header={
+                editingDobraId
+                  ? "Editar Parâmetro Calibrado de Dobra"
+                  : "Cadastrar Parâmetro Calibrado de Dobra"
+              }
+            >
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <Input
+                    label="Material"
+                    list="materiais-dobra-sugestoes"
+                    placeholder="Ex: AÇO CARBONO SAE 1020"
+                    value={dobraForm.material}
+                    onChange={(e) => setDobraForm({ ...dobraForm, material: e.target.value })}
+                  />
+                  <datalist id="materiais-dobra-sugestoes">
+                    <option value="AÇO CARBONO SAE 1020" />
+                    <option value="AÇO CARBONO" />
+                    <option value="INOX 304" />
+                    <option value="INOX 316L" />
+                    <option value="ALUMÍNIO 5052" />
+                    <option value="AÇO GALVANIZADO" />
+                  </datalist>
+                </div>
+                <Input
+                  label="Espessura (mm)"
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  max="100"
+                  placeholder="Ex: 2.0"
+                  value={dobraForm.espessura_mm}
+                  onChange={(e) => setDobraForm({ ...dobraForm, espessura_mm: e.target.value })}
+                />
+                <Input
+                  label="Raio Interno (mm)"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="500"
+                  placeholder="Ex: 3.0"
+                  value={dobraForm.raio_interno_mm}
+                  onChange={(e) => setDobraForm({ ...dobraForm, raio_interno_mm: e.target.value })}
+                />
+                <Input
+                  label="Ferramenta (Punção / Matriz)"
+                  placeholder="Ex: V16-P3"
+                  value={dobraForm.ferramenta}
+                  onChange={(e) => setDobraForm({ ...dobraForm, ferramenta: e.target.value })}
+                />
+                <Input
+                  label="Fator K (0 a 0,5)"
+                  type="number"
+                  step="0.001"
+                  min="0"
+                  max="0.5"
+                  placeholder="Ex: 0.38"
+                  value={dobraForm.fator_k}
+                  onChange={(e) => setDobraForm({ ...dobraForm, fator_k: e.target.value })}
+                />
+                <Select
+                  label="Método de Dobra"
+                  value={dobraForm.metodo}
+                  onChange={(e) =>
+                    setDobraForm({ ...dobraForm, metodo: e.target.value as MetodoDobra })
+                  }
+                  options={[
+                    { value: "air_bending", label: METODO_DOBRA_LABELS.air_bending },
+                    { value: "bottoming", label: METODO_DOBRA_LABELS.bottoming },
+                    { value: "coining", label: METODO_DOBRA_LABELS.coining },
+                  ]}
+                />
+                <Input
+                  label="Abertura Matriz V (mm) — opcional"
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  max="500"
+                  placeholder="Ex: 16.0"
+                  value={dobraForm.matriz_v_mm}
+                  onChange={(e) => setDobraForm({ ...dobraForm, matriz_v_mm: e.target.value })}
+                />
+                <Input
+                  label="Dedução Dobra 90° (mm) — opcional"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="500"
+                  placeholder="Ex: 3.60"
+                  value={dobraForm.deducao_dobra_90_mm}
+                  onChange={(e) =>
+                    setDobraForm({ ...dobraForm, deducao_dobra_90_mm: e.target.value })
+                  }
+                />
+                <Input
+                  label="Origem da Calibração (obrigatório)"
+                  placeholder="Ex: Ensaio dobradeira Trumpf 2026-04"
+                  value={dobraForm.origem_calibracao}
+                  onChange={(e) =>
+                    setDobraForm({ ...dobraForm, origem_calibracao: e.target.value })
+                  }
+                />
+              </div>
+              <div className="mt-4 flex justify-end gap-2">
+                {editingDobraId && (
+                  <Button variant="secondary" onClick={handleCancelEditDobra}>
+                    Cancelar Edição
+                  </Button>
+                )}
+                <Button
+                  onClick={handleSaveDobra}
+                  loading={dobraSaving}
+                  className="flex items-center gap-1.5"
+                >
+                  {editingDobraId ? (
+                    <>
+                      <Save className="h-4 w-4" /> Salvar Alterações
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-4 w-4" /> Cadastrar Parâmetro
+                    </>
+                  )}
+                </Button>
+              </div>
+            </Card>
+
+            <Card header="Parâmetros Calibrados de Dobra Cadastrados">
+              <div className="mb-4 max-w-sm">
+                <Input
+                  label="Filtrar por material, ferramenta ou origem"
+                  placeholder="Ex: 1020, V16-P3, Trumpf..."
+                  value={dobraFiltroMaterial}
+                  onChange={(e) => setDobraFiltroMaterial(e.target.value)}
+                />
+              </div>
+              {parametrosDobraFiltrados.length === 0 ? (
+                <p className="text-xs text-slate-500 py-6 text-center">
+                  Nenhum parâmetro calibrado de dobra cadastrado.
+                </p>
+              ) : (
+                <Table
+                  headers={[
+                    "Material",
+                    "Esp. (mm)",
+                    "Raio Int. (mm)",
+                    "Ferramenta",
+                    "Fator K",
+                    "Método",
+                    "Matriz V (mm)",
+                    "Dedução 90° (mm)",
+                    "Origem da Calibração",
+                    "Ações",
+                  ]}
+                >
+                  {parametrosDobraFiltrados.map((item) => (
+                    <TableRow
+                      key={item.id}
+                      className={
+                        editingDobraId === item.id
+                          ? "bg-blue-950/10 border-l-2 border-blue-500"
+                          : ""
+                      }
+                    >
+                      <TableCell className="font-bold text-slate-800">{item.material}</TableCell>
+                      <TableCell>{item.espessura_mm.toFixed(2)}</TableCell>
+                      <TableCell>{item.raio_interno_mm.toFixed(2)}</TableCell>
+                      <TableCell className="font-medium">{item.ferramenta}</TableCell>
+                      <TableCell className="font-mono font-semibold">{item.fator_k.toFixed(4)}</TableCell>
+                      <TableCell>{METODO_DOBRA_LABELS[item.metodo] || item.metodo}</TableCell>
+                      <TableCell>
+                        {item.matriz_v_mm !== null && item.matriz_v_mm !== undefined
+                          ? item.matriz_v_mm.toFixed(2)
+                          : "—"}
+                      </TableCell>
+                      <TableCell>
+                        {item.deducao_dobra_90_mm !== null && item.deducao_dobra_90_mm !== undefined
+                          ? item.deducao_dobra_90_mm.toFixed(2)
+                          : "—"}
+                      </TableCell>
+                      <TableCell className="max-w-xs truncate" title={item.origem_calibracao}>
+                        {item.origem_calibracao}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleEditDobra(item)}
+                            className="p-1.5 text-teal-600 hover:bg-blue-950/20"
+                            title="Editar Parâmetro de Dobra"
+                          >
+                            <Edit className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleDeleteDobra(item.id)}
+                            className="p-1.5 text-red-400 hover:bg-red-950/20"
+                            title="Excluir Parâmetro de Dobra"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </Table>
+              )}
+            </Card>
+          </div>
+        )}
+
+        {/* Tab 5: Custos/Hora */}
         {activeTab === "custos" && !loading && (
           <Card header="Custo / Hora Cobrado por Operação de Fabricação">
             <Table headers={["Operação de Fabricação", "Custo por Hora (R$)"]}>

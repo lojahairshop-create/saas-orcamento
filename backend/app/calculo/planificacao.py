@@ -15,7 +15,7 @@ import math
 import unicodedata
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 def _norm_key(value: Optional[str]) -> str:
@@ -39,22 +39,30 @@ class CondicaoDobra(_Estrito):
     metodo: Literal['air_bending', 'bottoming', 'coining'] = 'air_bending'
     origem_calibracao: str = Field(min_length=1, max_length=250)
 
+    @field_validator('material', 'ferramenta', 'origem_calibracao')
+    @classmethod
+    def _texto_nao_vazio(cls, v: str) -> str:
+        limpo = v.strip()
+        if not limpo:
+            raise ValueError('Campo de texto obrigatório não pode ficar em branco.')
+        return limpo
+
 
 class TabelaDobra(_Estrito):
     """Conjunto de condições calibradas de dobra cadastradas pelo operador/fábrica."""
     condicoes: list[CondicaoDobra] = Field(default_factory=list, max_length=500)
 
-    def buscar_unica(
+    def buscar_correspondencias(
         self,
         material: Optional[str],
         espessura_mm: float,
         raio_interno_mm: float,
         ferramenta: Optional[str] = None,
-    ) -> Optional[CondicaoDobra]:
-        """Retorna correspondência única e exata; nunca interpola nem escolhe arbitrariamente."""
+    ) -> list[CondicaoDobra]:
+        """Retorna todas as correspondências exatas (sem interpolar nem presumir)."""
         mat_k = _norm_key(material)
         if not mat_k or not math.isfinite(espessura_mm) or not math.isfinite(raio_interno_mm):
-            return None
+            return []
         ferr_k = _norm_key(ferramenta) if ferramenta else ''
         matches = []
         for c in self.condicoes:
@@ -67,6 +75,17 @@ class TabelaDobra(_Estrito):
             if ferr_k and _norm_key(c.ferramenta) != ferr_k:
                 continue
             matches.append(c)
+        return matches
+
+    def buscar_unica(
+        self,
+        material: Optional[str],
+        espessura_mm: float,
+        raio_interno_mm: float,
+        ferramenta: Optional[str] = None,
+    ) -> Optional[CondicaoDobra]:
+        """Retorna correspondência única e exata; nunca interpola nem escolhe arbitrariamente."""
+        matches = self.buscar_correspondencias(material, espessura_mm, raio_interno_mm, ferramenta)
         if len(matches) != 1:
             return None
         return matches[0]
@@ -134,6 +153,7 @@ def resolver_parametros_dobra(
         d_ev_k = getattr(d, 'evidencia_fator_k', '') or ''
         origem_k = None
         deducao_empirica_90 = None
+        cond_calibrada = None
 
         if d_k is not None:
             if not 0 <= d_k <= 0.5 or not (d_ev_k.strip() or evidencia_fator_k.strip()):
@@ -148,13 +168,25 @@ def resolver_parametros_dobra(
             origem_k = 'perfil_explicito'
             ev_final = evidencia_fator_k.strip()
         elif tabela_dobra is not None:
-            cond = tabela_dobra.buscar_unica(material, espessura_mm, ri, d_ferr)
-            if cond is None:
+            correspondencias = tabela_dobra.buscar_correspondencias(material, espessura_mm, ri, d_ferr)
+            if len(correspondencias) > 1:
+                ferramentas = ', '.join(sorted({c.ferramenta for c in correspondencias}))
+                return (
+                    None,
+                    f'Correspondência ambígua na tabela de dobra para dobra {idx + 1} '
+                    f'({len(correspondencias)} condições encontradas: {ferramentas} para '
+                    f'material={material or "?"}, t={espessura_mm}mm, R={ri}mm). '
+                    'Informe a ferramenta específica; o fator K não será presumido.',
+                )
+            if len(correspondencias) == 0:
                 return (
                     None,
                     f'Condição calibrada única não encontrada na tabela de dobra para dobra {idx + 1} '
-                    f'(material={material or "?"}, t={espessura_mm}mm, R={ri}mm, ferramenta={d_ferr or "não informada"}).',
+                    f'(material={material or "?"}, t={espessura_mm}mm, R={ri}mm, ferramenta={d_ferr or "não informada"}). '
+                    'Fator K não será presumido nem interpolado.',
                 )
+            cond = correspondencias[0]
+            cond_calibrada = cond
             k_final = cond.fator_k
             origem_k = 'tabela_calibrada'
             ev_final = f'{cond.ferramenta}: {cond.origem_calibracao}'
@@ -172,7 +204,7 @@ def resolver_parametros_dobra(
             if arco <= 0:
                 return None, f'Dedução empírica de dobra inválida na dobra {idx + 1}.'
 
-        resolvidas.append({
+        item_resolvido = {
             'indice': idx + 1,
             'angulo_dobra_graus': ang,
             'raio_interno_mm': ri,
@@ -183,7 +215,12 @@ def resolver_parametros_dobra(
             'recuo_externo_mm': recuo,
             'arco_neutro_mm': arco,
             'deducao_dobra_mm': deducao,
-        })
+        }
+        if cond_calibrada is not None:
+            item_resolvido['ferramenta'] = cond_calibrada.ferramenta
+            item_resolvido['metodo'] = cond_calibrada.metodo
+            item_resolvido['matriz_v_mm'] = cond_calibrada.matriz_v_mm
+        resolvidas.append(item_resolvido)
     return resolvidas, None
 
 
