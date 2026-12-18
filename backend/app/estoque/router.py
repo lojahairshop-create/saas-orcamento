@@ -89,3 +89,25 @@ async def obter_sugestao(
         quantidade=payload.quantidade,
         user_id=user_id,
     )
+
+
+from app.estoque.arranjo import ArranjoEstoqueInput, simular_arranjo_estoque
+from app.estoque.service import consultar_estoque_arranjo
+
+
+@router.post('/arranjo-contornos')
+def previa_arranjo_estoque(payload: ArranjoEstoqueInput, current_user: dict = Depends(get_current_user)):
+    """Prévia geométrica de estoque misto com compra opcional; nunca baixa estoque."""
+    import os
+    if (os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true'
+            or os.getenv('TRUE_SHAPE_ESTOQUE_PREVIEW_HABILITADO','').lower()!='true'):
+        raise HTTPException(503,'Prévia de estoque indisponível.')
+    try:
+        user_id=current_user['id']
+        rows=consultar_estoque_arranjo(user_id,payload.material,payload.tipo_material,
+                                     payload.espessura,payload.estoque_ids)
+        return simular_arranjo_estoque(payload,rows,user_id)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    except Exception:
+        raise HTTPException(503,'Não foi possível consultar o estoque e calcular a prévia.') from None

@@ -14,11 +14,17 @@ type Pos={part_id:string;x:number;y:number;rotation:number;mirror_x?:boolean;mir
 type Cenario={formato:XY;chapas:{id:string;dimensao:XY;placements:Pos[];aproveitamento_percentual:number}[];completo:boolean;faltantes:string[];quantidade_chapas:number;area_comprada_mm2:number;area_cobrada_mm2?:number;area_credito_retalho_mm2?:number;aproveitamento_percentual:number;aproveitamento_efetivo_percentual?:number;retalhos_aproveitaveis_count?:number};
 type Resultado={resultado:{melhor_indice:number;melhor_indice_area_bruta?:number;cenarios:Cenario[];completo:boolean;criterio:string};geometrias:Geometria[]};
 type Formato={id:string;largura:number;comprimento:number};
+type EstoqueItem=Formato&{material:string;tipo_material:string|null;espessura:number;quantidade:number;tipo_registro:string};
+type CenarioEstoque={politica:string;completo:boolean;faltantes:string[];quantidade_chapas:number;area_compra_mm2:number;area_estoque_mm2:number;area_bruta_total_mm2:number;area_cobrada_mm2:number;aproveitamento_percentual:number;chapas:(Cenario["chapas"][number]&{origem:"estoque"|"compra";tipo_registro:string;estoque_id:string|null})[];consumo_previsto:{estoque_id:string;quantidade:number;disponivel_na_consulta:number;tipo_registro:string;dimensao:XY}[]};
+type ResultadoEstoque={resultado:{melhor_indice:number;cenarios:CenarioEstoque[];completo:boolean;criterio:string};geometrias:Geometria[];registros_pequenos_ignorados:number};
+const estoqueHabilitado=process.env.NEXT_PUBLIC_TRUE_SHAPE_ESTOQUE_PREVIEW_HABILITADO==="true";
+const grupoEstoque=(e:EstoqueItem)=>JSON.stringify([e.material,e.tipo_material,e.espessura]);
+const m2=(mm2:number)=>(mm2/1e6).toFixed(3)+" m²";
 const base=process.env.NEXT_PUBLIC_API_URL||"http://localhost:8000";
-async function request<T>(path:string,body:FormData|string):Promise<T>{
+async function request<T>(path:string,body:FormData|string,prefixo="engenharia"):Promise<T>{
   const token=localStorage.getItem("token");
   if(!token)throw new Error("Sessão expirada.");
-  const res=await fetch(base+"/engenharia/"+path,{method:"POST",headers:{Authorization:"Bearer "+token,...(typeof body==="string"?{"Content-Type":"application/json"}:{})},body,signal:AbortSignal.timeout(90000)});
+  const res=await fetch(base+"/"+prefixo+"/"+path,{method:"POST",headers:{Authorization:"Bearer "+token,...(typeof body==="string"?{"Content-Type":"application/json"}:{})},body,signal:AbortSignal.timeout(90000)});
   const data=await res.json();
   if(!res.ok)throw new Error(typeof data.detail==="string"?data.detail:"Dados inválidos.");
   return data as T;
@@ -32,12 +38,33 @@ export default function ImportarContornos(){
   const [mm,setMm]=useState(false),[homogeneo,setHomogeneo]=useState(false);
   const [busy,setBusy]=useState(false),[erro,setErro]=useState("");
   const [resultado,setResultado]=useState<Resultado|null>(null);
+  const [modoEstoque,setModoEstoque]=useState(false);
+  const [estoque,setEstoque]=useState<EstoqueItem[]>([]);
+  const [grupo,setGrupo]=useState("");
+  const [idsEstoque,setIdsEstoque]=useState<string[]>([]);
+  const [estoqueCarregando,setEstoqueCarregando]=useState(false);
+  const [resultadoEstoque,setResultadoEstoque]=useState<ResultadoEstoque|null>(null);
   const [cenario,setCenario]=useState(0);
   const [bloqueioComercial,setBloqueioComercial]=useState(false);
   const bloqueado=busy||bloqueioComercial;
   const lock=useRef(false);
   useEffect(()=>{let ativo=true;api.getMedidasChapas().then(r=>{if(ativo)setFormatos(r.map(f=>({id:String(f.id),largura:Number(f.largura),comprimento:Number(f.comprimento)})))}).catch(()=>{if(ativo)setErro("Não foi possível carregar os formatos cadastrados.")});return()=>{ativo=false}},[]);
-  function invalidar(){setResultado(null)}
+  function invalidar(){setResultado(null);setResultadoEstoque(null)}
+  useEffect(()=>{
+    if(!modoEstoque)return;
+    let ativo=true;
+    setEstoqueCarregando(true);
+    api.getEstoque().then(r=>{
+      if(!ativo)return;
+      setEstoque(r.map(e=>({...e,id:String(e.id),espessura:Number(e.espessura),largura:Number(e.largura),comprimento:Number(e.comprimento),quantidade:Number(e.quantidade)}))
+        .filter(e=>e.quantidade>0&&e.espessura>0&&e.material?.trim()&&e.tipo_material?.trim()&&["retalho","inteira"].includes(e.tipo_registro)));
+    }).catch(()=>{if(ativo)setErro("Não foi possível consultar o estoque.")})
+      .finally(()=>{if(ativo)setEstoqueCarregando(false)});
+    return()=>{ativo=false};
+  },[modoEstoque]);
+  const gruposEstoque=useMemo(()=>Array.from(new Map(estoque.map(e=>[grupoEstoque(e),e])).values()),[estoque]);
+  const grupoSelecionado=gruposEstoque.find(e=>grupoEstoque(e)===grupo);
+  const estoqueCompativel=estoque.filter(e=>grupoEstoque(e)===grupo);
   async function importar(arquivos:File[]){
     if(lock.current||bloqueioComercial||!arquivos.length)return;
     if(arquivos.length+linhas.length>20){setErro("Até 20 desenhos por lote de prévia.");return}
@@ -56,18 +83,28 @@ export default function ImportarContornos(){
   }
   const qtd=linhas.reduce((s,l)=>s+l.quantidade,0);
   const vertices=linhas.reduce((s,l)=>s+l.quantidade*(l.outer.length+l.holes.reduce((n,h)=>n+h.length,0)),0);
-  const valido=homogeneo&&linhas.length>0&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0)&&qtd<=60&&vertices<=3000&&selecionados.length>0&&selecionados.length<=4&&gap.trim()!==""&&Number.isFinite(Number(gap))&&Number(gap)>=0&&Number(gap)<=99.9;
+  const valido=homogeneo&&linhas.length>0&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0)&&qtd<=60&&vertices<=3000&&(modoEstoque?!!grupoSelecionado&&idsEstoque.length>0&&idsEstoque.length<=12:selecionados.length>0)&&selecionados.length<=4&&gap.trim()!==""&&Number.isFinite(Number(gap))&&Number(gap)>=0&&Number(gap)<=99.9;
   async function otimizar(){
     if(!valido||lock.current||bloqueioComercial)return;
     lock.current=true;setBusy(true);setErro("");invalidar();
     try{
       const fs=formatos.filter(f=>selecionados.includes(f.id)).map(f=>[f.largura,f.comprimento]);
-      const r=await request<Resultado>("nesting-contorno",JSON.stringify({itens:linhas.map(l=>({id:l.id,outer:l.outer,holes:l.holes,quantidade:l.quantidade})),chapa_l:fs[0][0],chapa_c:fs[0][1],formatos:fs,gap:Number(gap)+0.1,tolerancia_mm:.05,rotacoes:rotacao==="livre"?null:rotacao==="180"?[0,180]:[0]}));
-      setResultado(r);setCenario(r.resultado.melhor_indice);
+      const comum={itens:linhas.map(l=>({id:l.id,outer:l.outer,holes:l.holes,quantidade:l.quantidade})),
+        gap:Number(gap)+.1,tolerancia_mm:.05,rotacoes:rotacao==="livre"?null:rotacao==="180"?[0,180]:[0]};
+      if(modoEstoque&&grupoSelecionado){
+        const r=await request<ResultadoEstoque>("arranjo-contornos",JSON.stringify({...comum,
+          material:grupoSelecionado.material,tipo_material:grupoSelecionado.tipo_material,espessura:grupoSelecionado.espessura,
+          confirmar_lote:true,estoque_ids:idsEstoque,formatos_compra:Array.from(new Map(fs.map(f=>[f.join("x"),f])).values())}),"estoque");
+        setResultadoEstoque(r);setCenario(r.resultado.melhor_indice);
+      }else if(!modoEstoque){
+        const r=await request<Resultado>("nesting-contorno",JSON.stringify({...comum,chapa_l:fs[0][0],chapa_c:fs[0][1],formatos:fs}));
+        setResultado(r);setCenario(r.resultado.melhor_indice);
+      }
     }catch(e){setErro(e instanceof Error?e.message:"Falha na otimização.")}
     finally{lock.current=false;setBusy(false)}
   }
   const c=resultado?.resultado.cenarios[cenario];
+  const ce=resultadoEstoque?.resultado.cenarios[cenario];
   const itensComerciais=useMemo<ItemSimulacaoAgente[]>(()=>linhas.map(l=>({
     codigo:l.id,quantidade:l.quantidade,status:"revisar_extracao",arquivo:l.filename,
     blank:{status:"conferir",largura_mm:l.largura,comprimento_mm:l.comprimento,origem:l.origem},
@@ -85,8 +122,8 @@ export default function ImportarContornos(){
     rotacoes:rotacao==="livre"?null:rotacao==="180"?[0,180]:[0],itens:linhas,
     chapas:c.chapas.map(ch=>({placements:ch.placements.map(p=>({part_id:p.part_id,x:p.x,y:p.y,rotation:p.rotation,mirror_x:p.mirror_x??false,mirror_y:p.mirror_y??false}))}))
   }:undefined;
-  const doc:CanonicalNestingDocument={sheets:(c?.chapas||[]).map(ch=>({id:ch.id,width:ch.dimensao[0],height:ch.dimensao[1],utilization:ch.aproveitamento_percentual,placements:ch.placements.map(p=>{
-    const g=resultado!.geometrias.find(g=>g.id===p.part_id)!;
+  const doc:CanonicalNestingDocument={sheets:(c?.chapas||ce?.chapas||[]).map(ch=>({id:ch.id,width:ch.dimensao[0],height:ch.dimensao[1],utilization:ch.aproveitamento_percentual,placements:ch.placements.map(p=>{
+    const g=(resultado??resultadoEstoque)!.geometrias.find(g=>g.id===p.part_id)!;
     const nome=linhas.find(l=>l.id===g.source_metadata.codigo)?.filename||g.id;
     return {id:p.part_id,name:nome,x:p.x,y:p.y,rotation:p.rotation,width:g.bounds[2]-g.bounds[0],height:g.bounds[3]-g.bounds[1],polygon:{points:g.outer.flat(),holes:g.holes.map(h=>h.flat()),closed:true}};
   })}))};
@@ -98,13 +135,39 @@ export default function ImportarContornos(){
       <ImportarPdf onBusy={v=>{lock.current=v;setBusy(v)}} onAdicionar={c=>{setLinhas(a=>[...a,{...c,id:crypto.randomUUID(),quantidade:1}]);setHomogeneo(false);invalidar()}} limite={linhas.length>=20}/>
       {linhas.map(l=><div key={l.id} className="flex flex-wrap gap-3 items-center border-b pb-2 text-sm"><div className="flex-1 min-w-40"><strong>{l.filename}</strong><p className="text-xs text-slate-500">{l.largura.toFixed(2)} × {l.comprimento.toFixed(2)} mm · {l.holes.length} recortes internos</p>{l.origem==="pdf_vetorial_calibrado"&&<p className="text-xs text-teal-800">PDF calibrado · divergência das cotas {l.divergencia_cotas_mm?.toFixed(3)} mm · perímetro {l.perimetro?.toFixed(2)} mm</p>}</div><label className="text-xs">Qtd.<input type="number" min="1" max="60" step="1" value={l.quantidade||""} className="block border rounded p-1 w-20" onChange={e=>{setLinhas(a=>a.map(i=>i.id===l.id?{...i,quantidade:Number(e.target.value)}:i));invalidar()}}/></label><button type="button" className="text-xs text-red-700" onClick={()=>{setLinhas(a=>a.filter(i=>i.id!==l.id));invalidar()}}>Remover</button></div>)}
       <p className="text-xs text-slate-500">{qtd} peças · {vertices} vértices expandidos (limites: 60 e 3.000).</p>
-      <div><p className="text-sm font-medium">Formatos comerciais (até 4)</p><div className="flex flex-wrap gap-2 mt-2">{formatos.map(f=><label key={f.id} className="flex gap-1 rounded border px-2 py-1 text-sm"><input type="checkbox" checked={selecionados.includes(f.id)} disabled={selecionados.length>=4&&!selecionados.includes(f.id)} onChange={e=>{setSelecionados(a=>e.target.checked?[...a,f.id]:a.filter(i=>i!==f.id));invalidar()}}/>{f.largura} × {f.comprimento}</label>)}</div></div>
+      {estoqueHabilitado&&<div className="rounded-lg border p-3 space-y-3">
+        <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={modoEstoque} onChange={e=>{setModoEstoque(e.target.checked);setGrupo("");setIdsEstoque([]);setEstoque([]);setHomogeneo(false);invalidar()}}/>Usar estoque de chapas e retalhos</label>
+        {modoEstoque&&<>
+          <label className="text-sm block">Material, liga e espessura disponíveis<select className="block border rounded p-2 w-full mt-1" disabled={estoqueCarregando} value={grupo} onChange={e=>{const g=e.target.value;setGrupo(g);const ids=estoque.filter(i=>grupoEstoque(i)===g).map(i=>i.id);setIdsEstoque(ids.length<=12?ids:[]);setHomogeneo(false);invalidar()}}><option value="">{estoqueCarregando?"Carregando estoque…":"Selecione o material confirmado"}</option>{gruposEstoque.map(e=><option key={grupoEstoque(e)} value={grupoEstoque(e)}>{e.material} · {e.tipo_material} · {e.espessura} mm</option>)}</select></label>
+          {grupo&&<div className="space-y-2"><p className="text-xs text-slate-600">Registros candidatos ({idsEstoque.length}/12). Quantidade será conferida no servidor.</p>
+            <div className="max-h-56 overflow-y-auto space-y-1">{estoqueCompativel.map(e=><label key={e.id} className="flex items-center gap-2 text-sm border rounded p-2"><input type="checkbox" checked={idsEstoque.includes(e.id)} disabled={!idsEstoque.includes(e.id)&&idsEstoque.length>=12} onChange={v=>{setIdsEstoque(a=>v.target.checked?[...a,e.id]:a.filter(id=>id!==e.id));invalidar()}}/><span className="flex-1">{e.tipo_registro==="retalho"?"Retalho":"Chapa inteira"} · {e.largura} × {e.comprimento} mm</span><span>{e.quantidade} un.</span></label>)}</div></div>}
+          {!estoqueCarregando&&!gruposEstoque.length&&<p className="text-sm text-amber-800">Nenhum registro com liga, espessura e saldo positivo confirmado no estoque.</p>}
+          <p className="text-xs text-slate-600">A prévia combina formatos e limita unidades ao saldo consultado. Os formatos comerciais abaixo são opções de compra nova (opcionais).</p>
+        </>}
+      </div>}
+      <div><p className="text-sm font-medium">{modoEstoque?"Formatos de compra nova opcionais (até 4)":"Formatos comerciais (até 4)"}</p><div className="flex flex-wrap gap-2 mt-2">{formatos.map(f=><label key={f.id} className="flex gap-1 rounded border px-2 py-1 text-sm"><input type="checkbox" checked={selecionados.includes(f.id)} disabled={selecionados.length>=4&&!selecionados.includes(f.id)} onChange={e=>{setSelecionados(a=>e.target.checked?[...a,f.id]:a.filter(i=>i!==f.id));invalidar()}}/>{f.largura} × {f.comprimento}</label>)}</div></div>
       <div className="grid sm:grid-cols-2 gap-3"><label className="text-sm">Folga (mm)<input className="block border rounded p-2 w-full" type="number" min="0" max="99.9" step=".1" value={gap} onChange={e=>{setGap(e.target.value);invalidar()}}/></label><label className="text-sm">Rotação permitida<select className="block border rounded p-2 w-full" value={rotacao} onChange={e=>{setRotacao(e.target.value);invalidar()}}><option value="livre">Livre — sem restrição de sentido</option><option value="180">0° e 180° — direção preservada</option><option value="0">Sem rotação</option></select></label></div>
       <p className="text-xs text-slate-500">Aproximação de curvas: tolerância nominal 0,05 mm; folga adicional de 0,1 mm. Confirme as restrições de fabricação.</p>
-      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={homogeneo} onChange={e=>{setHomogeneo(e.target.checked);invalidar()}}/>Confirmo mesmo material, liga, espessura e preço/kg entre formatos e peças; contornos representam blanks para corte.</label>
-      <button type="button" disabled={!valido||bloqueado} onClick={otimizar} className="rounded-lg bg-teal-700 text-white px-4 py-2 text-sm disabled:opacity-40">{busy?"Processando…":"Comparar arranjos"}</button>
+      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={homogeneo} onChange={e=>{setHomogeneo(e.target.checked);invalidar()}}/>{modoEstoque?"Confirmo mesmo material, liga e espessura para todas as peças e chapas selecionadas; contornos representam blanks para corte.":"Confirmo mesmo material, liga, espessura e preço/kg entre formatos e peças; contornos representam blanks para corte."}</label>
+      <button type="button" disabled={!valido||bloqueado} onClick={otimizar} className="rounded-lg bg-teal-700 text-white px-4 py-2 text-sm disabled:opacity-40">{busy?"Processando…":modoEstoque?"Otimizar com estoque":"Comparar arranjos"}</button>
     </fieldset>
     {erro&&<p role="alert" className="text-sm text-red-700">{erro}</p>}
+    {resultadoEstoque&&ce&&<div className="space-y-3 border-t pt-3">
+      <p className="text-sm font-medium">{resultadoEstoque.resultado.completo?"Solução completa de estoque/compra encontrada":"Nenhuma solução completa dentro do saldo e limite de busca"}</p>
+      <p className="text-xs text-slate-600">{resultadoEstoque.resultado.criterio}</p>
+      {resultadoEstoque.registros_pequenos_ignorados>0&&<p className="text-xs text-amber-800">{resultadoEstoque.registros_pequenos_ignorados} registro(s) sem dimensões suficientes para a folga selecionada.</p>}
+      <div className="flex flex-wrap gap-2">{resultadoEstoque.resultado.cenarios.map((s,i)=><button type="button" key={s.politica} disabled={bloqueado} onClick={()=>setCenario(i)} className={"rounded-lg border p-3 text-left text-sm "+(i===cenario?"border-teal-600 bg-teal-50":"")}>
+        <strong>{s.politica==="compra"?"Somente compra":s.politica==="compacto"?"Arranjo compacto":"Priorizar estoque"}</strong>
+        {i===resultadoEstoque.resultado.melhor_indice&&<span className="block text-teal-800">Melhor cenário encontrado</span>}
+        <p>{s.completo?"Completo":s.faltantes.length+" faltantes"} · {s.quantidade_chapas} chapas</p><p>Compra nova: {m2(s.area_compra_mm2)}</p><p>Estoque: {m2(s.area_estoque_mm2)} · {s.aproveitamento_percentual.toFixed(1)}%</p></button>)}</div>
+      {ce.chapas.length>0&&<>
+        <NestingViewerAdapter key={"estoque-"+cenario} nesting={[]} contornos={doc} isPreviewMode readOnly/>
+        <div className="overflow-x-auto"><table className="text-sm w-full text-left"><thead><tr><th>Chapa</th><th>Origem</th><th>Formato</th><th>Aproveitamento</th></tr></thead><tbody>{ce.chapas.map((ch,i)=><tr key={ch.id} className="border-t"><td className="py-2">{i+1}</td><td>{ch.origem==="compra"?"Compra nova":ch.tipo_registro==="retalho"?"Retalho de estoque":"Chapa inteira de estoque"}</td><td>{ch.dimensao.join(" × ")} mm</td><td>{ch.aproveitamento_percentual.toFixed(1)}%</td></tr>)}</tbody></table></div>
+      </>}
+      {ce.consumo_previsto.length>0&&<div className="rounded-lg bg-slate-50 p-3 text-sm"><strong>Consumo previsto (sem reserva)</strong>{ce.consumo_previsto.map(r=><p key={r.estoque_id}>{r.tipo_registro==="retalho"?"Retalho":"Inteira"} {r.dimensao.join(" × ")} mm: {r.quantidade} de {r.disponivel_na_consulta} un. · registro {r.estoque_id.slice(0,8)}</p>)}</div>}
+      {!ce.completo&&<p className="text-sm text-amber-800">Não posicionadas: {ce.faltantes.length}. Avalie saldo e compra de novos formatos. Não utilizar para produção.</p>}
+      <p className="text-xs text-slate-500">Simulação de área, não preço em R$. O estoque não foi reservado nem baixado; o saldo precisa ser reconferido antes da aprovação. Orçamento misto e liberação para produção aguardam homologação.</p>
+    </div>}
     {resultado&&<div className="space-y-3 border-t pt-3">
       <p className="text-sm font-medium">{resultado.resultado.completo?"Melhor cenário completo encontrado":"Nenhuma solução completa no limite de busca"}</p><p className="text-xs text-slate-500">{resultado.resultado.criterio}</p>
       <div className="flex flex-wrap gap-2">{resultado.resultado.cenarios.map((s,i)=><button type="button" key={i} disabled={bloqueado} onClick={()=>{if(!bloqueado)setCenario(i)}} className={"rounded-lg border p-3 text-left text-sm "+(i===cenario?"border-teal-600 bg-teal-50":"")}><strong>{s.formato.join(" × ")} mm</strong><p>{s.quantidade_chapas} chapas · {s.aproveitamento_percentual.toFixed(1)}%</p><p>{(s.area_comprada_mm2/1e6).toFixed(3)} m² bruta{s.area_cobrada_mm2!=null?` · ${(s.area_cobrada_mm2/1e6).toFixed(3)} m² cobrada`:""} · {s.completo?"Completo":s.faltantes.length+" faltantes"}</p>{i===resultado.resultado.melhor_indice&&s.completo&&<p className="text-teal-800">{s.area_cobrada_mm2!=null?"Menor área cobrada":"Menor área comprada"}</p>}{resultado.resultado.melhor_indice_area_bruta!=null&&i===resultado.resultado.melhor_indice_area_bruta&&i!==resultado.resultado.melhor_indice&&s.completo&&<p className="text-slate-600 text-xs">Menor área bruta</p>}</button>)}</div>
