@@ -132,3 +132,22 @@ async def obter_sugestao_estoque(
             for r in retalhos_validos
         ]
     }
+
+
+def consultar_estoque_arranjo(user_id: str, material: str, tipo_material: str, espessura: float, ids=None):
+    """Somente leitura, correspondência exata de material/liga/espessura e dono.
+    
+    Busca um registro além do limite para detectar excesso, nunca truncar
+    silenciosamente as opções de estoque.
+    """
+    from app.estoque.arranjo import MAX_REGISTROS
+    if not user_id or not str(user_id).strip():
+        raise ValueError('Usuário obrigatório.')
+    client=get_supabase_service_client()
+    query=(client.table('estoque_chapas')
+           .select('id,created_by,material,tipo_material,espessura,largura,comprimento,quantidade,tipo_registro')
+           .eq('created_by',user_id).eq('material',material)
+           .eq('tipo_material',tipo_material).eq('espessura',espessura).gt('quantidade',0))
+    if ids is not None:
+        query=query.in_('id',[str(id_) for id_ in ids])
+    return query.order('id').limit(MAX_REGISTROS+1).execute().data or []

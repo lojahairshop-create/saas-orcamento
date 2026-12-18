@@ -789,6 +789,34 @@ class StrategyBNfp:
         return best
 
 
+def _avaliar_chapa_posicionada(ps, restante, part_polys, w, h, gap):
+    """Uma única avaliação geométrica e conservadora de sobras para todos os fluxos."""
+    from app.calculo.cobranca_inteligente import avaliar_chapa
+    from app.calculo.true_shape.validator import PlacementValidator
+
+    validation = PlacementValidator(w, h, gap).validate(ps, restante)
+    if not validation.geometry_valid or not ps:
+        raise ValueError('Validador rejeitou arranjo')
+    ids = {p.part_id for p in ps}
+    area = sum(p.area for p in restante if p.id in ids)
+    caixas = []
+    for p in ps:
+        g = translate(rotate(part_polys[p.part_id], p.rotation, origin=(0, 0)), p.x, p.y)
+        gx0, gy0, gx1, gy1 = g.bounds
+        gx0, gy0 = max(0.0, gx0), max(0.0, gy0)
+        gx1, gy1 = min(float(w), gx1), min(float(h), gy1)
+        caixas.append(dict(x=gx0, y=gy0, w=gx1-gx0, h=gy1-gy0))
+    analise = avaliar_chapa((w, h), caixas)
+    cobrada = float(analise['area_cobrada_mm2'])
+    return dict(
+        dimensao=[w,h], placements=[p.model_dump() for p in ps], area_liquida_mm2=area,
+        area_credito_retalho_mm2=float(analise['area_credito_mm2']), area_cobrada_mm2=cobrada,
+        retalhos_candidatos=analise['retalhos_candidatos'],
+        aproveitamento_percentual=100*area/(w*h),
+        aproveitamento_efetivo_percentual=100*area/cobrada if cobrada>0 else 0.0,
+    ), ids
+
+
 def otimizar_formatos(parts, formatos, gap=5.0, rotations=None, timeout_budget=10.0):
     """Compara lotes homogêneos em formatos alternativos; não reserva estoque.
     Cada cenário usa exclusivamente um formato. Considera área efetivamente cobrada
@@ -797,9 +825,6 @@ def otimizar_formatos(parts, formatos, gap=5.0, rotations=None, timeout_budget=1
     """
     if not parts or not formatos or not math.isfinite(timeout_budget) or timeout_budget <= 0:
         raise ValueError('Lote ou orçamento de tempo inválido')
-    from app.calculo.cobranca_inteligente import avaliar_chapa
-    from app.calculo.true_shape.validator import PlacementValidator
-
     deadline = time.monotonic() + timeout_budget
     shared_cache = _GeometryCache(gap)
     part_polys = {p.id: Polygon(p.outer, p.holes) for p in parts}
@@ -821,34 +846,8 @@ def otimizar_formatos(parts, formatos, gap=5.0, rotations=None, timeout_budget=1
             ps = strategy.execute(restante, rotations=rotations, timeout_budget=janela)
             if not ps:
                 break
-            validation = PlacementValidator(w, h, gap).validate(ps, restante)
-            if not validation.geometry_valid:
-                raise ValueError('Validador rejeitou arranjo')
-            ids = {p.part_id for p in ps}
-            area = sum(p.area for p in restante if p.id in ids)
-
-            caixas = []
-            for p in ps:
-                g = translate(rotate(part_polys[p.part_id], p.rotation, origin=(0, 0)), p.x, p.y)
-                gx0, gy0, gx1, gy1 = g.bounds
-                gx0, gy0 = max(0.0, gx0), max(0.0, gy0)
-                gx1, gy1 = min(float(w), gx1), min(float(h), gy1)
-                caixas.append(dict(x=gx0, y=gy0, w=gx1 - gx0, h=gy1 - gy0))
-            analise = avaliar_chapa((w, h), caixas)
-            area_cobrada_chapa = float(analise['area_cobrada_mm2'])
-            area_credito_chapa = float(analise['area_credito_mm2'])
-
-            chapas.append(dict(
-                id=f'chapa-{len(chapas) + 1}',
-                dimensao=[w, h],
-                placements=[p.model_dump() for p in ps],
-                area_liquida_mm2=area,
-                area_credito_retalho_mm2=area_credito_chapa,
-                area_cobrada_mm2=area_cobrada_chapa,
-                retalhos_candidatos=analise['retalhos_candidatos'],
-                aproveitamento_percentual=100 * area / (w * h),
-                aproveitamento_efetivo_percentual=100 * area / area_cobrada_chapa if area_cobrada_chapa > 0 else 0.0,
-            ))
+            chapa, ids = _avaliar_chapa_posicionada(ps, restante, part_polys, w, h, gap)
+            chapas.append(dict(id=f'chapa-{len(chapas) + 1}', **chapa))
             restante = [p for p in restante if p.id not in ids]
 
         comprada = len(chapas) * w * h
@@ -902,3 +901,103 @@ def otimizar_formatos(parts, formatos, gap=5.0, rotations=None, timeout_budget=1
         ),
         otimo_global_garantido=False,
     )
+
+
+def otimizar_estoque(parts, candidatos, gap=5.0, rotations=None, timeout_budget=10.0):
+    """True Shape de formatos mistos com quantidades finitas. Somente prévia.
+    
+    Compara políticas dentro do orçamento de tempo; não pressupõe custo zero
+    de retalhos e não declara otimalidade global.
+    """
+    if not parts or not math.isfinite(timeout_budget) or timeout_budget <= 0 or not math.isfinite(gap) or gap<0:
+        raise ValueError('Lote, folga ou orçamento de tempo inválido')
+    if len(candidatos) > 16 or len({c['id'] for c in candidatos}) != len(candidatos):
+        raise ValueError('Candidatos de estoque inválidos')
+    for c in candidatos:
+        if (c['origem'] not in ('estoque','compra') or not 1 <= c['quantidade'] <= 60
+                or not all(math.isfinite(c[k]) and 2*gap < c[k] <= 20000 for k in ('largura','comprimento'))):
+            raise ValueError('Formato ou disponibilidade inválido')
+    cache = _GeometryCache(gap)
+    part_polys = {p.id: Polygon(p.outer,p.holes) for p in parts}
+    if len(part_polys) != len(parts):
+        raise ValueError('Identificadores repetidos')
+    deadline = time.monotonic()+timeout_budget
+    politicas = ['reaproveitamento','compacto']
+    if any(c['origem']=='compra' for c in candidatos):
+        politicas.append('compra')
+    planos=[]
+    area_por_id={p.id:p.area for p in parts}
+
+    for n, politica in enumerate(politicas):
+        fim=time.monotonic()+max(0.,deadline-time.monotonic())/(len(politicas)-n)
+        disponivel={c['id']:c['quantidade'] for c in candidatos}
+        restante=list(parts)
+        chapas=[]
+        # Em cada etapa reavalia a demanda restante para dimensões distintas,
+        # evitando aplicar um layout calculado para outro conjunto de peças.
+        while restante and time.monotonic()<fim:
+            elegiveis=[c for c in candidatos if disponivel[c['id']]>0
+                       and (politica!='compra' or c['origem']=='compra')
+                       and (c['largura']-2*gap)*(c['comprimento']-2*gap)>=min(p.area for p in restante)-1e-6]
+            if not elegiveis:
+                break
+            # Ordenação determinística; a primeira política tenta retalhos primeiro.
+            elegiveis.sort(key=lambda c:(c['origem']!='estoque',c['tipo_registro']!='retalho',
+                                        c['largura']*c['comprimento'],c['id']))
+            formatos=list(dict.fromkeys((c['largura'],c['comprimento']) for c in elegiveis))
+            melhores={}
+            for j,(w,h) in enumerate(formatos):
+                sobra=fim-time.monotonic()
+                if sobra<=0:
+                    break
+                estimativa=max(1,math.ceil(sum(p.area for p in restante)/max(1.,0.65*w*h)))
+                janela=max(.001,sobra/max(1,(len(formatos)-j)*estimativa))
+                ps=StrategyBNfp(w,h,gap,_cache=cache).execute(restante,rotations=rotations,timeout_budget=janela)
+                if not ps:
+                    continue
+                if rotations is not None and any(not any(math.isclose(p.rotation%360,a,abs_tol=1e-6) for a in rotations) for p in ps):
+                    raise ValueError('Arranjo viola rotação permitida')
+                melhores[(w,h)]=_avaliar_chapa_posicionada(ps,restante,part_polys,w,h,gap)
+            opcoes=[]
+            for c in elegiveis:
+                sol=melhores.get((c['largura'],c['comprimento']))
+                if sol is None:
+                    continue
+                chapa,ids=sol
+                area=chapa['area_liquida_mm2']
+                eficiencia=chapa['area_cobrada_mm2']/area
+                if politica=='compacto':
+                    key=(eficiencia,c['origem']=='compra',-len(ids),-area)
+                else:
+                    key=(c['origem']=='compra',-len(ids),-area,eficiencia)
+                key+= (c['tipo_registro']!='retalho',c['largura']*c['comprimento'],c['id'])
+                opcoes.append((key,c,chapa,ids))
+            if not opcoes:
+                break
+            _,c,chapa,ids=min(opcoes,key=lambda o:o[0])
+            disponivel[c['id']]-=1
+            chapas.append(dict(id=f'chapa-{len(chapas)+1}',**chapa,
+                               origem=c['origem'],tipo_registro=c['tipo_registro'],
+                               estoque_id=c['id'] if c['origem']=='estoque' else None))
+            restante=[p for p in restante if p.id not in ids]
+        compra=sum(ch['dimensao'][0]*ch['dimensao'][1] for ch in chapas if ch['origem']=='compra')
+        estoque=sum(ch['dimensao'][0]*ch['dimensao'][1] for ch in chapas if ch['origem']=='estoque')
+        liquida=sum(ch['area_liquida_mm2'] for ch in chapas)
+        consumo=[dict(estoque_id=c['id'],quantidade=c['quantidade']-disponivel[c['id']],
+                      disponivel_na_consulta=c.get('disponibilidade_original',c['quantidade']),tipo_registro=c['tipo_registro'],
+                      dimensao=[c['largura'],c['comprimento']])
+                 for c in candidatos if c['origem']=='estoque' and c['quantidade']>disponivel[c['id']]]
+        planos.append(dict(politica=politica,chapas=chapas,completo=not restante,
+                           faltantes=[p.id for p in restante],quantidade_chapas=len(chapas),
+                           area_compra_mm2=compra,area_estoque_mm2=estoque,area_bruta_total_mm2=compra+estoque,
+                           area_liquida_mm2=liquida,
+                           area_credito_retalho_mm2=sum(ch['area_credito_retalho_mm2'] for ch in chapas),
+                           area_cobrada_mm2=sum(ch['area_cobrada_mm2'] for ch in chapas),
+                           aproveitamento_percentual=100*liquida/(compra+estoque) if compra+estoque else 0.,
+                           consumo_previsto=consumo))
+    def ranking(p):
+        return (not p['completo'],len(p['faltantes']),sum(area_por_id[i] for i in p['faltantes']),
+                p['area_compra_mm2'],p['area_cobrada_mm2'],p['area_bruta_total_mm2'],p['quantidade_chapas'])
+    melhor=min(range(len(planos)),key=lambda i:ranking(planos[i]))
+    return dict(cenarios=planos,melhor_indice=melhor,completo=planos[melhor]['completo'],
+                criterio='Soluções completas primeiro; menor área de compra nova, depois menor área cobrável estimada. Não é avaliação monetária nem garantia de ótimo global.')

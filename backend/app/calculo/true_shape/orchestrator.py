@@ -22,6 +22,7 @@ def _run_strategy_b_worker_pipe(
     result_queue: multiprocessing.Queue,
     rotations=None,
     formatos=None,
+    candidatos_estoque=None,
 ):
     """
     Worker function to be run in a separate process via multiprocessing.Process.
@@ -31,6 +32,10 @@ def _run_strategy_b_worker_pipe(
         parts = [CanonicalPartGeometry(**p) for p in parts_data]
         start = time.time()
         
+        if candidatos_estoque is not None:
+            from app.calculo.true_shape.strategy_b import otimizar_estoque
+            result_queue.put({"multi": otimizar_estoque(parts,candidatos_estoque,clearance,rotations,soft_budget)})
+            return
         if formatos is not None:
             from app.calculo.true_shape.strategy_b import otimizar_formatos
             result_queue.put({"multi": otimizar_formatos(parts,formatos,clearance,rotations,soft_budget)})
@@ -196,10 +201,13 @@ class TrueShapeOrchestrator:
         rotations=None,
         canonical_parts=None,
         formatos=None,
+        candidatos_estoque=None,
     ):
         """
         Executes True Shape Nesting with ProcessPoolExecutor isolation and Hard Timeout.
         """
+        if formatos is not None and candidatos_estoque is not None:
+            raise ValueError("Escolha comparação por formatos ou estoque.")
         start = time.time()
         
         # Flatten pieces by quantity
@@ -240,7 +248,7 @@ class TrueShapeOrchestrator:
                 
                 process = multiprocessing.Process(
                     target=_run_strategy_b_worker_pipe,
-                    args=(parts_data, sheet_w, sheet_h, margem_corte, TRUE_SHAPE_SOFT_BUDGET_SECONDS, q, rotations, formatos)
+                    args=(parts_data, sheet_w, sheet_h, margem_corte, TRUE_SHAPE_SOFT_BUDGET_SECONDS, q, rotations, formatos, candidatos_estoque)
                 )
                 process.start()
                 child_pid = process.pid
@@ -288,7 +296,7 @@ class TrueShapeOrchestrator:
                 
         duration_ms = (time.time() - start) * 1000
         
-        if formatos is not None:
+        if formatos is not None or candidatos_estoque is not None:
             if error_msg or multi_result is None:
                 raise RuntimeError('Não foi possível concluir a comparação geométrica.')
             return multi_result
