@@ -5,6 +5,7 @@ from app.calculo.true_shape.models import CanonicalPartGeometry
 from shapely.geometry import Polygon
 from shapely.ops import polygonize_full
 from shapely.affinity import translate
+from app.engenharia.contorno_cotas import ContornoPorCotas, gerar_contorno_cotas, conferir_aneis_cotas, TOLERANCIA_MM
 
 
 def fechar_contorno(linhas, tolerancia):
@@ -41,6 +42,7 @@ class ContornoInput(BaseModel):
     outer: list[tuple[float,float]] = Field(min_length=3,max_length=3000)
     holes: list[list[tuple[float,float]]] = Field(default_factory=list,max_length=30)
     quantidade: int = Field(default=1,ge=1,le=60)
+    cotas_confirmadas: ContornoPorCotas | None = None
 
 
 def validar_rotacoes(rotacoes):
@@ -48,7 +50,7 @@ def validar_rotacoes(rotacoes):
         raise ValueError('Informe ângulos permitidos de 0 a menos de 360 graus.')
 
 
-def construir_partes(itens, tolerancia):
+def construir_partes(itens, tolerancia, *, gap=None):
     """Mesmo contrato geométrico para arranjo e revisão comercial."""
     if not itens or sum(p.quantidade for p in itens)>60 or len({p.id for p in itens})!=len(itens):
         raise ValueError('Limite de 60 peças e códigos únicos.')
@@ -60,11 +62,22 @@ def construir_partes(itens, tolerancia):
             raise ValueError('Contorno interno inválido.')
         if any(not math.isfinite(v) or abs(v)>1000000 for ring in [p.outer,*p.holes] for xy in ring for v in xy):
             raise ValueError('Coordenadas inválidas.')
-        geom=Polygon(p.outer,p.holes)
+        outer, holes = p.outer, p.holes
+        metadados = {}
+        tol = tolerancia
+        if p.cotas_confirmadas is not None:
+            if gap is not None and gap < 2*TOLERANCIA_MM:
+                raise ValueError('Contornos por cotas exigem folga geométrica de pelo menos 0,10 mm.')
+            esperado = gerar_contorno_cotas(p.cotas_confirmadas)
+            conferir_aneis_cotas(outer, holes, esperado)
+            outer, holes = esperado['outer'], esperado['holes']
+            metadados = {'origem_contorno': esperado['origem'], 'cotas_confirmadas': esperado['cotas_confirmadas']}
+            tol = max(tolerancia, TOLERANCIA_MM)
+        geom=Polygon(outer,holes)
         if geom.is_empty or not geom.is_valid or geom.area<=0:
             raise ValueError('Geometria inválida: '+p.id)
         for i in range(p.quantidade):
-            partes.append(CanonicalPartGeometry(id=f'{p.id}_{i}',outer=p.outer,holes=p.holes,
-                bounds=geom.bounds,area=geom.area,geometry_tolerance=tolerancia,
-                source_metadata={'codigo':p.id,'instancia':i}))
+            partes.append(CanonicalPartGeometry(id=f'{p.id}_{i}',outer=outer,holes=holes,
+                bounds=geom.bounds,area=geom.area,geometry_tolerance=tol,
+                source_metadata={'codigo':p.id,'instancia':i,**metadados}))
     return partes

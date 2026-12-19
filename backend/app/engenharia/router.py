@@ -271,6 +271,7 @@ async def dar_baixa_nesting(
 from pydantic import ConfigDict
 from typing import Tuple
 from app.engenharia.contornos import ContornoInput, construir_partes, validar_rotacoes
+from app.engenharia.contorno_cotas import ContornoPorCotas, gerar_contorno_cotas
 from app.calculo.true_shape.orchestrator import TrueShapeOrchestrator
 
 
@@ -286,6 +287,17 @@ class PreviaContornoInput(BaseModel):
     formatos: Optional[List[Tuple[float,float]]] = Field(default=None,min_length=1,max_length=4)
 
 
+@router.post('/contorno-por-cotas')
+def contorno_por_cotas(payload: ContornoPorCotas, current_user: dict = Depends(get_current_user)):
+    import os
+    if os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true':
+        raise HTTPException(503,'Prévia geométrica indisponível.')
+    try:
+        return gerar_contorno_cotas(payload)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+
+
 @router.post('/nesting-contorno')
 def previa_contorno(payload: PreviaContornoInput,current_user: dict = Depends(get_current_user)):
     import os
@@ -294,7 +306,7 @@ def previa_contorno(payload: PreviaContornoInput,current_user: dict = Depends(ge
         raise HTTPException(503,'Prévia geométrica indisponível.')
     try:
         validar_rotacoes(payload.rotacoes)
-        parts=construir_partes(payload.itens,payload.tolerancia_mm)
+        parts=construir_partes(payload.itens,payload.tolerancia_mm,gap=payload.gap)
     except ValueError as exc:
         raise HTTPException(422,str(exc)) from None
     formatos=payload.formatos or [(payload.chapa_l,payload.chapa_c)]

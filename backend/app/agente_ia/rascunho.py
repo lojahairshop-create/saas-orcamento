@@ -27,6 +27,8 @@ def hash_pedido(pedido):
     for item in dados['simulacao']['itens']:
         if item.get('conferencia_divergencias') is None:
             item.pop('conferencia_divergencias', None)
+        if item.get('cotas_confirmadas') is None:
+            item.pop('cotas_confirmadas', None)
     return hashlib.sha256(json.dumps(dados,sort_keys=True,ensure_ascii=False,allow_nan=False).encode()).hexdigest()
 
 def montar(pedido,catalogo,engine, *, resolver_planificacao=None):

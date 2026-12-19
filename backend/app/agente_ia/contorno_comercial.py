@@ -11,6 +11,7 @@ from shapely.affinity import rotate, translate
 from app.agente_ia.catalogo import Estrito, DadosComerciaisPeca, DadosSimulacao, numero, preparar, unico
 from app.agente_ia.regras import material_norm
 from app.engenharia.contornos import ContornoInput, construir_partes, validar_rotacoes
+from app.engenharia.contorno_cotas import ContornoPorCotas
 from app.calculo.true_shape.models import Placement
 from app.calculo.true_shape.validator import PlacementValidator
 from app.calculo.engine import CalculoEngine, calcular_custo_mp
@@ -23,6 +24,7 @@ class PecaContorno(DadosComerciaisPeca):
     outer: list[list[float]] = Field(min_length=3, max_length=3000)
     holes: list[list[list[float]]] = Field(default_factory=list, max_length=30)
     contorno_conferido: Literal[True]
+    cotas_confirmadas: ContornoPorCotas | None = None
 
 
 class Posicao(Estrito):
@@ -62,8 +64,12 @@ def _contorno_para_svg(outer, holes) -> str:
 
 
 def _fingerprint_contorno(pedido, bins, resultado, fontes, consumo_estoque) -> str:
+    dados = pedido.model_dump(mode='json')
+    for item in dados['itens']:
+        if item.get('cotas_confirmadas') is None:
+            item.pop('cotas_confirmadas', None)
     payload = {
-        'pedido': pedido.model_dump(mode='json'),
+        'pedido': dados,
         'bins': bins,
         'consumo_estoque_previsto': consumo_estoque,
         'fontes': fontes,
@@ -213,10 +219,12 @@ def simular_contorno_com_contexto(pedido, catalogo, *, estoque_rows=None, user_i
     )
 
     partes = construir_partes(
-        [ContornoInput(id=p.codigo, outer=p.outer, holes=p.holes, quantidade=p.quantidade) for p in pedido.itens],
-        .05,
+        [ContornoInput(id=p.codigo, outer=p.outer, holes=p.holes, quantidade=p.quantidade,
+                      cotas_confirmadas=p.cotas_confirmadas) for p in pedido.itens],
+        .05, gap=pedido.gap,
     )
-    geometrias = {p.codigo: Polygon(p.outer, p.holes) for p in pedido.itens}
+    canonicas = {p.source_metadata["codigo"]: p for p in partes}
+    geometrias = {codigo: Polygon(p.outer, p.holes) for codigo, p in canonicas.items()}
     engine = CalculoEngine()
     chapa_ref = (chapas_resolvidas[0]['w'], chapas_resolvidas[0]['h'])
     items, cfg, fontes = preparar(pedido, catalogo, engine, geometrias=geometrias, chapa_referencia=chapa_ref)
@@ -340,12 +348,17 @@ def simular_contorno_com_contexto(pedido, catalogo, *, estoque_rows=None, user_i
     for i, it in enumerate(items):
         p_in = pedido.itens[i]
         it['custo_mp_override'] = rateios[i]
-        it['vetor_svg'] = _contorno_para_svg(p_in.outer, p_in.holes)
+        canonica = canonicas[p_in.codigo]
+        outer, holes = canonica.outer, canonica.holes
+        it['vetor_svg'] = _contorno_para_svg(outer, holes)
         it['source_metadata'] = {
             **(it.get('source_metadata') or {}),
             'geometria': 'contorno_real',
-            'outer': p_in.outer,
-            'holes': p_in.holes,
+            'outer': [list(pt) for pt in outer],
+            'holes': [[list(pt) for pt in ring] for ring in holes],
+            **({'origem_contorno': 'cotas_confirmadas',
+                'cotas_confirmadas': p_in.cotas_confirmadas.model_dump(mode='json'),
+                'tolerancia_contorno_mm': .05} if p_in.cotas_confirmadas else {}),
             'area_liquida_mm2': it['area_liquida_mm2'],
             'densidade_contorno': it['densidade_contorno'],
             'perimetro_mm': it['perimetro'],

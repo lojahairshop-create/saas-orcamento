@@ -159,7 +159,7 @@ def valorar_cenarios(resultado, reposicao):
 def simular_arranjo_estoque(pedido, rows, user_id, cadastro=None):
     reposicao = conferir_reposicao(pedido, cadastro) if pedido.material_id else None
     validar_rotacoes(pedido.rotacoes)
-    parts=construir_partes(pedido.itens,pedido.tolerancia_mm)
+    parts=construir_partes(pedido.itens,pedido.tolerancia_mm,gap=pedido.gap)
     candidatos,pequenos=preparar_candidatos(pedido,rows,user_id)
     # Mesmo worker isolado, limite de tempo e semáforo do True Shape existente.
     dimensao=(candidatos[0]['largura'],candidatos[0]['comprimento']) if candidatos else (1.,1.)

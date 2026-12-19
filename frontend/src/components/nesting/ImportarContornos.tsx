@@ -2,6 +2,8 @@
 import {useEffect,useState,useRef,useMemo,type PointerEvent} from "react";
 import {api} from "@/lib/api";
 import NestingViewerAdapter from "./NestingViewerAdapter";
+import ContornoPorCotas from "./ContornoPorCotas";
+import type {ContornoCotasPayload,ContornoCotasResultado} from "@/utils/contornoCotas";
 import SimulacaoAgente,{type ItemSimulacaoAgente,type ArranjoComercial} from "@/components/orcamento/SimulacaoAgente";
 import {
   converterChapasEstoqueComercial,
@@ -13,7 +15,7 @@ import type {Material} from "@/types";
 import type {CanonicalNestingDocument} from "@/types/nestingCanonical";
 
 type XY=[number,number];
-type Contorno={filename:string;outer:XY[];holes:XY[][];largura:number;comprimento:number;area_liquida_mm2:number;tolerancia_mm:number;origem?:string;pagina?:number;divergencia_cotas_mm?:number;perimetro?:number;num_entradas?:number};
+type Contorno={filename:string;outer:XY[];holes:XY[][];largura:number;comprimento:number;area_liquida_mm2:number;tolerancia_mm:number;origem?:string;pagina?:number;divergencia_cotas_mm?:number;perimetro?:number;num_entradas?:number;cotas_confirmadas?:ContornoCotasPayload};
 type Linha=Contorno&{id:string;quantidade:number};
 type Geometria={id:string;outer:XY[];holes:XY[][];bounds:[number,number,number,number];source_metadata:{codigo:string}};
 type Pos={part_id:string;x:number;y:number;rotation:number;mirror_x?:boolean;mirror_y?:boolean};
@@ -69,6 +71,10 @@ export default function ImportarContornos(){
   const lock=useRef(false);
   useEffect(()=>{let ativo=true;api.getMedidasChapas().then(r=>{if(ativo)setFormatos(r.map(f=>({id:String(f.id),largura:Number(f.largura),comprimento:Number(f.comprimento)})))}).catch(()=>{if(ativo)setErro("Não foi possível carregar os formatos cadastrados.")});return()=>{ativo=false}},[]);
   function invalidar(){setResultado(null);setResultadoEstoque(null)}
+  function adicionarContorno(c:Contorno){
+    setLinhas(a=>a.length>=20?a:[...a,{...c,id:gerarCodigoPeca(c.filename,a.map(x=>x.id)),quantidade:1}]);
+    setHomogeneo(false);invalidar();
+  }
   useEffect(()=>{
     if(!modoEstoque)return;
     let ativo=true;
@@ -116,7 +122,7 @@ export default function ImportarContornos(){
     try{
       const fsSelecionados=formatos.filter(f=>selecionados.includes(f.id));
       const fs=fsSelecionados.map(f=>[f.largura,f.comprimento]);
-      const comum={itens:linhas.map(l=>({id:l.id,outer:l.outer,holes:l.holes,quantidade:l.quantidade})),
+      const comum={itens:linhas.map(l=>({id:l.id,outer:l.outer,holes:l.holes,quantidade:l.quantidade,...(l.cotas_confirmadas?{cotas_confirmadas:l.cotas_confirmadas}:{})})),
         gap:Number(gap)+.1,tolerancia_mm:.05,rotacoes:rotacao==="livre"?null:rotacao==="180"?[0,180]:[0]};
       if(modoEstoque&&grupoSelecionado){
         const formatosUnicos=Array.from(new Map(fsSelecionados.map(f=>[`${f.largura}x${f.comprimento}`,f])).values());
@@ -183,12 +189,13 @@ export default function ImportarContornos(){
     return {id:p.part_id,name:nome,x:p.x,y:p.y,rotation:p.rotation,width:g.bounds[2]-g.bounds[0],height:g.bounds[3]-g.bounds[1],polygon:{points:g.outer.flat(),holes:g.holes.map(h=>h.flat()),closed:true}};
   })}))};
   return <section className="rounded-xl border bg-white p-4 space-y-4">
-    <header><h2 className="font-semibold text-slate-900">Arranjo por contorno real</h2><p className="text-xs text-slate-500">Prévia de homologação · DXF ou PDF vetorial planificado · contornos fechados · sem baixa de estoque.</p></header>
+    <header><h2 className="font-semibold text-slate-900">Arranjo por contorno real</h2><p className="text-xs text-slate-500">Prévia de homologação · DXF, PDF vetorial ou cotas planificadas confirmadas · contornos fechados · sem baixa de estoque.</p></header>
     <fieldset disabled={bloqueado} className="space-y-3">
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mm} onChange={e=>setMm(e.target.checked)}/>Confirmo milímetros quando o DXF não informa unidade.</label>
       <label className="block rounded-lg border border-dashed p-3 text-sm">Adicionar desenhos DXF<input type="file" accept=".dxf" multiple className="block mt-2 max-w-full" onChange={e=>{const fs=Array.from(e.target.files||[]);e.target.value="";importar(fs)}}/></label>
-      <ImportarPdf onBusy={v=>{lock.current=v;setBusy(v)}} onAdicionar={c=>{setLinhas(a=>[...a,{...c,id:gerarCodigoPeca(c.filename,a.map(x=>x.id)),quantidade:1}]);setHomogeneo(false);invalidar()}} limite={linhas.length>=20}/>
-      {linhas.map(l=><div key={l.id} className="flex flex-wrap gap-3 items-center border-b pb-2 text-sm"><div className="flex-1 min-w-40"><strong>{l.filename}</strong><p className="text-xs text-slate-500">{l.largura.toFixed(2)} × {l.comprimento.toFixed(2)} mm · {l.holes.length} recortes internos</p>{l.origem==="pdf_vetorial_calibrado"&&<p className="text-xs text-teal-800">PDF calibrado · divergência das cotas {l.divergencia_cotas_mm?.toFixed(3)} mm · perímetro {l.perimetro?.toFixed(2)} mm</p>}</div><label className="text-xs">Qtd.<input type="number" min="1" max="60" step="1" value={l.quantidade||""} className="block border rounded p-1 w-20" onChange={e=>{setLinhas(a=>a.map(i=>i.id===l.id?{...i,quantidade:Number(e.target.value)}:i));invalidar()}}/></label><button type="button" className="text-xs text-red-700" onClick={()=>{setLinhas(a=>a.filter(i=>i.id!==l.id));invalidar()}}>Remover</button></div>)}
+      <ImportarPdf onBusy={v=>{lock.current=v;setBusy(v)}} onAdicionar={adicionarContorno} limite={linhas.length>=20}/>
+      <ContornoPorCotas onBusy={v=>{lock.current=v;setBusy(v)}} onAdicionar={adicionarContorno} onGerar={c=>request<ContornoCotasResultado>("contorno-por-cotas",JSON.stringify(c))} limite={linhas.length>=20}/>
+      {linhas.map(l=><div key={l.id} className="flex flex-wrap gap-3 items-center border-b pb-2 text-sm"><div className="flex-1 min-w-40"><strong>{l.filename}</strong><p className="text-xs text-slate-500">{l.largura.toFixed(2)} × {l.comprimento.toFixed(2)} mm · {l.holes.length} recortes internos</p>{l.cotas_confirmadas&&<p className="text-xs text-teal-800">Cotas confirmadas · {l.cotas_confirmadas.evidencia}</p>}{l.origem==="pdf_vetorial_calibrado"&&<p className="text-xs text-teal-800">PDF calibrado · divergência das cotas {l.divergencia_cotas_mm?.toFixed(3)} mm · perímetro {l.perimetro?.toFixed(2)} mm</p>}</div><label className="text-xs">Qtd.<input type="number" min="1" max="60" step="1" value={l.quantidade||""} className="block border rounded p-1 w-20" onChange={e=>{setLinhas(a=>a.map(i=>i.id===l.id?{...i,quantidade:Number(e.target.value)}:i));invalidar()}}/></label><button type="button" className="text-xs text-red-700" onClick={()=>{setLinhas(a=>a.filter(i=>i.id!==l.id));invalidar()}}>Remover</button></div>)}
       <p className="text-xs text-slate-500">{qtd} peças · {vertices} vértices expandidos (limites: 60 e 3.000).</p>
       {estoqueHabilitado&&<div className="rounded-lg border p-3 space-y-3">
         <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={modoEstoque} onChange={e=>{setModoEstoque(e.target.checked);setGrupo("");setMaterialReposicao("");setIdsEstoque([]);setEstoque([]);setHomogeneo(false);invalidar()}}/>Usar estoque de chapas e retalhos</label>

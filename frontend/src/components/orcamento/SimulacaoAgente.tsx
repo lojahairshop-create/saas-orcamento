@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useState,useRef} from "react";
+import type {ContornoCotasPayload} from "@/utils/contornoCotas";
 import type {PesosConferidos,PlanificacaoResultado,RevisaoPlanificacaoComercialPayload} from "@/types";
 import {cortePlanificadoConfirmado, type ConferenciaDivergencias} from "@/utils/planificacaoAgente";
 import {
@@ -21,7 +22,7 @@ type Linha={quantidade:number;material_id:string;chapa_id:string;perimetro:strin
 export type CenarioEconomicoInput={indice:number;cenario_id?:string;nome?:string;politica?:string;chapa_id:string|null;formato:[number,number];chapas:ChapaComercialPayload[]};
 type CenarioEconomicoResultado={cenario_id?:string;chapa_id:string;nome?:string|null;politica?:string|null;formato:[number,number];formatos_utilizados?:[number,number][];completo:boolean;quantidade_chapas:number;chapas_estoque_inteiras?:number;chapas_estoque_retalhos?:number;chapas_compra_nova?:number;chapas_cliente?:number;area_comprada_mm2:number;area_bruta_total_mm2?:number;area_estoque_mm2?:number;area_compra_nova_mm2?:number;area_credito_retalho_mm2:number;area_cobrada_mm2:number;aproveitamento_liquido_percentual:number;retalhos_aproveitaveis_count:number;custo_aquisicao_mp:number;custo_mp_estoque_reposicao?:number;custo_mp_compra_nova?:number;desembolso_compra_bruto?:number;custo_fabricacao?:number;total_nf:number;melhor_economico:boolean;melhor_area_bruta:boolean;melhor_aproveitamento?:boolean;diferenca_vs_melhor_nf:number};
 type ComparacaoEconomica={melhor_indice_economico:number;melhor_indice_area_bruta:number;melhor_indice_aproveitamento?:number;divergencia_menor_area_bruta:boolean;divergencia_maior_aproveitamento?:boolean;economia_vs_menor_area_bruta_nf:number;economia_vs_menor_area_bruta_mp:number;economia_vs_maior_aproveitamento_nf?:number;economia_vs_maior_aproveitamento_mp?:number;cenarios:CenarioEconomicoResultado[];criterio:string;reserva_realizada?:boolean;otimo_global_garantido?:boolean};
-export type ArranjoComercial={indice:number;completo:boolean;chapa_id:string|null;formato:[number,number];gap:number;rotacoes:number[]|null;modoEstoque?:boolean;politica?:string;nomeCenario?:string;materialIdTravado?:string;espessuraTravada?:number;itens:{id:string;outer:[number,number][];holes:[number,number][][];area_liquida_mm2:number;perimetro?:number;num_entradas?:number}[];chapas:ChapaComercialPayload[]};
+export type ArranjoComercial={indice:number;completo:boolean;chapa_id:string|null;formato:[number,number];gap:number;rotacoes:number[]|null;modoEstoque?:boolean;politica?:string;nomeCenario?:string;materialIdTravado?:string;espessuraTravada?:number;itens:{id:string;outer:[number,number][];holes:[number,number][][];area_liquida_mm2:number;perimetro?:number;num_entradas?:number;cotas_confirmadas?:ContornoCotasPayload}[];chapas:ChapaComercialPayload[]};
 type Resultado={completo:boolean;liberado_para_rascunho?:boolean;reserva_realizada?:boolean;estoque_revalidado?:boolean;total_peso?:number;total_peso_fisico_kg?:number;total_peso_cobrado_kg?:number;custo_mp_estoque_reposicao?:number;custo_mp_chapa_estoque_reposicao?:number;custo_mp_retalho_reposicao?:number;custo_mp_compra_nova?:number;desembolso_compra_bruto?:number;consumo_estoque_previsto?:{estoque_id:string;tipo_registro:string;dimensao:[number,number];quantidade:number;disponivel_na_consulta:number}[];items_calculados?:{pesos?:PesosConferidos;peso_total:number;custo_mp:number;total_fabricacao:number;tempo_corte_laser:number;total_nf:number}[];fingerprint?:string;total_custo_mp?:number;total_fabricacao?:number;total_preco?:number;total_tributos?:number;total_comissao?:number;total_nf?:number;bins_utilizados?:{origem?:string;tipo_registro?:string;dimensao?:[number,number];analise_cobranca?:{decisao:string;percentual_cobrado:number;custo_mp_chapa:number;motivo:string}}[]};
 const base=process.env.NEXT_PUBLIC_API_URL||"http://localhost:8000";
 const norm=(s:string)=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toUpperCase();
@@ -127,7 +128,7 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
         const g=arranjo.itens.find(p=>p.id===i.codigo)!;
         return {...basePeca,material_desenho:materialSelecionado!.nome+" "+materialSelecionado!.tipo,
           material_id:String(materialSelecionado!.id),chapa_id:arranjo.modoEstoque?(arranjo.chapa_id||null):arranjo.chapa_id,espessura:Number(espessuraLote),
-          material_cliente:usaEstoqueNoArranjo?false:clienteLote,contorno_conferido:true,outer:g.outer,holes:g.holes};
+          material_cliente:usaEstoqueNoArranjo?false:clienteLote,contorno_conferido:true,outer:g.outer,holes:g.holes,...(g.cotas_confirmadas?{cotas_confirmadas:g.cotas_confirmadas}:{})};
       }
       return {...basePeca,material_desenho:d.material,material_id:l.material_id,chapa_id:l.chapa_id,
         espessura:d.espessura_mm,largura:i.blank?.largura_mm,comprimento:i.blank?.comprimento_mm,
