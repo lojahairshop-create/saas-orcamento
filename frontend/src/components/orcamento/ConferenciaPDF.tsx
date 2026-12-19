@@ -1,5 +1,7 @@
 "use client";
 
+import LeituraRegiaoPDF from "./LeituraRegiaoPDF";
+
 type Pagina = {
   pagina: number;
   tipo: "vetorial" | "raster" | "misto" | "texto" | "vazio" | "ilegivel" | "indefinido";
@@ -11,7 +13,7 @@ type Pagina = {
 };
 export type ConferenciaPDFResultado = {
   idioma_ocr: string | null;
-  arquivos: { arquivo_id: string; nome: string; total_paginas: number | null; paginas: Pagina[]; pendencias: string[] }[];
+  arquivos: { arquivo_id: string; nome: string; sha256?: string; total_paginas: number | null; paginas: Pagina[]; pendencias: string[] }[];
 };
 const tipos = {vetorial:"Contém traços vetoriais", raster:"Contém imagem raster", misto:"Imagem e traços vetoriais", texto:"Somente texto identificado", vazio:"Sem conteúdo identificado", ilegivel:"Página ilegível", indefinido:"Não classificada"};
 const statusOCR: Record<string,string> = {
@@ -23,7 +25,7 @@ const statusOCR: Record<string,string> = {
   ocr_desativado:"OCR não solicitado",
   pagina_ilegivel:"Não foi possível ler a página",
 };
-export default function ConferenciaPDF({resultado}: {resultado: ConferenciaPDFResultado}) {
+export default function ConferenciaPDF({resultado,arquivos,disabled}: {resultado: ConferenciaPDFResultado;arquivos:File[];disabled?:boolean}) {
   return <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
     <h2 className="font-semibold">Conferência local dos PDFs</h2>
     <p className="text-xs text-slate-600">Leitura realizada no servidor do MetalCut, sem envio à OpenAI. O texto abaixo é uma referência, não uma planificação. {resultado.idioma_ocr ? "Idioma OCR: "+resultado.idioma_ocr+"." : "OCR não disponível ou não solicitado."}</p>
@@ -31,7 +33,7 @@ export default function ConferenciaPDF({resultado}: {resultado: ConferenciaPDFRe
       <a href="#planificacao-direta" className="text-teal-800 underline">Conferir desenvolvimento por cotas</a>
       <a href="/arranjo-chapas" className="text-teal-800 underline">Importar contorno vetorial no arranjo</a>
     </div>
-    {resultado.arquivos.map(a=><div key={a.arquivo_id} className="border-t pt-3 space-y-2">
+    {resultado.arquivos.map((a,i)=><div key={a.arquivo_id} className="border-t pt-3 space-y-2">
       <h3 className="text-sm font-medium break-words">{a.nome} · {a.paginas.length}/{a.total_paginas ?? "?"} páginas examinadas</h3>
       {a.pendencias.map((p,k)=><p key={k} className="text-xs text-amber-800">{p}</p>)}
       {a.paginas.map(p=><details className="rounded-lg border p-2 text-sm" key={p.pagina}>
@@ -43,6 +45,8 @@ export default function ConferenciaPDF({resultado}: {resultado: ConferenciaPDFRe
           {p.texto_pdf&&<><strong>Texto do PDF</strong><pre className="whitespace-pre-wrap break-words rounded bg-slate-50 p-2 max-h-64 overflow-auto">{p.texto_pdf}</pre>{p.texto_pdf_limitado&&<p>Exibição limitada a 4.000 caracteres; consulte o PDF integral.</p>}</>}
           {p.texto_ocr&&<><strong>Texto reconhecido da imagem (OCR)</strong><pre className="whitespace-pre-wrap break-words rounded bg-slate-50 p-2 max-h-64 overflow-auto">{p.texto_ocr}</pre>{p.texto_ocr_limitado&&<p>Exibição limitada a 4.000 caracteres; consulte o PDF integral.</p>}</>}
           {!p.texto_pdf&&!p.texto_ocr&&<p>Nenhum texto disponível para conferência.</p>}
+          {a.sha256&&arquivos[i]&&p.tipo!=="ilegivel"&&<LeituraRegiaoPDF key={a.sha256+":"+p.pagina} arquivo={arquivos[i]} sha256={a.sha256} pagina={p.pagina} disabled={disabled}/>}
+
         </div>
       </details>)}
     </div>)}

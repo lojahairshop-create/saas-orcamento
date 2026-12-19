@@ -38,6 +38,10 @@ def _pagina(dados, numero):
                 raise ValueError("Dimensões de página inválidas.")
             # Layouts rotacionados/cropbox deslocado exigem reexportação; evita
             # divergência entre a imagem de seleção e as coordenadas de vetores.
+            if p.rotation != 0 and p.images and not any(
+                o.get("stroke") and o.get("path") for o in p.lines + p.rects + p.curves
+            ):
+                raise ValueError("PDF em imagem, sem traços vetoriais de corte. Use a conferência de PDF no agente ou solicite DXF/PDF vetorial.")
             if p.rotation != 0 or tuple(p.bbox) != tuple(p.cropbox) or tuple(p.bbox[:2]) != (0,0):
                 raise ValueError("Reexporte a página sem rotação, recorte ou origem deslocada.")
             yield p, len(doc.pages)

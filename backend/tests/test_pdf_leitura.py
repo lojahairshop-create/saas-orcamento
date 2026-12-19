@@ -118,3 +118,101 @@ def test_leitura_sem_chave_sem_consentimento_e_autenticada(monkeypatch):
         assert r.status_code==400
         monkeypatch.setenv("AGENTE_IA_HABILITADO","false")
         assert client.post("/conferir-pdfs",data=data,files=files).status_code==503
+
+
+def _scan_rotacionado(com_tracos=False):
+    """Imagem com marcador visual e ponto vetorial só preenchido, como exportações CAD."""
+    imagem=Image.new("RGB",(840,595),"white")
+    desenho=ImageDraw.Draw(imagem)
+    desenho.rectangle((0,0,419,297),fill=(220,30,20))
+    desenho.rectangle((420,298,839,594),fill=(20,60,220))
+    buf=io.BytesIO()
+    c=Canvas(buf,pagesize=(595,840))
+    c.setPageRotation(90)
+    c.drawImage(ImageReader(imagem),0,0,840,595)
+    c.setFillColorRGB(0,0,0)
+    c.rect(5,5,.12,.12,stroke=0,fill=1)
+    if com_tracos:
+        c.line(10,10,100,100)
+    c.showPage();c.save()
+    return buf.getvalue()
+
+
+def test_scan_rotacionado_com_marca_preenchida_nao_e_misto():
+    dados=_scan_rotacionado()
+    r=pdf_leitura.conferir_pdfs_locais([("A1","scan.pdf",dados)],usar_ocr=False)
+    p=r["arquivos"][0]["paginas"][0]
+    assert p["tipo"]=="raster" and p["rotacao_pagina"]==90
+    with pytest.raises(ValueError,match="sem traços vetoriais"):
+        previa_pdf(dados,1)
+    misto=pdf_leitura.conferir_pdfs_locais([("A1","misto.pdf",_scan_rotacionado(True))],usar_ocr=False)
+    assert misto["arquivos"][0]["paginas"][0]["tipo"]=="misto"
+
+
+def test_regiao_rotacionada_corresponde_a_previa(monkeypatch):
+    import base64,hashlib
+    dados=_scan_rotacionado()
+    sha=hashlib.sha256(dados).hexdigest()
+    monkeypatch.setattr(pdf_leitura,"_idiomas_ocr",lambda:(None,None))
+    previa=pdf_leitura.conferir_pdf_regiao(dados,sha,1)
+    a=Image.open(io.BytesIO(base64.b64decode(previa["imagem_png"]))).convert("RGB")
+    assert previa["regiao"] is None and "texto_ocr" not in previa
+    for x,y in [(0.2,0.2),(.8,.8),(.2,.8),(.8,.2)]:
+        reg=[x-.05,y-.05,x+.05,y+.05]
+        rec=pdf_leitura.conferir_pdf_regiao(dados,sha,1,reg)
+        b=Image.open(io.BytesIO(base64.b64decode(rec["imagem_png"]))).convert("RGB")
+        cor_a=a.getpixel((int(x*a.width),int(y*a.height)))
+        cor_b=b.getpixel((b.width//2,b.height//2))
+        assert max(abs(c-d) for c,d in zip(cor_a,cor_b))<12
+        assert rec["status_ocr"]=="ocr_indisponivel" and rec["regiao"]==reg
+        assert rec["somente_conferencia"] and not rec["liberado_para_fabricacao"]
+
+
+@pytest.mark.parametrize("regiao", [[.9,.1,.1,.9],[0,0,.001,1],[0,True,1,1],[0,0,1.1,1],[0,0,float("nan"),1],{"x":1},[0,1,2]])
+def test_regiao_invalida_rejeitada(regiao):
+    import hashlib
+    dados=gerar_pdf("plana")
+    with pytest.raises(ValueError,match="região|Região"):
+        pdf_leitura.conferir_pdf_regiao(dados,hashlib.sha256(dados).hexdigest(),1,regiao)
+
+
+def test_regiao_ocr_sem_provedor_valida_arquivo_e_modo(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.agente_ia import router as modulo
+    import hashlib,json
+    dados=gerar_pdf("scan")
+    sha=hashlib.sha256(dados).hexdigest()
+    monkeypatch.setenv("AGENTE_IA_HABILITADO","true")
+    monkeypatch.delenv("OPENAI_API_KEY",raising=False)
+    monkeypatch.setattr(pdf_leitura,"_idiomas_ocr",lambda:("teste","eng"))
+    chamadas=[]
+    def ocr(binario,idioma,img,psm):
+        chamadas.append(psm)
+        return "ocr","CODIGO TESTE"
+    monkeypatch.setattr(pdf_leitura,"_ocr",ocr)
+    app=FastAPI();app.include_router(modulo.router)
+    files={"arquivo":("scan.pdf",dados,"application/pdf")}
+    form=dict(sha256=sha,pagina="1",regiao=json.dumps([.01,.01,.9,.4]),modo="codigo")
+    with TestClient(app) as client:
+        assert client.post("/conferir-pdf-regiao",data=form,files=files).status_code in (401,403)
+        app.dependency_overrides[modulo.get_current_user]=lambda:{"id":"teste"}
+        r=client.post("/conferir-pdf-regiao",data=form,files=files)
+        assert r.status_code==200,r.text
+        assert chamadas==[8] and r.json()["texto_ocr"]=="CODIGO TESTE"
+        assert r.json()["sha256"]==sha and not r.json()["liberado_para_orcamento"]
+        assert client.post("/conferir-pdf-regiao",data={**form,"sha256":"0"*64},files=files).status_code==422
+        assert client.post("/conferir-pdf-regiao",data={**form,"pagina":"2"},files=files).status_code==422
+        assert client.post("/conferir-pdf-regiao",data={**form,"regiao":"[]"},files=files).status_code==422
+        monkeypatch.setenv("AGENTE_IA_HABILITADO","false")
+        assert client.post("/conferir-pdf-regiao",data=form,files=files).status_code==503
+
+
+@pytest.mark.skipif(not shutil.which("tesseract"), reason="OCR opcional não instalado")
+def test_ocr_real_regiao_de_scan():
+    import hashlib
+    if not pdf_leitura._idiomas_ocr()[0]:
+        pytest.skip("Idioma OCR indisponível")
+    dados=gerar_pdf("scan")
+    r=pdf_leitura.conferir_pdf_regiao(dados,hashlib.sha256(dados).hexdigest(),1,[.02,.03,.90,.10],modo="linha")
+    assert r["status_ocr"]=="ocr" and "INOX 304" in r["texto_ocr"].upper(),r.get("texto_ocr")

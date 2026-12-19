@@ -49,6 +49,30 @@ async def conferir_pdfs(arquivos: list[UploadFile] = File(...), usar_ocr: bool =
         for arq in arquivos: await arq.close()
 
 
+@router.post('/conferir-pdf-regiao')
+async def conferir_regiao(arquivo: UploadFile = File(...), sha256: str = Form(..., pattern=r"^[a-f0-9]{64}$"),
+                           pagina: int = Form(...), regiao: str | None = Form(None),
+                           modo: str = Form("texto"), user: dict = Depends(get_current_user)):
+    """Prévia visual e OCR ampliado; nenhum envio ao provedor externo."""
+    try:
+        if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
+            raise HTTPException(503, 'Agente IA desabilitado.')
+        documentos = await _ler_pdfs([arquivo])
+        from app.engenharia.pdf_leitura import conferir_pdf_regiao
+        try:
+            if regiao is not None and len(regiao) > 200:
+                raise ValueError("Região inválida.")
+            coords = json.loads(regiao) if regiao is not None else None
+            if regiao is not None and coords is None:
+                raise ValueError("Região inválida.")
+            return await run_in_threadpool(lambda: conferir_pdf_regiao(
+                documentos[0][2], sha256, pagina, coords, modo=modo))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+    finally:
+        await arquivo.close()
+
+
 @router.post('/analisar')
 async def analisar(solicitacao: str = Form(""), autorizacao: bool = Form(False),
                    arquivos: list[UploadFile] = File(...), user: dict = Depends(get_current_user)):

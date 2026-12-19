@@ -355,7 +355,7 @@ export default function AgenteIA() {
           )}
         </section>
 
-        {conferenciaPDF && <ConferenciaPDF resultado={conferenciaPDF} />}
+        {conferenciaPDF && <ConferenciaPDF resultado={conferenciaPDF} arquivos={arquivos} disabled={busy || bloqueioComercial} />}
 
         {resultado && (
           <section className="space-y-3">
