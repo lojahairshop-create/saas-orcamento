@@ -202,6 +202,9 @@ def check_local_docker(docker: str, work: Path, env: dict) -> None:
         raise RuntimeError("A rede local não está restrita a 127.0.0.1.")
 
 
+ALLOWED_SUPABASE_PORTS = {"55321", "55322", "55323", "55324"}
+
+
 def verify_bindings(docker: str, work: Path, env: dict) -> None:
     network = json.loads(run([docker, "network", "inspect", NETWORK], work, env, True))[0]
     ids = list(network.get("Containers", {}))
@@ -211,11 +214,32 @@ def verify_bindings(docker: str, work: Path, env: dict) -> None:
     names = {c["Name"].lstrip("/") for c in containers}
     if not {f"supabase_kong_{PROJECT}", f"supabase_db_{PROJECT}"} <= names:
         raise RuntimeError("Os contêineres locais esperados não foram encontrados.")
+    warned_windows_wildcard = False
     for container in containers:
-        for bindings in (container["NetworkSettings"].get("Ports") or {}).values():
+        configured = (container.get("HostConfig") or {}).get("PortBindings") or {}
+        for port_key, bindings in (container["NetworkSettings"].get("Ports") or {}).items():
+            req_bindings = configured.get(port_key) or []
+            implicit_host_ip = bool(req_bindings) and all(not (rb.get("HostIp") or "") for rb in req_bindings)
             for binding in bindings or []:
-                if binding["HostIp"] not in {"127.0.0.1", "::1"}:
-                    raise RuntimeError("Contêiner com porta publicada fora de localhost. Bloqueado.")
+                host_ip = binding["HostIp"]
+                if host_ip in {"127.0.0.1", "::1"}:
+                    continue
+                if (
+                    os.name == "nt"
+                    and host_ip in {"0.0.0.0", "::"}
+                    and str(binding.get("HostPort") or "") in ALLOWED_SUPABASE_PORTS
+                    and implicit_host_ip
+                ):
+                    if not warned_windows_wildcard:
+                        print(
+                            "Aviso: Docker Desktop no Windows publicou portas locais do Supabase em 0.0.0.0/:: "
+                            "apesar da rede loopback; utilize em rede confiavel com o Firewall do Windows ativo.",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        warned_windows_wildcard = True
+                    continue
+                raise RuntimeError("Contêiner com porta publicada fora de localhost. Bloqueado.")
 
 
 def parse_status(status: str) -> tuple[str, str]:

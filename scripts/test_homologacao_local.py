@@ -116,6 +116,32 @@ class HomologacaoLocalTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "fora de localhost"):
                 h.verify_bindings("docker", Path("."), {})
 
+    def test_docker_desktop_windows_wildcard_fallback(self):
+        network = json.dumps([{"Containers": {"one": {}, "two": {}}}])
+        kong = {
+            "Name": "/supabase_kong_" + h.PROJECT,
+            "HostConfig": {"PortBindings": {"8000/tcp": [{"HostIp": "", "HostPort": "55321"}]}},
+            "NetworkSettings": {"Ports": {"8000/tcp": [
+                {"HostIp": "0.0.0.0", "HostPort": "55321"},
+                {"HostIp": "::", "HostPort": "55321"},
+            ]}},
+        }
+        db = {
+            "Name": "/supabase_db_" + h.PROJECT,
+            "HostConfig": {"PortBindings": {"5432/tcp": [{"HostIp": "", "HostPort": "55322"}]}},
+            "NetworkSettings": {"Ports": {"5432/tcp": [{"HostIp": "0.0.0.0", "HostPort": "55322"}]}},
+        }
+        with patch.object(h.os, "name", "nt"), patch.object(h, "run", side_effect=[network, json.dumps([kong, db])]):
+            h.verify_bindings("docker", Path("."), {})
+        with patch.object(h.os, "name", "posix"), patch.object(h, "run", side_effect=[network, json.dumps([kong, db])]):
+            with self.assertRaisesRegex(RuntimeError, "fora de localhost"):
+                h.verify_bindings("docker", Path("."), {})
+        kong_bad_port = json.loads(json.dumps(kong))
+        kong_bad_port["NetworkSettings"]["Ports"]["8000/tcp"][0]["HostPort"] = "9999"
+        with patch.object(h.os, "name", "nt"), patch.object(h, "run", side_effect=[network, json.dumps([kong_bad_port, db])]):
+            with self.assertRaisesRegex(RuntimeError, "fora de localhost"):
+                h.verify_bindings("docker", Path("."), {})
+
     def test_install_manifest_hash_skips_unchanged(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

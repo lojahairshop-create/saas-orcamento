@@ -11,3 +11,10 @@ def test_prazo_invalido(valor):
 @pytest.mark.parametrize("valor",["2026-12-17","2027-01-10"])
 def test_prazo_valido(valor):
     assert validar_prazo_op(valor, HOJE).isoformat()==valor
+
+
+def test_prazo_fallback_sem_tzdata(monkeypatch):
+    from zoneinfo import ZoneInfoNotFoundError
+    from app.orcamentos import prazo_op
+    monkeypatch.setattr(prazo_op, "ZoneInfo", lambda _key: (_ for _ in ()).throw(ZoneInfoNotFoundError("America/Sao_Paulo")))
+    assert validar_prazo_op("2099-01-01").isoformat() == "2099-01-01"

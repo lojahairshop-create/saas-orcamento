@@ -216,3 +216,15 @@ def test_ocr_real_regiao_de_scan():
     dados=gerar_pdf("scan")
     r=pdf_leitura.conferir_pdf_regiao(dados,hashlib.sha256(dados).hexdigest(),1,[.02,.03,.90,.10],modo="linha")
     assert r["status_ocr"]=="ocr" and "INOX 304" in r["texto_ocr"].upper(),r.get("texto_ocr")
+
+
+def test_localizar_tesseract_fallback_windows(monkeypatch, tmp_path):
+    tess_dir = tmp_path / "Tesseract-OCR"
+    tess_dir.mkdir()
+    exe = tess_dir / "tesseract.exe"
+    exe.write_bytes(b"")
+    monkeypatch.setattr(pdf_leitura.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(pdf_leitura.os, "name", "nt")
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    assert pdf_leitura._localizar_tesseract() == str(exe)

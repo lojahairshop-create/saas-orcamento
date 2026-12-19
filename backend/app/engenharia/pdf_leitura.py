@@ -25,12 +25,36 @@ MAX_RECORTE_LADO = 2600
 _leitura_lock = threading.Lock()
 
 
-def _idiomas_ocr():
+def _localizar_tesseract():
     binario = shutil.which("tesseract")
+    if binario:
+        return binario
+    if os.name == "nt":
+        candidatos = [
+            os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Tesseract-OCR", "tesseract.exe"),
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Tesseract-OCR", "tesseract.exe"),
+        ]
+        for caminho in candidatos:
+            if caminho and os.path.isfile(caminho):
+                return caminho
+    return None
+
+
+def _env_tesseract():
+    env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
+    if os.name == "nt" and not env.get("TESSDATA_PREFIX"):
+        tess_local = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Tesseract-OCR", "tessdata")
+        if os.path.isdir(tess_local) and os.path.isfile(os.path.join(tess_local, "por.traineddata")):
+            env["TESSDATA_PREFIX"] = tess_local
+    return env
+
+
+def _idiomas_ocr():
+    binario = _localizar_tesseract()
     if not binario:
         return None, None
     try:
-        proc = subprocess.run([binario, "--list-langs"], capture_output=True, check=True, timeout=3)
+        proc = subprocess.run([binario, "--list-langs"], capture_output=True, check=True, timeout=3, env=_env_tesseract())
         langs = proc.stdout.decode("utf-8", errors="replace").splitlines()
         idioma = "por+eng" if "por" in langs and "eng" in langs else "por" if "por" in langs else "eng" if "eng" in langs else None
         return (binario, idioma) if idioma else (None, None)
@@ -43,7 +67,7 @@ def _ocr(binario, idioma, imagem, psm=11):
         proc = subprocess.run(
             [binario, "stdin", "stdout", "-l", idioma, "--psm", str(psm)],
             input=imagem, capture_output=True, check=True, timeout=_OCR_TIMEOUT,
-            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+            env=_env_tesseract(),
         )
         texto = proc.stdout.decode("utf-8", errors="replace").strip()
         return ("ocr", texto) if texto else ("ocr_sem_texto", "")
