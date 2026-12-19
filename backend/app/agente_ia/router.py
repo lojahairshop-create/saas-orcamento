@@ -100,7 +100,8 @@ async def analisar(solicitacao: str = Form(""), autorizacao: bool = Form(False),
                         pendencia_dobras = 'Tabela cadastrada de dobras temporariamente indisponível; parâmetros de dobra não consultados.'
             resposta = conferir(resultado, {aid: nome for aid, nome, _ in documentos},
                                  somente_desenhos=not solicitacao.strip(),
-                                 tabela_dobra=tabela_dobra)
+                                 tabela_dobra=tabela_dobra,
+                                 hashes_arquivos={aid: hashlib.sha256(dados).hexdigest() for aid, _, dados in documentos})
             if pendencia_dobras:
                 resposta['pendencias'].append(pendencia_dobras)
             if memoria_habilitada():

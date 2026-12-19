@@ -4,6 +4,7 @@ import {api} from "@/lib/api";
 import NestingViewerAdapter from "./NestingViewerAdapter";
 import ContornoPorCotas from "./ContornoPorCotas";
 import type {ContornoCotasPayload,ContornoCotasResultado} from "@/utils/contornoCotas";
+import type {FonteSugestao} from "@/utils/sugestaoContorno";
 import SimulacaoAgente,{type ItemSimulacaoAgente,type ArranjoComercial} from "@/components/orcamento/SimulacaoAgente";
 import {
   converterChapasEstoqueComercial,
@@ -16,7 +17,7 @@ import type {CanonicalNestingDocument} from "@/types/nestingCanonical";
 
 type XY=[number,number];
 type Contorno={filename:string;outer:XY[];holes:XY[][];largura:number;comprimento:number;area_liquida_mm2:number;tolerancia_mm:number;origem?:string;pagina?:number;divergencia_cotas_mm?:number;perimetro?:number;num_entradas?:number;cotas_confirmadas?:ContornoCotasPayload};
-type Linha=Contorno&{id:string;quantidade:number};
+type Linha=Contorno&{id:string;quantidade:number;fonte?:FonteSugestao};
 type Geometria={id:string;outer:XY[];holes:XY[][];bounds:[number,number,number,number];source_metadata:{codigo:string}};
 type Pos={part_id:string;x:number;y:number;rotation:number;mirror_x?:boolean;mirror_y?:boolean};
 type Cenario={formato:XY;chapas:{id:string;dimensao:XY;placements:Pos[];aproveitamento_percentual:number}[];completo:boolean;faltantes:string[];quantidade_chapas:number;area_comprada_mm2:number;area_cobrada_mm2?:number;area_credito_retalho_mm2?:number;aproveitamento_percentual:number;aproveitamento_efetivo_percentual?:number;retalhos_aproveitaveis_count?:number};
@@ -48,12 +49,12 @@ async function request<T>(path:string,body:FormData|string,prefixo="engenharia")
   if(!res.ok)throw new Error(typeof data.detail==="string"?data.detail:"Dados inválidos.");
   return data as T;
 }
-export default function ImportarContornos(){
+export default function ImportarContornos({sugestoes,onBloqueioExterno}:{sugestoes?:FonteSugestao[];onBloqueioExterno?:(v:boolean)=>void}={}){
   const [linhas,setLinhas]=useState<Linha[]>([]);
   const [formatos,setFormatos]=useState<Formato[]>([]);
   const [selecionados,setSelecionados]=useState<string[]>([]);
   const [gap,setGap]=useState("5");
-  const [rotacao,setRotacao]=useState("livre");
+  const [rotacao,setRotacao]=useState(sugestoes?"0":"livre");
   const [mm,setMm]=useState(false),[homogeneo,setHomogeneo]=useState(false);
   const [busy,setBusy]=useState(false),[erro,setErro]=useState("");
   const [resultado,setResultado]=useState<Resultado|null>(null);
@@ -69,10 +70,16 @@ export default function ImportarContornos(){
   const [bloqueioComercial,setBloqueioComercial]=useState(false);
   const bloqueado=busy||bloqueioComercial;
   const lock=useRef(false);
+  useEffect(()=>{onBloqueioExterno?.(bloqueado);return()=>onBloqueioExterno?.(false)},[bloqueado,onBloqueioExterno]);
   useEffect(()=>{let ativo=true;api.getMedidasChapas().then(r=>{if(ativo)setFormatos(r.map(f=>({id:String(f.id),largura:Number(f.largura),comprimento:Number(f.comprimento)})))}).catch(()=>{if(ativo)setErro("Não foi possível carregar os formatos cadastrados.")});return()=>{ativo=false}},[]);
   function invalidar(){setResultado(null);setResultadoEstoque(null)}
-  function adicionarContorno(c:Contorno){
-    setLinhas(a=>a.length>=20?a:[...a,{...c,id:gerarCodigoPeca(c.filename,a.map(x=>x.id)),quantidade:1}]);
+  function adicionarContorno(c:Contorno,fonte?:FonteSugestao){
+    setLinhas(a=>{
+      if(a.length>=20||fonte&&a.some(l=>l.fonte?.chave===fonte.chave||l.id===fonte.codigo))return a;
+      return [...a,{...c,id:fonte?.codigo??gerarCodigoPeca(c.filename,a.map(x=>x.id)),
+        quantidade:fonte?(Number.isInteger(fonte.quantidade)&&Number(fonte.quantidade)>0?Number(fonte.quantidade):0):1,
+        ...(fonte?{fonte}:{})}];
+    });
     setHomogeneo(false);invalidar();
   }
   useEffect(()=>{
@@ -113,9 +120,16 @@ export default function ImportarContornos(){
     }catch(e){setErro(e instanceof Error?e.message:"Falha na leitura do DXF.")}
     finally{lock.current=false;setBusy(false)}
   }
+  const fontes=linhas.flatMap(l=>l.fonte?[l.fonte]:[]);
+  const materiaisFonte=new Set(fontes.map(f=>normMaterial(f.material||"")).filter(Boolean));
+  const espessurasFonte=new Set(fontes.map(f=>f.espessura_mm).filter(t=>t!=null));
+  const loteFonteCompativel=materiaisFonte.size<=1&&espessurasFonte.size<=1&&(!modoEstoque||!grupoSelecionado||fontes.every(f=>
+    (!f.material||[normMaterial(grupoSelecionado.material+" "+grupoSelecionado.tipo_material),normMaterial(grupoSelecionado.tipo_material||"")].includes(normMaterial(f.material)))&&
+    (f.espessura_mm==null||f.espessura_mm===grupoSelecionado.espessura)));
+  const pendenciasComerciais=fontes.flatMap(f=>f.pendenciasComerciais.map(p=>f.codigo+": "+p));
   const qtd=linhas.reduce((s,l)=>s+l.quantidade,0);
   const vertices=linhas.reduce((s,l)=>s+l.quantidade*(l.outer.length+l.holes.reduce((n,h)=>n+h.length,0)),0);
-  const valido=homogeneo&&linhas.length>0&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0)&&qtd<=60&&vertices<=3000&&(modoEstoque?!!grupoSelecionado&&!!materialConfirmado&&idsEstoque.length>0&&idsEstoque.length<=12:selecionados.length>0)&&selecionados.length<=4&&gap.trim()!==""&&Number.isFinite(Number(gap))&&Number(gap)>=0&&Number(gap)<=99.9;
+  const valido=loteFonteCompativel&&homogeneo&&linhas.length>0&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0)&&qtd<=60&&vertices<=3000&&(modoEstoque?!!grupoSelecionado&&!!materialConfirmado&&idsEstoque.length>0&&idsEstoque.length<=12:selecionados.length>0)&&selecionados.length<=4&&gap.trim()!==""&&Number.isFinite(Number(gap))&&Number(gap)>=0&&Number(gap)<=99.9;
   async function otimizar(){
     if(!valido||lock.current||bloqueioComercial)return;
     lock.current=true;setBusy(true);setErro("");invalidar();
@@ -142,9 +156,9 @@ export default function ImportarContornos(){
   const c=resultado?.resultado.cenarios[cenario];
   const ce=resultadoEstoque?.resultado.cenarios[cenario];
   const itensComerciais=useMemo<ItemSimulacaoAgente[]>(()=>linhas.map(l=>({
-    codigo:l.id,quantidade:l.quantidade,status:"revisar_extracao",arquivo:l.filename,
+    codigo:l.id,quantidade:l.quantidade,status:"revisar_extracao",arquivo:l.fonte?.arquivo??l.filename,
     blank:{status:"conferir",largura_mm:l.largura,comprimento_mm:l.comprimento,origem:l.origem},
-    desenho:{material:null,espessura_mm:null,largura_mm:l.largura,comprimento_mm:l.comprimento,descricao:l.filename}
+    desenho:{material:l.fonte?.material??null,espessura_mm:l.fonte?.espessura_mm??null,largura_mm:l.largura,comprimento_mm:l.comprimento,descricao:l.fonte?.descricao??l.filename,revisao:l.fonte?.revisao??null,roteiro:l.fonte?.roteiro??[]}
   })),[linhas]);
   const formatosSelecionados=useMemo(()=>formatos.filter(f=>selecionados.includes(f.id)),[formatos,selecionados]);
   const formatoComercial=c&&formatoDoCenario(formatosSelecionados,cenario,c.formato);
@@ -191,11 +205,16 @@ export default function ImportarContornos(){
   return <section className="rounded-xl border bg-white p-4 space-y-4">
     <header><h2 className="font-semibold text-slate-900">Arranjo por contorno real</h2><p className="text-xs text-slate-500">Prévia de homologação · DXF, PDF vetorial ou cotas planificadas confirmadas · contornos fechados · sem baixa de estoque.</p></header>
     <fieldset disabled={bloqueado} className="space-y-3">
+      {!sugestoes&&<>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={mm} onChange={e=>setMm(e.target.checked)}/>Confirmo milímetros quando o DXF não informa unidade.</label>
       <label className="block rounded-lg border border-dashed p-3 text-sm">Adicionar desenhos DXF<input type="file" accept=".dxf" multiple className="block mt-2 max-w-full" onChange={e=>{const fs=Array.from(e.target.files||[]);e.target.value="";importar(fs)}}/></label>
       <ImportarPdf onBusy={v=>{lock.current=v;setBusy(v)}} onAdicionar={adicionarContorno} limite={linhas.length>=20}/>
-      <ContornoPorCotas onBusy={v=>{lock.current=v;setBusy(v)}} onAdicionar={adicionarContorno} onGerar={c=>request<ContornoCotasResultado>("contorno-por-cotas",JSON.stringify(c))} limite={linhas.length>=20}/>
-      {linhas.map(l=><div key={l.id} className="flex flex-wrap gap-3 items-center border-b pb-2 text-sm"><div className="flex-1 min-w-40"><strong>{l.filename}</strong><p className="text-xs text-slate-500">{l.largura.toFixed(2)} × {l.comprimento.toFixed(2)} mm · {l.holes.length} recortes internos</p>{l.cotas_confirmadas&&<p className="text-xs text-teal-800">Cotas confirmadas · {l.cotas_confirmadas.evidencia}</p>}{l.origem==="pdf_vetorial_calibrado"&&<p className="text-xs text-teal-800">PDF calibrado · divergência das cotas {l.divergencia_cotas_mm?.toFixed(3)} mm · perímetro {l.perimetro?.toFixed(2)} mm</p>}</div><label className="text-xs">Qtd.<input type="number" min="1" max="60" step="1" value={l.quantidade||""} className="block border rounded p-1 w-20" onChange={e=>{setLinhas(a=>a.map(i=>i.id===l.id?{...i,quantidade:Number(e.target.value)}:i));invalidar()}}/></label><button type="button" className="text-xs text-red-700" onClick={()=>{setLinhas(a=>a.filter(i=>i.id!==l.id));invalidar()}}>Remover</button></div>)}
+      </>}
+      {sugestoes&&<p className="text-xs text-slate-600">Lote separado da solicitação: somente as referências adicionadas e quantidades conferidas serão arranjadas. Confira material, espessura, orientação e fabricação; alterações na análise invalidam este lote.</p>}
+      <ContornoPorCotas sugestoes={sugestoes?.filter(f=>!linhas.some(l=>l.fonte?.chave===f.chave||l.id===f.codigo))} onBusy={v=>{lock.current=v;setBusy(v)}} onAdicionar={adicionarContorno} onGerar={c=>request<ContornoCotasResultado>("contorno-por-cotas",JSON.stringify(c))} limite={linhas.length>=20}/>
+      {linhas.map(l=><div key={l.id} className="flex flex-wrap gap-3 items-center border-b pb-2 text-sm"><div className="flex-1 min-w-40"><strong>{l.filename}</strong><p className="text-xs text-slate-500">{l.largura.toFixed(2)} × {l.comprimento.toFixed(2)} mm · {l.holes.length} recortes internos</p>{l.fonte&&<p className="text-xs text-slate-600">{l.fonte.arquivo} · {l.fonte.material??"Material pendente"} · {l.fonte.espessura_mm??"?"} mm · pedido: {l.fonte.quantidade??"quantidade a informar"}</p>}{l.cotas_confirmadas&&<p className="text-xs text-teal-800">Cotas confirmadas · {l.cotas_confirmadas.evidencia}</p>}{l.origem==="pdf_vetorial_calibrado"&&<p className="text-xs text-teal-800">PDF calibrado · divergência das cotas {l.divergencia_cotas_mm?.toFixed(3)} mm · perímetro {l.perimetro?.toFixed(2)} mm</p>}</div><label className="text-xs">Qtd.<input type="number" min="1" max="60" step="1" value={l.quantidade||""} className="block border rounded p-1 w-20" onChange={e=>{setLinhas(a=>a.map(i=>i.id===l.id?{...i,quantidade:Number(e.target.value)}:i));invalidar()}}/></label><button type="button" className="text-xs text-red-700" onClick={()=>{setLinhas(a=>a.filter(i=>i.id!==l.id));invalidar()}}>Remover</button></div>)}
+      {!loteFonteCompativel&&<p role="alert" className="text-xs text-amber-800">O lote contém materiais/espessuras diferentes ou incompatíveis com o estoque selecionado. Separe os lotes.</p>}
+      {pendenciasComerciais.length>0&&<div className="rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900"><strong>Prévia geométrica somente — orçamento bloqueado</strong>{pendenciasComerciais.map((p,i)=><p key={i}>{p}</p>)}</div>}
       <p className="text-xs text-slate-500">{qtd} peças · {vertices} vértices expandidos (limites: 60 e 3.000).</p>
       {estoqueHabilitado&&<div className="rounded-lg border p-3 space-y-3">
         <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={modoEstoque} onChange={e=>{setModoEstoque(e.target.checked);setGrupo("");setMaterialReposicao("");setIdsEstoque([]);setEstoque([]);setHomogeneo(false);invalidar()}}/>Usar estoque de chapas e retalhos</label>
@@ -231,7 +250,7 @@ export default function ImportarContornos(){
       </>}
       {ce.consumo_previsto.length>0&&<div className="rounded-lg bg-slate-50 p-3 text-sm"><strong>Consumo previsto (sem reserva)</strong>{ce.consumo_previsto.map(r=><p key={r.estoque_id}>{r.tipo_registro==="retalho"?"Retalho":"Inteira"} {r.dimensao.join(" × ")} mm: {r.quantidade} de {r.disponivel_na_consulta} un. · registro {r.estoque_id.slice(0,8)}</p>)}</div>}
       {!ce.completo&&<p className="text-sm text-amber-800">Não posicionadas: {ce.faltantes.length}. Avalie saldo e compra de novos formatos. Não utilizar para produção.</p>}
-      {process.env.NEXT_PUBLIC_AGENTE_IA_HABILITADO==="true"&&process.env.NEXT_PUBLIC_AGENTE_IA_SIMULACAO_HABILITADA==="true"&&arranjoEstoqueComercial&&cenariosEstoqueEconomicos.length>0&&
+      {process.env.NEXT_PUBLIC_AGENTE_IA_HABILITADO==="true"&&process.env.NEXT_PUBLIC_AGENTE_IA_SIMULACAO_HABILITADA==="true"&&pendenciasComerciais.length===0&&arranjoEstoqueComercial&&cenariosEstoqueEconomicos.length>0&&
         <SimulacaoAgente itens={itensComerciais} arranjo={arranjoEstoqueComercial} cenariosEconomicos={cenariosEstoqueEconomicos} onSelecionarCenario={setCenario} onBloqueio={setBloqueioComercial}/>}
       <p className="text-xs text-slate-500">O estoque não foi reservado nem baixado; o saldo e os preços são revalidados no servidor e precisam ser reconferidos antes da aprovação ou liberação para produção.</p>
     </div>}
@@ -240,7 +259,7 @@ export default function ImportarContornos(){
       <div className="flex flex-wrap gap-2">{resultado.resultado.cenarios.map((s,i)=><button type="button" key={i} disabled={bloqueado} onClick={()=>{if(!bloqueado)setCenario(i)}} className={"rounded-lg border p-3 text-left text-sm "+(i===cenario?"border-teal-600 bg-teal-50":"")}><strong>{s.formato.join(" × ")} mm</strong><p>{s.quantidade_chapas} chapas · {s.aproveitamento_percentual.toFixed(1)}%</p><p>{(s.area_comprada_mm2/1e6).toFixed(3)} m² bruta{s.area_cobrada_mm2!=null?` · ${(s.area_cobrada_mm2/1e6).toFixed(3)} m² cobrada`:""} · {s.completo?"Completo":s.faltantes.length+" faltantes"}</p>{i===resultado.resultado.melhor_indice&&s.completo&&<p className="text-teal-800">{s.area_cobrada_mm2!=null?"Menor área cobrada":"Menor área comprada"}</p>}{resultado.resultado.melhor_indice_area_bruta!=null&&i===resultado.resultado.melhor_indice_area_bruta&&i!==resultado.resultado.melhor_indice&&s.completo&&<p className="text-slate-600 text-xs">Menor área bruta</p>}</button>)}</div>
       {c?.chapas.length? <NestingViewerAdapter key={cenario} nesting={[]} contornos={doc} isPreviewMode readOnly/>:null}
       {c&&!c.completo&&<p className="text-sm text-amber-800">Peças não posicionadas: {c.faltantes.length}. Não utilizar como orçamento ou arranjo final.</p>}
-      {process.env.NEXT_PUBLIC_AGENTE_IA_HABILITADO==="true"&&process.env.NEXT_PUBLIC_AGENTE_IA_SIMULACAO_HABILITADA==="true"&&arranjoComercial&&cenariosEconomicos.length>0&&
+      {process.env.NEXT_PUBLIC_AGENTE_IA_HABILITADO==="true"&&process.env.NEXT_PUBLIC_AGENTE_IA_SIMULACAO_HABILITADA==="true"&&pendenciasComerciais.length===0&&arranjoComercial&&cenariosEconomicos.length>0&&
         <SimulacaoAgente itens={itensComerciais} arranjo={arranjoComercial} cenariosEconomicos={cenariosEconomicos} onSelecionarCenario={setCenario} onBloqueio={setBloqueioComercial}/>}
       <p className="text-xs text-slate-500">Prévia de homologação; não libera fabricação, não gera CNC nem movimenta estoque. A geração de rascunho exige uma prévia comercial confirmada.</p>
     </div>}

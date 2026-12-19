@@ -10,6 +10,8 @@ import {
   CentralMemoria,
   type Referencia,
 } from "@/components/orcamento/MemoriaAgente";
+import ImportarContornos from "@/components/nesting/ImportarContornos";
+import {fontesSugestao,type SugestaoContorno} from "@/utils/sugestaoContorno";
 import PlanificacaoAvancada from "@/components/orcamento/PlanificacaoAvancada";
 import ConferenciaPDF, { type ConferenciaPDFResultado } from "@/components/orcamento/ConferenciaPDF";
 import RevisaoDivergencias from "@/components/orcamento/RevisaoDivergencias";
@@ -46,6 +48,7 @@ type Drawing = {
   revisao: string | null;
   descricao?: string | null;
   geometria?: GeometriaExtraida | null;
+  sugestao_contorno?: SugestaoContorno | null;
 };
 
 type Item = {
@@ -86,6 +89,7 @@ export default function AgenteIA() {
   const [erro, setErro] = useState("");
   const [resultadoOriginal, setResultadoOriginal] = useState<Result | null>(null);
   const [resultado, setResultado] = useState<Result | null>(null);
+  const [modoCotas,setModoCotas]=useState(false);
 
   // Cadastro calibrado de parâmetros de dobra do usuário autenticado
   const [parametrosDobra, setParametrosDobra] = useState<ParametroDobra[]>([]);
@@ -155,6 +159,7 @@ export default function AgenteIA() {
   function limparAnalise() {
     setResultado(null);
     setResultadoOriginal(null);
+    setModoCotas(false);
     setItensEmEdicao(new Set());
     setVersaoPlanificacao((v) => v + 1);
     setAvisoInvalidacao(null);
@@ -184,6 +189,7 @@ export default function AgenteIA() {
       const parsed = data as Result;
       setResultadoOriginal(parsed);
       setResultado(parsed);
+      setModoCotas(Boolean(process.env.NEXT_PUBLIC_TRUE_SHAPE_PREVIEW_HABILITADO==="true"&&fontesSugestao(parsed.itens,parsed.pendencias).some(f=>f.sugestao.elegivel)));
       setVersaoPlanificacao((v) => v + 1);
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Não foi possível analisar.");
@@ -260,6 +266,9 @@ export default function AgenteIA() {
     process.env.NEXT_PUBLIC_AGENTE_IA_SIMULACAO_HABILITADA === "true" &&
     podeLiberarSimulacao(resultado, itensEmEdicao);
 
+  const sugestoesContorno=resultado?fontesSugestao(resultado.itens,resultado.pendencias):[];
+  const temSugestoes=process.env.NEXT_PUBLIC_TRUE_SHAPE_PREVIEW_HABILITADO==="true"&&sugestoesContorno.length>0;
+  const usandoCotas=temSugestoes&&modoCotas;
   const chaveSimulacao = resultado
     ? chaveIntegracaoSimulacao(resultado.itens, versaoPlanificacao)
     : "v0";
@@ -588,7 +597,19 @@ export default function AgenteIA() {
           </section>
         )}
 
-        {simulacaoLiberada && resultado && (
+        {temSugestoes&&<div className="flex flex-wrap gap-2">
+          <button type="button" disabled={bloqueioComercial||busy||lendoPDF||usandoCotas} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={()=>{if(window.confirm("Trocar o fluxo invalida prévias não salvas. Continuar?"))setModoCotas(true)}}>Usar contornos e miolos</button>
+          <button type="button" disabled={bloqueioComercial||busy||lendoPDF||!usandoCotas} className="rounded border px-3 py-2 text-sm disabled:opacity-50" onClick={()=>{if(window.confirm("Trocar o fluxo descarta o lote de contornos não salvo. Continuar?"))setModoCotas(false)}}>Usar prévia retangular</button>
+        </div>}
+        {usandoCotas&&itensEmEdicao.size===0&&(
+          <section className="space-y-2">
+            <h2 className="text-xl font-semibold">Arranjo a partir das cotas sugeridas</h2>
+            <p className="text-sm text-slate-600">A proposta não confirma a geometria. Revise dimensões, raios e recortes no mesmo formulário usado para contornos manuais.</p>
+            <ImportarContornos key={"cotas-"+chaveSimulacao} sugestoes={sugestoesContorno} onBloqueioExterno={setBloqueioComercial}/>
+          </section>
+        )}
+
+        {!usandoCotas&&simulacaoLiberada && resultado && (
           <SimulacaoAgente key={chaveSimulacao} itens={resultado.itens} onBloqueio={setBloqueioComercial} />
         )}
 

@@ -5,6 +5,7 @@ import unicodedata
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.calculo.planificacao import RecorteFuroBlank, TabelaDobra
 from .roteiro import SugestaoOperacao
+from .sugestao_contorno import SugestaoContorno, revisar_sugestao
 
 
 class Estrito(BaseModel):
@@ -232,6 +233,7 @@ class Desenho(Estrito):
     observacoes: list[str]
     roteiro: list[SugestaoOperacao] = Field(default_factory=list)
     geometria: GeometriaChapa | None = None
+    sugestao_contorno: SugestaoContorno | None = None
 
 
 class Extracao(Estrito):
@@ -258,6 +260,7 @@ def conferir(
     *,
     somente_desenhos: bool = False,
     tabela_dobra=None,
+    hashes_arquivos=None,
 ):
     """Desenho prevalece como candidato; nenhuma divergência é aprovada."""
     geral = list(extracao.pendencias)
@@ -308,8 +311,12 @@ def conferir(
             if not positivo(d.largura_mm) or not positivo(d.comprimento_mm):
                 problemas.append('Dimensões não confirmadas no desenho.')
             problemas.extend(d.observacoes)
+        desenho_dict = d.model_dump() if d else None
+        if desenho_dict is not None:
+            desenho_dict['sugestao_contorno'] = revisar_sugestao(
+                d, arquivo_sha256=(hashes_arquivos or {}).get(d.arquivo_id))
         itens.append({'codigo': p.codigo, 'quantidade': p.quantidade, 'pedido': p.model_dump(),
-                      'desenho': d.model_dump() if d else None,
+                      'desenho': desenho_dict,
                       'blank': avaliar_blank(
                           d.geometria,
                           d.espessura_mm,
@@ -326,7 +333,8 @@ def conferir(
     if not itens: geral.append('Nenhum item comercial identificado.')
     return {'itens': itens, 'pendencias': geral, 'liberado_para_orcamento': False,
             'somente_desenhos': somente_desenhos,
-            'desenhos': [d.model_dump() for d in desenhos]}
+            'desenhos': [d.model_dump() | {'sugestao_contorno': revisar_sugestao(
+                d, arquivo_sha256=(hashes_arquivos or {}).get(d.arquivo_id))} for d in desenhos]}
 
 
 class ChapaValidada(Estrito):
