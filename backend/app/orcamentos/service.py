@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from app.database import get_supabase_service_client
 from app.calculo.engine import CalculoEngine
+from app.calculo.pesos import totais_pesos
 from app.orcamentos.nesting_review import calculate_review
 from app.orcamentos.schemas import (
     OrcamentoCreate,
@@ -108,6 +109,12 @@ def _build_item_response(
     operacoes: list,
 ) -> ItemCalculadoResponse:
     """Combina dados de entrada e resultado do cálculo em um ItemCalculadoResponse."""
+    metadata = item_input.get("source_metadata")
+    if calc_result.get("pesos") is not None:
+        metadata = {**(metadata or {}), "pesos": calc_result["pesos"]}
+    elif isinstance(metadata, dict) and "pesos" in metadata:
+        # Não dar status de peso conferido a um valor arbitrário do formulário manual.
+        metadata = {k: v for k, v in metadata.items() if k != "pesos"}
     return ItemCalculadoResponse(
         descricao=item_input.get("descricao", ""),
         material=item_input.get("material", ""),
@@ -126,16 +133,17 @@ def _build_item_response(
         chapa_arranjada=item_input.get("chapa_arranjada", False),
         origem_material=item_input.get("origem_material", "chapa_inteira"),
         vetor_svg=item_input.get("vetor_svg"),
-        velocidade=calc_result.get("velocidade", 0),
-        peck=calc_result.get("peck", 0),
-        tempo_corte_laser=calc_result.get("tempo_corte_laser", 0),
-        area=calc_result.get("area", 0),
-        peso_unitario=calc_result.get("peso_unitario", 0),
-        peso_chapa=calc_result.get("peso_chapa", 0),
-        pecas_por_chapa=calc_result.get("pecas_por_chapa", 0),
-        qtd_chapas=calc_result.get("qtd_chapas", 0),
-        sobra=calc_result.get("sobra", 0),
-        retalho=calc_result.get("retalho", 0),
+        source_metadata=metadata,
+        velocidade=calc_result.get("velocidade") or 0,
+        peck=calc_result.get("peck") or 0,
+        tempo_corte_laser=calc_result.get("tempo_corte_laser") or 0,
+        area=calc_result.get("area") or 0,
+        peso_unitario=calc_result.get("peso_unitario") or 0,
+        peso_chapa=calc_result.get("peso_chapa") or 0,
+        pecas_por_chapa=calc_result.get("pecas_por_chapa") or 0,
+        qtd_chapas=calc_result.get("qtd_chapas") or 0,
+        sobra=calc_result.get("sobra") or 0,
+        retalho=calc_result.get("retalho") or 0,
         peso_total=calc_result.get("peso_total", 0),
         custo_mp=calc_result.get("custo_mp", 0),
         total_fabricacao=calc_result.get("total_fabricacao", 0),
@@ -177,6 +185,8 @@ def _item_create_to_dict(item, taxa_comissao: float) -> dict:
 async def create_orcamento(
     data: OrcamentoCreate,
     user_id: str,
+    *,
+    agente_contexto: Optional[dict] = None,
 ) -> OrcamentoResponse:
     """Cria um orçamento, calcula todos os itens e persiste no banco."""
     supabase = get_supabase_service_client()
@@ -201,6 +211,13 @@ async def create_orcamento(
 
     # Converter itens para dicts
     items_dicts = [_item_create_to_dict(item, data.taxa_comissao) for item in data.itens]
+    if agente_contexto is not None:
+        if data.modo_cobranca_nesting != 'inteligente' or not data.comparison_validation_required:
+            raise HTTPException(422, 'Prévia do agente precisa de revisão inteligente.')
+        items_dicts = copy.deepcopy(agente_contexto['itens'])
+        config = copy.deepcopy(agente_contexto['config'])
+        usar_nesting_2d = False
+
 
     # =========================================================================
     # VALIDAÇÃO ANTES DA ESCRITA
@@ -217,14 +234,28 @@ async def create_orcamento(
     orc_id_pre = str(uuid.uuid4())
     numero = data.numero.strip() if (data.numero and data.numero.strip()) else _generate_numero_orcamento()
 
-    if data.modo_cobranca_nesting:
+    if agente_contexto is not None and agente_contexto.get('resultado_contorno') is not None:
+        resultado = copy.deepcopy(agente_contexto['resultado_contorno'])
+        if not resultado.get('completo'):
+            raise HTTPException(422, 'Arranjo de contornos incompleto.')
+        if not simulation_fingerprint or resultado.get('fingerprint') != simulation_fingerprint:
+            raise HTTPException(409, 'O arranjo de contornos ou os custos mudaram. Confirme novamente na revisão.')
+        for sheet in resultado.get('bins_utilizados', []):
+            sheet['modo_cobranca'] = 'contorno_inteligente'
+        usar_nesting_2d = False
+    elif data.modo_cobranca_nesting:
         resultado = calculate_review(items_dicts, config, data.modo_cobranca_nesting, data.layout_revisao)
-        if not simulation_fingerprint or resultado['fingerprint'] != simulation_fingerprint:
+        if not resultado.get('completo'):
+            raise HTTPException(422, 'Arranjo incompleto.')
+        if not simulation_fingerprint or resultado.get('fingerprint') != simulation_fingerprint:
             raise HTTPException(409, 'O arranjo ou os custos mudaram. Confirme novamente na revisão.')
         if not resultado['completo']:
             raise HTTPException(422, 'Arranjo incompleto.')
         usar_nesting_2d = False
     elif usar_nesting_2d:
+        from app.estoque.reservas import habilitada
+        if habilitada():
+            raise HTTPException(422, "Use a revisão comercial inteligente; o arranjo legado reserva retalhos antes da aprovação.")
         for attempt in range(3):
             retalhos_res = supabase.table("estoque_chapas").select("*").eq("status", "disponivel").eq("tipo_registro", "retalho").execute()
             config["retalhos_disponiveis"] = retalhos_res.data
@@ -322,6 +353,10 @@ async def create_orcamento(
     if data.modo_cobranca_nesting:
         for sheet in resultado['bins_utilizados']:
             sheet['source_item_ids'] = review_item_ids
+            if agente_contexto is not None:
+                # Identidade do fluxo, não origem física da chapa. A escolha do
+                # material pode continuar em aberto no rascunho retangular.
+                sheet['origem_fluxo'] = 'agente_ia'
 
     # Inserir itens
     items_responses: List[ItemCalculadoResponse] = []
@@ -359,10 +394,10 @@ async def create_orcamento(
             "area": calc.get("area", 0),
             "peso_unitario": calc.get("peso_unitario", 0),
             "peso_chapa": calc.get("peso_chapa", 0),
-            "pecas_por_chapa": calc.get("pecas_por_chapa", 0),
-            "qtd_chapas": calc.get("qtd_chapas", 0),
-            "sobra": calc.get("sobra", 0),
-            "retalho": calc.get("retalho", 0),
+            "pecas_por_chapa": calc.get("pecas_por_chapa") or 0,
+            "qtd_chapas": calc.get("qtd_chapas") or 0,
+            "sobra": calc.get("sobra") or 0,
+            "retalho": calc.get("retalho") or 0,
             "peso_total": calc.get("peso_total", 0),
             "custo_mp": calc.get("custo_mp", 0),
             "total_fabricacao": calc.get("total_fabricacao", 0),
@@ -386,6 +421,8 @@ async def create_orcamento(
             "observacoes": item_response.observacoes,
         }
 
+        if agente_contexto is not None:
+            item_db["source_metadata"] = item_response.source_metadata
         item_rows.append(item_db)
         items_responses.append(item_response)
 
@@ -408,10 +445,27 @@ async def create_orcamento(
         total_tributos=resultado["total_tributos"],
         total_comissao=resultado["total_comissao"],
         total_peso=resultado["total_peso"],
+        **totais_pesos((it.source_metadata or {}).get("pesos") for it in items_responses),
         total_custo_mp=resultado["total_custo_mp"],
         total_fabricacao=resultado["total_fabricacao"],
         nesting_json=resultado.get("bins_utilizados", []),
     )
+
+    if agente_contexto is not None:
+        try:
+            saved = supabase.rpc("salvar_rascunho_agente", {
+                "p_user_id": user_id,
+                "p_chave": agente_contexto["chave"],
+                "p_hash": agente_contexto["hash"],
+                "p_cabecalho": orc_data,
+                "p_itens": item_rows,
+            }).execute().data
+        except Exception:
+            # Nunca apagar em caso de timeout: a transação pode ter sido concluída.
+            raise HTTPException(503, "Não foi possível confirmar o salvamento. Repita com a mesma solicitação.") from None
+        if not isinstance(saved, str):
+            raise HTTPException(503, "Resposta de salvamento não confirmada.")
+        return await get_orcamento(saved, user_id)
 
     try:
         supabase.table("orcamentos").insert(orc_data).execute()
@@ -555,16 +609,17 @@ async def get_orcamento(orcamento_id: str, user_id: str) -> OrcamentoResponse:
                 chapa_arranjada=item_dict.get("chapa_arranjada", False),
                 origem_material=item_dict["origem_material"],
                 vetor_svg=item_db.get("vetor_svg"),
-                velocidade=calc.get("velocidade", 0),
-                peck=calc.get("peck", 0),
-                tempo_corte_laser=calc.get("tempo_corte_laser", 0),
-                area=calc.get("area", 0),
-                peso_unitario=calc.get("peso_unitario", 0),
-                peso_chapa=calc.get("peso_chapa", 0),
-                pecas_por_chapa=calc.get("pecas_por_chapa", 0),
-                qtd_chapas=calc.get("qtd_chapas", 0),
-                sobra=calc.get("sobra", 0),
-                retalho=calc.get("retalho", 0),
+                source_metadata=item_db.get("source_metadata"),
+                velocidade=calc.get("velocidade") or 0,
+                peck=calc.get("peck") or 0,
+                tempo_corte_laser=calc.get("tempo_corte_laser") or 0,
+                area=calc.get("area") or 0,
+                peso_unitario=calc.get("peso_unitario") or 0,
+                peso_chapa=calc.get("peso_chapa") or 0,
+                pecas_por_chapa=calc.get("pecas_por_chapa") or 0,
+                qtd_chapas=calc.get("qtd_chapas") or 0,
+                sobra=calc.get("sobra") or 0,
+                retalho=calc.get("retalho") or 0,
                 peso_total=calc.get("peso_total", 0),
                 custo_mp=calc.get("custo_mp", 0),
                 total_fabricacao=calc.get("total_fabricacao", 0),
@@ -619,6 +674,7 @@ async def get_orcamento(orcamento_id: str, user_id: str) -> OrcamentoResponse:
         total_tributos=tot_tributos,
         total_comissao=tot_comissao,
         total_peso=tot_peso,
+        **totais_pesos((it.source_metadata or {}).get("pesos") for it in itens_response),
         total_custo_mp=tot_custo_mp,
         total_fabricacao=tot_fabricacao,
         created_at=orc.get("created_at"),
@@ -650,7 +706,7 @@ async def list_orcamentos(
     if search:
         search_clean = search.strip()
         if search_clean:
-            safe_search = search_clean.replace('"', '\"').replace('%', '\%').replace('_', '\_')
+            safe_search = search_clean.replace('"', r'\"').replace('%', r'\%').replace('_', r'\_')
             postgrest_value = f'"%{safe_search}%"'
             query = query.or_(f"numero.ilike.{postgrest_value},cliente_nome.ilike.{postgrest_value}")
 
@@ -792,6 +848,9 @@ async def update_orcamento(
             if not resultado['completo']:
                 raise HTTPException(422, 'Arranjo incompleto.')
         elif usar_nesting_2d:
+            from app.estoque.reservas import habilitada
+            if habilitada():
+                raise HTTPException(422, "Use a revisão comercial inteligente; o arranjo legado reserva retalhos antes da aprovação.")
             for attempt in range(3):
                 retalhos_res = supabase.table("estoque_chapas").select("*").eq("status", "disponivel").eq("tipo_registro", "retalho").execute()
                 config["retalhos_disponiveis"] = retalhos_res.data
@@ -926,14 +985,32 @@ async def update_status(
     orcamento_id: str,
     status: str,
     user_id: str,
+    prazo_op: Optional[str] = None,
+    plano_estoque=None,
 ) -> OrcamentoResponse:
     """Atualiza apenas o status do orçamento, processando estoque se aprovado."""
-    supabase = get_supabase_service_client()
+    import os
+    from app.estoque import reservas
+    reserva_ativa = reservas.habilitada()
+    op_ativa = os.getenv("ORDENS_PRODUCAO_HABILITADAS", "").lower() == "true"
+    if status == "aprovado" and reserva_ativa != op_ativa:
+        raise HTTPException(503, "Configuração inconsistente: habilite produção e reserva juntas ou mantenha ambas desligadas.")
+    if status == "aprovado" and reserva_ativa:
+        from .prazo_op import validar_prazo_op
+        try:
+            prazo = validar_prazo_op(prazo_op).isoformat()
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        reservas.aprovar(orcamento_id, user_id, prazo, plano_estoque)
+        return await get_orcamento(orcamento_id, user_id)
+    if plano_estoque is not None:
+        raise HTTPException(503, "Reserva de produção indisponível.")
 
+    supabase = get_supabase_service_client()
     # Buscar status atual do orçamento
     orc_res = (
         supabase.table("orcamentos")
-        .select("status")
+        .select("status,nesting_json")
         .eq("id", orcamento_id)
         .eq("created_by", user_id)
         .single()
@@ -945,10 +1022,26 @@ async def update_status(
 
     old_status = orc_res.data["status"]
 
-    # Atualizar o status
-    supabase.table("orcamentos").update({"status": status}).eq(
+    # Atualização condicional evita repetir a baixa de estoque em cliques concorrentes.
+    if old_status == status:
+        return await get_orcamento(orcamento_id, user_id)
+    alteracoes = {"status": status}
+    if status == "aprovado":
+        # O layout comercial já identifica cada chapa física. Nunca caia na
+        # baixa antiga por item quando a reserva por OP não estiver habilitada.
+        if any(isinstance(b, dict) and (
+                b.get("origem") in ("estoque", "compra", "cliente") or b.get("estoque_id")
+                or b.get("origem_fluxo") == "agente_ia" or b.get("modo_cobranca") == "contorno_inteligente")
+               for b in (orc_res.data.get("nesting_json") or [])):
+            raise HTTPException(503, "Habilite a reserva de produção para aprovar este arranjo comercial; nenhuma baixa realizada.")
+    alterado = supabase.table("orcamentos").update(alteracoes).eq(
         "id", orcamento_id
-    ).eq("created_by", user_id).execute()
+    ).eq("created_by", user_id).eq("status", old_status).execute()
+    if not alterado.data:
+        atual = await get_orcamento(orcamento_id, user_id)
+        if atual.status == status:
+            return atual
+        raise HTTPException(409, "Status alterado em outra sessão. Confira o orçamento.")
 
     # Lógica de estoque ao aprovar o orçamento
     if old_status != "aprovado" and status == "aprovado":
@@ -992,9 +1085,7 @@ async def update_status(
                         supabase.table("estoque_chapas").update({"quantidade": new_qty}).eq("id", sheet["id"]).execute()
                         qtd_restante -= deduct
 
-                # Os retalhos gerados e consumidos já são gerenciados pelo Trigger reverter_retalhos_trigger
-                # quando o status do orçamento muda para 'Aprovado'. Nenhuma lógica manual é necessária aqui.ravar aprovação
-                    print(f"Erro ao processar retalho para item {item['id']}: {e}")
+                # O fluxo de retalhos existente permanece separado da baixa de chapas inteiras.
 
             elif origem.startswith("retalho_"):
                 # Subtrair/consumir o retalho específico do estoque

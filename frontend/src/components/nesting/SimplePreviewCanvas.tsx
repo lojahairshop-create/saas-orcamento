@@ -6,9 +6,10 @@ import { PartConfig } from '../../types/nesting';
 interface SimplePreviewCanvasProps {
   sheet: { width: number; height: number };
   parts: PartConfig[];
+  contourMode?: boolean;
 }
 
-export const SimplePreviewCanvas: React.FC<SimplePreviewCanvasProps> = ({ sheet, parts }) => {
+export const SimplePreviewCanvas: React.FC<SimplePreviewCanvasProps> = ({ sheet, parts, contourMode = false }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [dimensions, setDimensions] = useState({ width: 800, height: 600 });
   
@@ -43,6 +44,16 @@ export const SimplePreviewCanvas: React.FC<SimplePreviewCanvasProps> = ({ sheet,
     return () => window.removeEventListener('resize', updateSize);
   }, []);
 
+  if (contourMode) {
+    const ring = (points:number[]) => points.reduce((d,v,i)=>i%2===0?d+(i===0?"M":" L")+v+" "+points[i+1]:d,"")+" Z";
+    const sw=Math.max(sheet.width,sheet.height)/500;
+    return <svg role="img" aria-label="Arranjo de contornos reais" viewBox={`0 0 ${sheet.width} ${sheet.height}`} className="w-full max-h-[65vh] min-h-48 bg-slate-900" preserveAspectRatio="xMidYMid meet">
+      <g transform={`translate(0 ${sheet.height}) scale(1 -1)`}>
+        <rect width={sheet.width} height={sheet.height} fill="#1e293b" stroke="#94a3b8" strokeWidth={sw}/>
+        {parts.map((part,i)=>part.polygon&&<path key={part.id} transform={`translate(${part.x} ${part.y}) rotate(${part.rotation})`} d={[ring(part.polygon.points),...(part.polygon.holes||[]).map(ring)].join(" ")} fill={["#34d399","#60a5fa","#fbbf24","#c084fc"][i%4]} fillRule="evenodd" stroke="#0f172a" strokeWidth={sw}><title>{part.name} · {part.rotation.toFixed(2)}°</title></path>)}
+      </g>
+    </svg>;
+  }
   return (
     <div className="w-full h-full bg-slate-900" ref={containerRef}>
       <Stage width={dimensions.width} height={dimensions.height}>

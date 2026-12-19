@@ -20,6 +20,8 @@ import {
   Layers,
 } from "lucide-react";
 
+import { saldoDisponivel, reservaHabilitada } from "@/lib/reservaProducao";
+
 interface EstoqueItem {
   id: string;
   material: string;
@@ -28,6 +30,9 @@ interface EstoqueItem {
   largura: number;
   comprimento: number;
   quantidade: number;
+  quantidade_reservada?: number;
+  status?: string;
+  orcamento_id?: string | null;
   tipo_registro: string;
   created_at: string;
 }
@@ -151,11 +156,11 @@ export default function EstoquePage() {
   // Calcular métricas rápidas
   const totalInteiras = estoque
     .filter((i) => i.tipo_registro === "inteira")
-    .reduce((acc, i) => acc + i.quantidade, 0);
+    .reduce((acc, i) => acc + saldoDisponivel(i), 0);
 
   const totalRetalhos = estoque
     .filter((i) => i.tipo_registro === "retalho")
-    .reduce((acc, i) => acc + i.quantidade, 0);
+    .reduce((acc, i) => acc + saldoDisponivel(i), 0);
 
   return (
     <AppLayout>
@@ -168,7 +173,7 @@ export default function EstoquePage() {
               Controle de Estoque de Chapas
             </h1>
             <p className="text-sm text-slate-600 mt-2">
-              Gerencie chapas inteiras e retalhos. Os consumos e sobras úteis serão atualizados automaticamente na aprovação de ordens de produção.
+              {reservaHabilitada ? "A aprovação reserva material. A baixa e o cadastro de sobras ocorrem após conferir o corte." : "Consulte chapas inteiras, retalhos e saldos disponíveis."}
             </p>
           </div>
         </div>
@@ -206,9 +211,9 @@ export default function EstoquePage() {
           </Card>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
           {/* Form Card */}
-          <Card className="lg:col-span-1 p-6 bg-[#0f0f15]/80 border-gray-200 h-fit">
+          <Card className="xl:col-span-4 p-6 bg-[#0f0f15]/80 border-gray-200 h-fit">
             <h2 className="text-lg font-bold text-slate-700 mb-6 flex items-center gap-2">
               {editingId ? <Edit className="h-5 w-5 text-teal-600" /> : <Plus className="h-5 w-5 text-teal-600" />}
               {editingId ? "Editar Registro" : "Adicionar Chapa / Retalho"}
@@ -344,7 +349,7 @@ export default function EstoquePage() {
           </Card>
 
           {/* List Card */}
-          <Card className="lg:col-span-2 p-6 bg-[#0f0f15]/80 border-gray-200">
+          <Card className="xl:col-span-8 p-6 bg-[#0f0f15]/80 border-gray-200">
             <h2 className="text-lg font-bold text-slate-700 mb-6">
               Inventário de Chapas e Retalhos
             </h2>
@@ -359,48 +364,53 @@ export default function EstoquePage() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <Table headers={["Material", "Liga/Especificação", "Tipo", "Espessura", "Dimensões", "Quantidade", "Ações"]}>
+                <Table
+                  headers={["Material / Liga", "Tipo", "Esp.", "Dimensões", "Saldo", "Ações"]}
+                  className="[&_th]:!px-3 [&_th]:!py-3 [&_td]:!px-3 [&_td]:!py-3"
+                >
                   {estoque.map((item) => (
                     <TableRow key={item.id}>
-                        <TableCell className="py-4 pl-4 font-semibold text-slate-600">
-                          {item.material}
+                        <TableCell className="py-3 px-3 font-semibold text-slate-700">
+                          <div>{item.material}</div>
+                          <div className="text-xs font-normal text-slate-500">{item.tipo_material || "-"}</div>
                         </TableCell>
-                        <TableCell className="py-4 text-slate-600">
-                          {item.tipo_material || "-"}
-                        </TableCell>
-                        <TableCell className="py-4">
+                        <TableCell className="py-3 px-3">
                           <span
                             className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium uppercase ${
                               item.tipo_registro === "inteira"
                                 ? "bg-blue-500/10 text-teal-600 border border-teal-200"
-                                : "bg-purple-500/10 text-purple-400 border border-purple-500/20"
+                                : "bg-purple-500/10 text-purple-600 border border-purple-500/20"
                             }`}
                           >
                             {item.tipo_registro === "inteira" ? "Inteira" : "Retalho"}
                           </span>
                         </TableCell>
-                        <TableCell className="py-4 text-center font-mono text-slate-600">
+                        <TableCell className="py-3 px-3 text-center font-mono text-slate-600 whitespace-nowrap">
                           {item.espessura.toFixed(2)} mm
                         </TableCell>
-                        <TableCell className="py-4 text-center font-mono text-slate-600">
-                          {item.largura.toFixed(0)} x {item.comprimento.toFixed(0)} mm
+                        <TableCell className="py-3 px-3 text-center font-mono text-slate-600 whitespace-nowrap">
+                          {item.largura.toFixed(0)} × {item.comprimento.toFixed(0)} mm
                         </TableCell>
-                        <TableCell className="py-4 text-center font-mono text-slate-700 font-bold">
-                          {item.quantidade} un
+                        <TableCell className="py-3 px-3 text-center font-mono text-slate-700 font-bold whitespace-nowrap">
+                          {saldoDisponivel(item)} un
+                          {(item.status==="reservado"||item.status==="consumido"||item.orcamento_id)&&<span className="block text-xs font-normal text-amber-700">{item.status==="consumido"?"Consumido no legado":"Vinculado a orçamento legado"}</span>}
+                          {!!item.quantidade_reservada&&<span className="block text-xs font-normal text-amber-700">{item.quantidade_reservada} reserv. · {(item.quantidade+item.quantidade_reservada)} fís.</span>}
                         </TableCell>
-                        <TableCell className="py-4 text-right pr-4">
-                          <div className="flex items-center justify-end gap-2.5">
+                        <TableCell className="py-3 px-3 text-right">
+                          <div className="flex items-center justify-end gap-2">
                             <button
                               onClick={() => handleEdit(item)}
-                              title="Editar"
-                              className="text-slate-600 hover:text-teal-600 transition-colors p-1"
+                              disabled={!!item.quantidade_reservada}
+                              title={item.quantidade_reservada?"Material reservado na produção":"Editar"}
+                              className="text-slate-600 hover:text-teal-600 disabled:opacity-40 transition-colors p-1"
                             >
                               <Edit className="h-4 w-4" />
                             </button>
                             <button
                               onClick={() => handleDelete(item.id)}
-                              title="Excluir"
-                              className="text-slate-600 hover:text-red-400 transition-colors p-1"
+                              disabled={!!item.quantidade_reservada}
+                              title={item.quantidade_reservada?"Material reservado na produção":"Excluir"}
+                              className="text-slate-600 hover:text-red-500 disabled:opacity-40 transition-colors p-1"
                             >
                               <Trash2 className="h-4 w-4" />
                             </button>

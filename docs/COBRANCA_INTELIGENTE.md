@@ -1,0 +1,9 @@
+# Cobrança inteligente de chapas — primeira integração
+
+Novo modo opt-in na revisão de nesting já existente. Mantém os três modos antigos, fórmulas financeiras e PDF. Usa arranjos retangulares validados pelo servidor e calcula custo por chapa física uma vez, rateado pelas áreas posicionadas. Persiste a decisão no nesting_json e inclui-a no fingerprint existente.
+
+Exemplo FF: chapa 1000 × 2000 e peça 1000 × 1890, sobra nominal 110 mm. Nenhuma faixa externa útil pela regra provisória: cobrar 100% da chapa. Um retalho de grande dimensão pode gerar crédito. A política provisória usa mínimo de 200 mm por lado (referência do motor legado) e folga de 5 mm, e não assume utilidade de sobras internas. Partições disjuntas evitam duplicação de crédito. Não altera cadastros e não cria estoque de retalhos. Material do cliente não tem custo de aquisição. Agrupa por tipo de material, espessura, formato, preço e origem; rejeita retalhos de estoque nesta fase.
+
+**Limites:** área geométrica não comprova aproveitamento comercial nem viabilidade de corte. A peça de largura nominal igual à chapa exige conferir bordas e processo; o teste manual não é autorização de fabricação. O layout manual existente valida limites e sobreposição, não todas as folgas de fabricação. A regra é provisória e não aprende automaticamente com memória ainda. A revisão automática pode não posicionar uma peça de largura total se exigir margem. Verificar com desenhos reais. A aprovação/baixa de estoque e OP ainda não refletem integralmente a alocação por chapa; homologar e corrigir antes de ativar produção. Não inclui perfis, barras, tubos ou CAD real.
+
+Testes: cd backend; PYTHONPATH=. python -m pytest -q tests/test_cobranca_inteligente.py tests/test_nesting_cobranca_inteligente.py tests/test_nesting_review.py. Executar também regressão, build frontend e homologação.

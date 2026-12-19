@@ -7,6 +7,9 @@ import { Button } from "@/components/ui/Button";
 import { Table, TableRow, TableCell } from "@/components/ui/Table";
 import { Badge } from "@/components/ui/Badge";
 import { api } from "@/lib/api";
+import { producao, producaoHabilitada, type Ordem } from "@/lib/producao";
+import { reservaHabilitada } from "@/lib/reservaProducao";
+import PrazoOP from "@/components/orcamento/PrazoOP";
 import { Orcamento, OrcamentoStatus } from "@/types";
 import {
   FileDown,
@@ -33,6 +36,10 @@ export default function OrcamentoDetailPage() {
   const [orcamento, setOrcamento] = useState<Orcamento | null>(null);
   const [loading, setLoading] = useState(true);
   const [statusLoading, setStatusLoading] = useState(false);
+  const [ordem, setOrdem] = useState<Ordem | null>(null);
+  const [statusErro, setStatusErro] = useState("");
+  const statusLock = React.useRef(false);
+  const [pedirPrazo,setPedirPrazo] = useState(false);
   const [exibirProcessos, setExibirProcessos] = useState(true);
   const [activeTab, setActiveTab] = useState<"resumo" | "nesting">("resumo");
   const [nestingResults, setNestingResults] = useState<any[]>([]);
@@ -57,15 +64,25 @@ export default function OrcamentoDetailPage() {
     }
   }, [orcamentoId]);
 
-  const handleUpdateStatus = async (newStatus: OrcamentoStatus) => {
-    setStatusLoading(true);
+  useEffect(() => {
+    if (!producaoHabilitada || orcamento?.status !== OrcamentoStatus.APROVADO) return;
+    let active = true;
+    producao.porOrcamento(orcamentoId).then(o=>{if(active)setOrdem(o)}).catch(()=>{if(active)setStatusErro("Não foi possível consultar a OP. Atualize a página para conferir.")});
+    return ()=>{active=false};
+  }, [orcamentoId, orcamento?.status]);
+
+  const handleUpdateStatus = async (newStatus: OrcamentoStatus, prazo?: string, plano?: import("@/lib/reservaProducao").PlanoReserva) => {
+    if(statusLock.current) return;
+    statusLock.current=true;
+    setStatusLoading(true);setStatusErro("");
     try {
-      await api.updateStatus(orcamentoId, newStatus);
-      loadOrcamento();
+      const atualizado=await api.updateStatus(orcamentoId,newStatus,prazo,plano);
+      setOrcamento(atualizado);
+      setPedirPrazo(false);
     } catch (err) {
-      alert("Erro ao atualizar status");
-      console.error(err);
+      setStatusErro(err instanceof Error?err.message:"Não foi possível atualizar o status. Confira antes de repetir.");
     } finally {
+      statusLock.current=false;
       setStatusLoading(false);
     }
   };
@@ -121,14 +138,16 @@ export default function OrcamentoDetailPage() {
             <ArrowLeft className="h-4 w-4" /> Voltar para lista
           </Link>
           
-          <div className="flex items-start gap-2">
-            <Button
-              variant="secondary"
-              onClick={() => router.push(`/orcamentos/novo?id=${orcamento.id}`)}
-              className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white border-none"
-            >
-              <Edit className="h-4 w-4" /> Editar Orçamento
-            </Button>
+          <div className="flex flex-wrap items-start gap-2">
+            {orcamento.status !== OrcamentoStatus.APROVADO && (
+              <Button
+                variant="primary"
+                onClick={() => router.push(`/orcamentos/novo?id=${orcamento.id}`)}
+                className="flex items-center gap-1.5 !bg-blue-600 hover:!bg-blue-700 !text-white !border-none"
+              >
+                <Edit className="h-4 w-4" /> Editar Orçamento
+              </Button>
+            )}
 
             <div className="flex flex-col gap-2">
               <Button
@@ -150,18 +169,18 @@ export default function OrcamentoDetailPage() {
 
             {activeTab === "nesting" && (
               <Button
-                variant="secondary"
+                variant="primary"
                 onClick={handleDownloadNestingPdf}
-                className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white border-none shadow-[0_0_15px_rgba(16,185,129,0.15)]"
+                className="flex items-center gap-1.5 !bg-emerald-600 hover:!bg-emerald-700 !text-white !border-none shadow-[0_0_15px_rgba(16,185,129,0.15)]"
               >
                 <FileDown className="h-4 w-4" /> PDF do Arranjo
               </Button>
             )}
 
             <Button
-              variant="secondary"
+              variant="primary"
               onClick={handleDownloadRelatorio}
-              className="flex items-center gap-1.5 bg-slate-700 hover:bg-slate-800 text-white border-none"
+              className="flex items-center gap-1.5 !bg-slate-700 hover:!bg-slate-800 !text-white !border-none"
             >
               <FileDown className="h-4 w-4" /> Relatório de Custos
             </Button>
@@ -170,11 +189,22 @@ export default function OrcamentoDetailPage() {
               <React.Fragment>
                 <Button
                   variant="primary"
-                  onClick={() => handleUpdateStatus(OrcamentoStatus.APROVADO)}
+                  onClick={() => {
+                    if (producaoHabilitada !== reservaHabilitada) {
+                      setStatusErro("Produção e reserva precisam estar habilitadas juntas. Solicite a revisão da configuração.");
+                      return;
+                    }
+                    if (producaoHabilitada) {
+                      setStatusErro("");
+                      setPedirPrazo(true);
+                    } else {
+                      handleUpdateStatus(OrcamentoStatus.APROVADO);
+                    }
+                  }}
                   className="flex items-center gap-1.5"
                   loading={statusLoading}
                 >
-                  <Check className="h-4 w-4" /> Aprovar Orçamento
+                  <Check className="h-4 w-4" /> {producaoHabilitada ? "Aprovar e gerar OP" : "Aprovar Orçamento"}
                 </Button>
                 <Button
                   variant="danger"
@@ -189,6 +219,12 @@ export default function OrcamentoDetailPage() {
           </div>
         </div>
 
+        {pedirPrazo && <PrazoOP id={orcamentoId} numero={orcamento.numero} busy={statusLoading} onCancel={()=>setPedirPrazo(false)} onConfirm={(prazo,plano)=>handleUpdateStatus(OrcamentoStatus.APROVADO,prazo,plano)}/>}
+        {statusErro && <p role="alert" className="text-sm text-red-700">{statusErro}</p>}
+        {producaoHabilitada && orcamento.status===OrcamentoStatus.APROVADO && <div className="rounded-xl bg-white border border-slate-200 p-4 flex flex-wrap justify-between items-center gap-2">
+          <div><strong>Orçamento aprovado</strong><p className="text-sm text-slate-600">{ordem?ordem.numero+" · Aguardando conferência técnica":"Consulte a ordem gerada; aprovações anteriores à implantação não possuem OP automática."}</p></div>
+          {ordem && <Link href={"/producao/"+ordem.id} className="rounded-lg bg-teal-700 text-white px-4 py-2 text-sm">Abrir ordem de produção</Link>}
+        </div>}
         {/* Title Block */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white border border-gray-200 rounded-xl p-6 shadow-sm">
           <div className="flex flex-col gap-1.5">
@@ -302,7 +338,7 @@ export default function OrcamentoDetailPage() {
 
             {/* Detailed Items Table */}
             <Card header="Itens e Memória de Cálculo">
-              <Table headers={["Item", "Descrição da Peça", "Material", "Espessura", "Qtd", "Peso Total", "Unitário c/ Imp", "Total c/ Imp"]}>
+              <Table headers={["Item", "Descrição da Peça", "Material", "Espessura", "Qtd", "Peso das peças / cobrança", "Unitário c/ Imp", "Total c/ Imp"]}>
                 {orcamento.itens.map((item, idx) => (
                   <TableRow key={idx}>
                     <TableCell className="font-bold text-slate-800">{idx + 1}</TableCell>
@@ -328,12 +364,16 @@ export default function OrcamentoDetailPage() {
                     <TableCell className="text-slate-700">{item.material}</TableCell>
                     <TableCell className="text-slate-700">{item.espessura} mm</TableCell>
                     <TableCell className="text-center text-slate-700">{item.quantidade}</TableCell>
-                    <TableCell className="text-slate-700">{item.peso_total?.toFixed(2)} kg</TableCell>
+                    <TableCell className="text-slate-700">{item.source_metadata?.pesos?.versao===1 ? <>
+                      <span className="block">{item.source_metadata.pesos.peso_fisico_total_kg.toFixed(3)} kg físico</span>
+                      <span className="block text-xs text-slate-500">{item.source_metadata.pesos.peso_cobrado_kg.toFixed(3)} kg cobrança</span>
+                    </> : <>{item.peso_total?.toFixed(2)} kg <span className="block text-xs text-slate-500">Legado (não conferido)</span></>}</TableCell>
                     <TableCell className="text-slate-700">{formatCurrency(item.preco_unitario_com_imp || 0)}</TableCell>
                     <TableCell className="font-bold text-slate-800">{formatCurrency(item.preco_total || 0)}</TableCell>
                   </TableRow>
                 ))}
               </Table>
+              {orcamento.total_peso_fisico_kg!=null&&orcamento.total_peso_cobrado_kg!=null&&<p className="mt-3 text-sm text-slate-600">Total físico estimado: {orcamento.total_peso_fisico_kg.toFixed(3)} kg · total equivalente de cobrança: {orcamento.total_peso_cobrado_kg.toFixed(3)} kg.</p>}
             </Card>
 
             {/* Financial Summary */}
@@ -404,7 +444,11 @@ export default function OrcamentoDetailPage() {
 
         {/* Tab 2: Arranjo de Chapas / Nesting */}
         {activeTab === "nesting" && (
-          <NestingViewerAdapter nesting={orcamento?.nesting_json || []} itens={orcamento?.itens || []} readOnly={false} />
+          <NestingViewerAdapter
+            nesting={orcamento?.nesting_json || []}
+            itens={orcamento?.itens || []}
+            readOnly={orcamento.status === OrcamentoStatus.APROVADO}
+          />
         )}
       </div>
     </AppLayout>

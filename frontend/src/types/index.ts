@@ -23,6 +23,17 @@ export interface OperacaoItem {
   custo_hora: number;
 }
 
+export interface PesosConferidos {
+  versao: number;
+  metodo_area: string;
+  area_fisica_mm2: number;
+  densidade_fisica_kg_dm3: number;
+  coeficiente_comercial_kg_dm3: number;
+  peso_fisico_unitario_kg: number;
+  peso_fisico_total_kg: number;
+  peso_cobrado_kg: number;
+}
+
 export interface OrcamentoItem {
   descricao: string;
   material: string;
@@ -44,6 +55,8 @@ export interface OrcamentoItem {
   valor_final?: number;
   operacoes: OperacaoItem[];
   observacoes?: string | null;
+
+  source_metadata?: { pesos?: PesosConferidos; [key: string]: unknown } | null;
 
   // Calculados
   velocidade?: number;
@@ -105,6 +118,8 @@ export interface Orcamento {
   total_tributos: number;
   total_comissao: number;
   total_peso: number;
+  total_peso_fisico_kg?: number | null;
+  total_peso_cobrado_kg?: number | null;
   total_custo_mp: number;
   total_fabricacao: number;
 
@@ -157,6 +172,126 @@ export interface ParametroLaser {
   espessura: number;
   avanco: number;
   peck: number;
+}
+
+export type MetodoDobra = "air_bending" | "bottoming" | "coining";
+
+export interface ParametroDobraInput {
+  material: string;
+  espessura_mm: number;
+  raio_interno_mm: number;
+  ferramenta: string;
+  fator_k: number;
+  metodo: MetodoDobra;
+  matriz_v_mm?: number | null;
+  deducao_dobra_90_mm?: number | null;
+  origem_calibracao: string;
+}
+
+export interface ParametroDobra extends ParametroDobraInput {
+  id: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export type DirecaoDobra = "cima" | "baixo";
+export type TipoGeometriaChapa = "plana" | "dobrada" | "conjunto" | "outra" | "desconhecida";
+export type TipoRecorteBlank = "furo_circular" | "recorte_retangular" | "oblongo";
+
+export interface DobraParametrizadaInput {
+  angulo_dobra_graus: number | null;
+  raio_interno_mm: number | null;
+  evidencia: string;
+  direcao: DirecaoDobra | null;
+  fator_k: number | null;
+  ferramenta: string | null;
+  evidencia_fator_k: string;
+}
+
+export interface GeometriaPlanificacaoInput {
+  tipo: TipoGeometriaChapa;
+  blank_retangular: boolean | null;
+  largura_blank_mm: number | null;
+  comprimento_blank_mm: number | null;
+  evidencia_blank: string;
+  perfil_simples: boolean | null;
+  largura_constante_mm: number | null;
+  trechos_tangentes_mm: number[];
+  dobras: DobraParametrizadaInput[];
+  fator_k: number | null;
+  evidencia_fator_k: string;
+  abas_externas_mm: number[];
+  evidencia_abas_externas: string;
+}
+
+export interface RecorteFuroBlankInput {
+  tipo: TipoRecorteBlank;
+  quantidade: number;
+  diametro_mm?: number | null;
+  largura_mm?: number | null;
+  comprimento_mm?: number | null;
+  distancia_linha_dobra_mm?: number | null;
+  evidencia: string;
+}
+
+export interface PlanificacaoRequestPayload {
+  geometria: GeometriaPlanificacaoInput;
+  espessura_mm: number;
+  material: string | null;
+  ferramenta: string | null;
+  usar_tabela_cadastrada: boolean;
+  cotagem_dobras_opostas_confirmada: boolean;
+  recortes_furos: RecorteFuroBlankInput[];
+}
+
+export interface RevisaoPlanificacaoComercialPayload {
+  pedido: PlanificacaoRequestPayload;
+  recortes_completos: boolean;
+  fingerprint_planificacao: string;
+  confirmado: true;
+}
+
+export interface DobraResolvida {
+  indice: number;
+  angulo_dobra_graus: number;
+  raio_interno_mm: number;
+  direcao?: DirecaoDobra | null;
+  fator_k: number;
+  origem_k: "tabela_calibrada" | "perfil_explicito" | "dobra_explicita" | string;
+  evidencia_fator_k: string;
+  recuo_externo_mm: number;
+  arco_neutro_mm: number;
+  deducao_dobra_mm: number;
+  ferramenta?: string | null;
+  metodo?: MetodoDobra | null;
+  matriz_v_mm?: number | null;
+}
+
+export interface PlanificacaoResultado {
+  fingerprint_planificacao?: string;
+  status: "conferir" | "pendente" | string;
+  motivo?: string;
+  origem?: string;
+  largura_mm?: number;
+  comprimento_mm?: number;
+  fator_k?: number;
+  arcos_neutros_mm?: number[];
+  trechos_retos_mm?: number[];
+  linhas_dobra_mm?: number[];
+  dobras_resolvidas?: DobraResolvida[];
+  recuo_externo_mm?: number;
+  deducao_dobra_mm?: number;
+  recuos_externos_mm?: number[];
+  deducoes_dobra_mm?: number[];
+  evidencia?: string;
+  evidencia_fator_k?: string;
+  evidencia_abas_externas?: string;
+  area_bruta_blank_mm2?: number;
+  area_recortes_mm2?: number;
+  area_liquida_blank_mm2?: number;
+  perimetro_blank_mm?: number;
+  entradas_laser?: number;
+  alertas_fabricacao?: string[];
 }
 
 export interface CustoOperacao {

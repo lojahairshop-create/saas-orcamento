@@ -68,6 +68,17 @@ CREATE POLICY "Usuários podem gerenciar itens de arranjo"
     );
 
 -- Trigger para updated_at no arranjos
+CREATE OR REPLACE FUNCTION public.update_modified_column()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+    NEW.updated_at = NOW();
+    RETURN NEW;
+END;
+$$;
+
 CREATE TRIGGER update_arranjos_modtime
 BEFORE UPDATE ON arranjos
-FOR EACH ROW EXECUTE FUNCTION update_modified_column();
+FOR EACH ROW EXECUTE FUNCTION public.update_modified_column();

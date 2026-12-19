@@ -110,10 +110,17 @@ export default function NestingReviewEditor({ payload, initial, onClose, onConfi
         setSheetIndex(target);setSelected(null);
       }}><option value="">Escolher chapa</option>{bins.map((_,i)=>i!==sheetIndex&&<option key={i} value={i}>Chapa {i+1}</option>)}</select></label>
     </div>}
+    {mode === 'inteligente' && sheet?.analise_cobranca && <div className="rounded-lg border border-teal-100 bg-teal-50/40 p-3 mt-3 text-sm">
+      <strong>{sheet.analise_cobranca.decisao === 'chapa_inteira' ? 'Cobrar chapa inteira' : sheet.analise_cobranca.decisao === 'material_cliente' ? 'Material do cliente' : 'Chapa menos retalhos candidatos'}</strong>
+      <p>{sheet.analise_cobranca.motivo}</p>
+      <p>{Number(sheet.analise_cobranca.percentual_cobrado).toFixed(2)}% da chapa cobrada · mínimo provisório {sheet.analise_cobranca.minimo_retalho_mm} mm por lado.</p>
+      <p className="text-xs text-slate-500">Prévia calculada no servidor. Valide novamente após mover peças.</p>
+    </div>}
+    {mode === 'inteligente' && <p className="text-xs text-slate-500 mt-3">Critério provisório: faixas externas de pelo menos 200 × 200 mm, com folga de 5 mm. Revise sobras especiais antes de confirmar.</p>}
     {sheet && !parts.length && <Button variant="secondary" onClick={()=>{setBins(old=>old.filter((_,i)=>i!==sheetIndex));setSheetIndex(0);}}>Remover chapa vazia</Button>}
     <div className="flex flex-wrap items-center gap-4 mt-5 border-t pt-4">
       <label>Cobrar por <select className="border rounded p-2 ml-2" value={mode} disabled={busy} onChange={e=>setMode(e.target.value)}>
-        <option value="individual">Peças — cálculo convencional</option><option value="chapa_inteira">Chapa inteira</option><option value="retalho_arranjado">Retalho arranjado — retângulo ocupado</option>
+        <option value="individual">Peças — cálculo convencional</option><option value="chapa_inteira">Chapa inteira</option><option value="retalho_arranjado">Retalho arranjado — retângulo ocupado</option><option value="inteligente">Cobrança inteligente — sobras comerciais</option>
       </select></label>
       <Button onClick={()=>run(true)} disabled={!bins.length || busy}>Validar arranjo e aplicar cobrança</Button>
       <Button variant="secondary" disabled={busy} onClick={onUseConventional}>Continuar sem nesting</Button>

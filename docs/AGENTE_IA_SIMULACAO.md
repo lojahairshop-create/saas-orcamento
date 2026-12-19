@@ -1,0 +1,9 @@
+# Fase 3 — simulação com cadastros
+
+Endpoints autenticados de consulta e prévia sem gravação, desabilitados por padrão. Backend AGENTE_IA_SIMULACAO_HABILITADA=true junto da flag geral; frontend NEXT_PUBLIC_AGENTE_IA_SIMULACAO_HABILITADA=true.
+
+Escopo inicial: chapas retangulares planas exclusivamente laser (setup opcional explicitamente informado). O operador confirma desenho, perímetro e entradas, material, preço de chapa, formato e condições comerciais. Sem inferir furos, processos ou especificações. Correspondência textual de material/tipo, parâmetros laser exatos, custos/hora obrigatórios e bloqueio de densidade divergente. Usa cadastros globais já existentes, não pesquisa preços externos. O motor de cálculo utiliza a política comercial e tributária legada; não implementa automaticamente a fórmula 5%/35%/32% da FF. Simulação sem salvar, sem baixa de estoque, sem gerar PDF ou OP. A interface só aceita itens sem pendências da extração; divergências precisam ser resolvidas antes, em fluxo futuro. A confirmação é humana, não uma validação independente de CAD.
+
+Cadastros atuais não distinguem preço por forma comercial, fornecedor ou validade. O operador deve verificar que o valor cadastrado se refere a chapa. Densidades legadas divergentes bloqueiam cálculo até correção. Folga/nesting podem impedir encaixe mesmo quando dimensões nominais cabem. Tempos de laser arredondados pelo motor legado, sem estimar inspeção, embalagem, solda, dobra, etc.; não usar para peças que exigem tais processos. Próximos: extração geométrica e processos, preço por formato, revisão de fórmulas, simulação-to-draft segura, chat, memória aplicada a estimativas e testes end-to-end.
+
+Testes: executar pytest tests/test_agente_catalogo.py e regressão, build e homologação com dados não produtivos.

@@ -5,6 +5,10 @@ import {
   ImpostoEstado,
   Material,
   ParametroLaser,
+  ParametroDobra,
+  ParametroDobraInput,
+  PlanificacaoRequestPayload,
+  PlanificacaoResultado,
   CustoOperacao,
   MedidaChapa,
   DashboardResumo,
@@ -36,7 +40,13 @@ class ApiClient {
       let errorMessage = `Erro na requisição (Status: ${response.status})`;
       try {
         const errData = await response.json();
-        errorMessage = errData.detail || errorMessage;
+        if (typeof errData.detail === "string") {
+          errorMessage = errData.detail;
+        } else if (Array.isArray(errData.detail) && errData.detail.length > 0) {
+          errorMessage = errData.detail
+            .map((e: any) => (typeof e?.msg === "string" ? e.msg : JSON.stringify(e)))
+            .join("; ");
+        }
       } catch {
         // Ignorar se não for JSON
       }
@@ -169,11 +179,11 @@ class ApiClient {
     return this.handleResponse<Orcamento>(res);
   }
 
-  async updateStatus(id: string, status: string): Promise<Orcamento> {
+  async updateStatus(id: string, status: string, prazoOp?: string, plano?: import("./reservaProducao").PlanoReserva): Promise<Orcamento> {
     const res = await fetch(`${API_BASE_URL}/orcamentos/${id}/status`, {
       method: "PATCH",
       headers: this.getHeaders(),
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ status, ...(prazoOp ? { prazo_op: prazoOp } : {}), ...(plano ? {plano_estoque: plano} : {}) }),
     });
     return this.handleResponse<Orcamento>(res);
   }
@@ -315,6 +325,61 @@ class ApiClient {
       headers: this.getHeaders(),
     });
     return this.handleResponse<void>(res);
+  }
+
+  async getParametrosDobra(material?: string, espessuraMm?: number): Promise<ParametroDobra[]> {
+    const query = new URLSearchParams();
+    if (material && material.trim()) {
+      query.append("material", material.trim());
+    }
+    if (espessuraMm !== undefined && !Number.isNaN(espessuraMm)) {
+      query.append("espessura_mm", espessuraMm.toString());
+    }
+    const qs = query.toString();
+    const url = qs
+      ? `${API_BASE_URL}/configuracoes/parametros-dobra?${qs}`
+      : `${API_BASE_URL}/configuracoes/parametros-dobra`;
+    const res = await fetch(url, {
+      method: "GET",
+      headers: this.getHeaders(),
+    });
+    return this.handleResponse<ParametroDobra[]>(res);
+  }
+
+  async createParametroDobra(data: ParametroDobraInput): Promise<ParametroDobra> {
+    const res = await fetch(`${API_BASE_URL}/configuracoes/parametros-dobra`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    });
+    return this.handleResponse<ParametroDobra>(res);
+  }
+
+  async updateParametroDobra(id: string, data: ParametroDobraInput): Promise<ParametroDobra> {
+    const res = await fetch(`${API_BASE_URL}/configuracoes/parametros-dobra/${id}`, {
+      method: "PUT",
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    });
+    return this.handleResponse<ParametroDobra>(res);
+  }
+
+  async deleteParametroDobra(id: string): Promise<void> {
+    const res = await fetch(`${API_BASE_URL}/configuracoes/parametros-dobra/${id}`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    return this.handleResponse<void>(res);
+  }
+
+  async planificarPeca(payload: PlanificacaoRequestPayload): Promise<PlanificacaoResultado> {
+    const res = await fetch(`${API_BASE_URL}/agente-ia/planificar`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(30000),
+    });
+    return this.handleResponse<PlanificacaoResultado>(res);
   }
 
   async getCustosOperacao(): Promise<CustoOperacao[]> {

@@ -4,6 +4,7 @@ para calcular itens e orçamentos completos.
 """
 
 from typing import Dict, List, Tuple, Any, Optional
+import math
 
 from app.calculo.formulas import (
     calcular_area,
@@ -138,7 +139,7 @@ class CalculoEngine:
         }
         material_key = aliases.get(material_key, material_key)
 
-        material_params = source.get(material_key, {})
+        material_params = source.get(material_key, source.get(material.upper().strip(), {}))
         if not material_params:
             return (0.0, 0.0)
 
@@ -227,7 +228,22 @@ class CalculoEngine:
         densidade = self.get_densidade(material)
         chapa_arranjada = bool(item_data.get("chapa_arranjada", False))
 
-        if chapa_arranjada:
+        area_contorno = item_data.get("area_liquida_mm2")
+        if area_contorno is not None:
+            # Apenas serviços internos de revisão geométrica ou planificação
+            # conferida fornecem área líquida e rateio de custo. Outros fluxos não mudam.
+            area_contorno=float(area_contorno)
+            densidade=float(item_data.get("densidade_contorno", 0))
+            custo_confirmado=item_data.get("custo_mp_override")
+            if (chapa_arranjada or custo_confirmado is None
+                or not math.isfinite(float(custo_confirmado)) or float(custo_confirmado)<0
+                or not math.isfinite(area_contorno) or not 0<area_contorno<=largura*comprimento+1e-6
+                or not math.isfinite(densidade) or densidade<=0):
+                raise ValueError("Geometria ou custo do contorno não conferido.")
+            area = area_contorno / 1_000_000
+            peso_unitario = area * espessura * densidade
+            peso_total = quantidade * peso_unitario
+        elif chapa_arranjada:
             largura_calc = chapa_l
             comprimento_calc = comprimento + 20.0
             area = (largura_calc / 1000.0) * (comprimento_calc / 1000.0)
@@ -239,19 +255,25 @@ class CalculoEngine:
             pad = max(espessura, 5.0)
             peso_total = quantidade * (espessura * (largura + pad) * (comprimento + pad) * densidade / 1000000.0)
 
-        peso_chapa = calcular_peso_chapa(chapa_l, chapa_c, espessura)
+        if area_contorno is not None:
+            peso_chapa = chapa_l*chapa_c*espessura*densidade/1_000_000
+            # O arranjo real é compartilhado: não inventar capacidade, sobra
+            # ou chapas por item a partir do retângulo envolvente.
+            pecas_por_chapa = qtd_chapas = sobra = retalho = None
+        else:
+            peso_chapa = calcular_peso_chapa(chapa_l, chapa_c, espessura)
 
-        # 4. Peças por chapa (duas orientações com gap=espessura e margem de 5mm na chapa)
-        pecas_por_chapa = calcular_pecas_por_chapa(
-            chapa_l, chapa_c, largura, comprimento, espessura
-        )
+            # 4. Peças por chapa (duas orientações com gap=espessura e margem de 5mm)
+            pecas_por_chapa = calcular_pecas_por_chapa(
+                chapa_l, chapa_c, largura, comprimento, espessura
+            )
 
-        # 5. Qtd chapas
-        qtd_chapas = calcular_qtd_chapas(quantidade, pecas_por_chapa)
+            # 5. Qtd chapas
+            qtd_chapas = calcular_qtd_chapas(quantidade, pecas_por_chapa)
 
-        # 6. Sobra & retalho
-        sobra = calcular_sobra(pecas_por_chapa, qtd_chapas, quantidade)
-        retalho = calcular_retalho(sobra, peso_unitario)
+            # 6. Sobra & retalho
+            sobra = calcular_sobra(pecas_por_chapa, qtd_chapas, quantidade)
+            retalho = calcular_retalho(sobra, peso_unitario)
 
         beneficiamento = bool(item_data.get("beneficiamento", False))
 
