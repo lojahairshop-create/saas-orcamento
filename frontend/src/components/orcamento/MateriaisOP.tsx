@@ -44,11 +44,11 @@ function ConferirChapa({op,chapa,onChange}:{op:string;chapa:ChapaOP;onChange:(c:
     <h3 className="font-semibold">Chapa {chapa.indice+1} · {chapa.material} {chapa.tipo_material} · {chapa.espessura} mm</h3>
     <p>{chapa.largura} × {chapa.comprimento} mm · {chapa.origem==="estoque"?"Estoque próprio":chapa.origem==="compra"?"Compra":"Cliente"} · {({"reservada":"Reservada","compra_pendente":"Aguardando compra","cliente":"Material do cliente","consumida":"Corte confirmado","liberada":"Reserva liberada"} as Record<string,string>)[chapa.estado]}</p>
     {terminal&&<div className="rounded-lg bg-teal-50/70 border border-teal-200 p-3 text-xs text-teal-950 space-y-1">
-      {chapa.estado==="consumida"?<>
+      {chapa.estado==="consumida"&&chapa.origem==="cliente"?<p className="font-medium">Corte do material do cliente confirmado. Nenhuma baixa ou cadastro de retalho no estoque próprio.</p>:chapa.estado==="consumida"?<>
         <p className="font-medium">Baixa definitiva registrada.{retalhosRegistrados.length>0?` ${retalhosRegistrados.length} retalho(s) físico(s) cadastrado(s) no estoque:`:` Nenhum retalho cadastrado.`}</p>
         {retalhosRegistrados.map((r,i)=><p key={i}>Retalho {i+1}: {r.largura.toFixed(2)} × {r.comprimento.toFixed(2)} mm (X {r.x.toFixed(2)}, Y {r.y.toFixed(2)})</p>)}
       </>:<p className="font-medium">Reserva devolvida ao saldo disponível do estoque.</p>}
-      <Link href="/estoque" className="inline-block underline font-medium text-teal-800 pt-1">Conferir saldo em Estoque de Chapas</Link>
+      {chapa.origem!=="cliente"&&<Link href="/estoque" className="inline-block underline font-medium text-teal-800 pt-1">Conferir saldo em Estoque de Chapas</Link>}
     </div>}
     {!terminal&&<form className="space-y-3" onSubmit={e=>{e.preventDefault();void executar()}}>
       {chapa.origem==="estoque"&&<label className="block text-sm">Movimentação<select className="block border rounded p-2 mt-1" value={acao} disabled={busy} onChange={e=>{setAcao(e.target.value as "corte"|"liberar");setConfirmado(false);setRetalhos([])}}><option value="corte">Confirmar corte realizado</option><option value="liberar">Liberar chapa não cortada</option></select></label>}
@@ -69,7 +69,7 @@ function ConferirChapa({op,chapa,onChange}:{op:string;chapa:ChapaOP;onChange:(c:
       </div>}
       {chapa.origem==="cliente"&&<p className="text-sm">As sobras pertencem ao cliente e não entram no estoque da empresa.</p>}
       <label className="block text-sm"><input type="checkbox" checked={confirmado} disabled={busy} onChange={e=>setConfirmado(e.target.checked)}/> {acao==="liberar"?"Confirmo que esta chapa não foi cortada.":"Confirmo que o corte foi realizado e as sobras físicas foram conferidas."}</label>
-      <button disabled={busy||!confirmado||(chapa.origem==="compra"&&!recebida)} className="bg-teal-700 text-white rounded px-3 py-2 text-sm disabled:opacity-40">{busy?"Confirmando…":acao==="liberar"?"Devolver reserva":"Confirmar baixa definitiva"}</button>
+      <button disabled={busy||!confirmado||(chapa.origem==="compra"&&!recebida)} className="bg-teal-700 text-white rounded px-3 py-2 text-sm disabled:opacity-40">{busy?"Confirmando…":acao==="liberar"?"Devolver reserva":chapa.origem==="cliente"?"Confirmar corte do material do cliente":"Confirmar baixa definitiva"}</button>
     </form>}
     {erro&&<p role="alert" className="text-red-700 text-sm">{erro}</p>}
   </section>;

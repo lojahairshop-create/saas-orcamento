@@ -353,6 +353,10 @@ async def create_orcamento(
     if data.modo_cobranca_nesting:
         for sheet in resultado['bins_utilizados']:
             sheet['source_item_ids'] = review_item_ids
+            if agente_contexto is not None:
+                # Identidade do fluxo, não origem física da chapa. A escolha do
+                # material pode continuar em aberto no rascunho retangular.
+                sheet['origem_fluxo'] = 'agente_ia'
 
     # Inserir itens
     items_responses: List[ItemCalculadoResponse] = []
@@ -985,10 +989,13 @@ async def update_status(
     plano_estoque=None,
 ) -> OrcamentoResponse:
     """Atualiza apenas o status do orçamento, processando estoque se aprovado."""
-    supabase = get_supabase_service_client()
-
+    import os
     from app.estoque import reservas
-    if status == "aprovado" and reservas.habilitada():
+    reserva_ativa = reservas.habilitada()
+    op_ativa = os.getenv("ORDENS_PRODUCAO_HABILITADAS", "").lower() == "true"
+    if status == "aprovado" and reserva_ativa != op_ativa:
+        raise HTTPException(503, "Configuração inconsistente: habilite produção e reserva juntas ou mantenha ambas desligadas.")
+    if status == "aprovado" and reserva_ativa:
         from .prazo_op import validar_prazo_op
         try:
             prazo = validar_prazo_op(prazo_op).isoformat()
@@ -999,6 +1006,7 @@ async def update_status(
     if plano_estoque is not None:
         raise HTTPException(503, "Reserva de produção indisponível.")
 
+    supabase = get_supabase_service_client()
     # Buscar status atual do orçamento
     orc_res = (
         supabase.table("orcamentos")
@@ -1021,16 +1029,11 @@ async def update_status(
     if status == "aprovado":
         # O layout comercial já identifica cada chapa física. Nunca caia na
         # baixa antiga por item quando a reserva por OP não estiver habilitada.
-        if any(isinstance(b, dict) and (b.get("origem") in ("estoque", "compra", "cliente") or b.get("estoque_id"))
+        if any(isinstance(b, dict) and (
+                b.get("origem") in ("estoque", "compra", "cliente") or b.get("estoque_id")
+                or b.get("origem_fluxo") == "agente_ia" or b.get("modo_cobranca") == "contorno_inteligente")
                for b in (orc_res.data.get("nesting_json") or [])):
             raise HTTPException(503, "Habilite a reserva de produção para aprovar este arranjo comercial; nenhuma baixa realizada.")
-        import os
-        from .prazo_op import validar_prazo_op
-        if os.getenv("ORDENS_PRODUCAO_HABILITADAS", "").lower() == "true":
-            try:
-                alteracoes["prazo_op"] = validar_prazo_op(prazo_op).isoformat()
-            except ValueError as exc:
-                raise HTTPException(422, str(exc)) from None
     alterado = supabase.table("orcamentos").update(alteracoes).eq(
         "id", orcamento_id
     ).eq("created_by", user_id).eq("status", old_status).execute()

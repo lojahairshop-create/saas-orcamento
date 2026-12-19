@@ -166,7 +166,7 @@ def _prazo_futuro() -> str:
     return (date.today() + timedelta(days=5)).isoformat()
 
 
-def _bootstrap_e_migrar(uri: str) -> tuple[str, str, list[str]]:
+def _bootstrap_e_migrar(uri: str) -> tuple[str, str, list[str], dict]:
     admin = psycopg2.connect(uri)
     admin.autocommit = True
     cur = admin.cursor()
@@ -210,6 +210,7 @@ def _bootstrap_e_migrar(uri: str) -> tuple[str, str, list[str]]:
         )
 
     aplicadas = []
+    legado = {}
     for path in sorted(glob.glob(str(SQL_DIR / "*.sql"))):
         nome = os.path.basename(path)
         sql = Path(path).read_text(encoding="utf-8")
@@ -219,6 +220,25 @@ def _bootstrap_e_migrar(uri: str) -> tuple[str, str, list[str]]:
             sql = re.sub(r'CREATE\s+EXTENSION\s+IF\s+NOT\s+EXISTS\s+"?pg_cron"?\s*;', "-- [local shim pg_cron]", sql, flags=re.I)
         cur.execute(sql)
         aplicadas.append(nome)
+        if nome.startswith("011_"):
+            # Exercitar o upgrade de uma base em uso, não só um schema vazio.
+            uid = str(uuid.uuid4())
+            cur.execute("INSERT INTO auth.users (id,email) VALUES (%s,'legado@homolog.local')", (uid,))
+            aprovado = _insert_orcamento(cur, uid, [{}])
+            rascunho = _insert_orcamento(cur, uid, [])
+            cur.execute("UPDATE public.orcamentos SET status='aprovado',total_nf=432.10,total_peso=12.345 WHERE id=%s", (aprovado,))
+            chapa = _insert_estoque(cur, uid, qty=3)
+            retalho = _insert_estoque(cur, uid, qty=1, tipo_reg="retalho", w=200, h=300)
+            cur.execute("UPDATE public.estoque_chapas SET status='reservado',orcamento_id=%s WHERE id=%s", (rascunho, retalho))
+            snapshots = {}
+            for tabela, filtro, args in (
+                ("orcamentos", "created_by=%s", (uid,)),
+                ("orcamento_itens", "orcamento_id=ANY(%s::uuid[])", ([aprovado, rascunho],)),
+                ("estoque_chapas", "created_by=%s", (uid,)),
+            ):
+                cur.execute(f"SELECT to_jsonb(t) FROM public.{tabela} t WHERE {filtro} ORDER BY id", args)
+                snapshots[tabela] = [r[0] for r in cur.fetchall()]
+            legado = dict(user=uid, aprovado=aprovado, rascunho=rascunho, chapa=chapa, retalho=retalho, snapshots=snapshots)
 
     user_a = str(uuid.uuid4())
     user_b = str(uuid.uuid4())
@@ -227,7 +247,7 @@ def _bootstrap_e_migrar(uri: str) -> tuple[str, str, list[str]]:
         (user_a, user_b),
     )
     admin.close()
-    return user_a, user_b, aplicadas
+    return user_a, user_b, aplicadas, legado
 
 
 def _validar_banco_descartavel(uri):
@@ -277,8 +297,8 @@ def pg_env():
     external_uri = os.getenv("TEST_DATABASE_URL")
     if external_uri:
         _validar_banco_descartavel(external_uri)
-        user_a, user_b, aplicadas = _bootstrap_e_migrar(external_uri)
-        yield {"uri": external_uri, "user_a": user_a, "user_b": user_b, "migracoes": aplicadas}
+        user_a, user_b, aplicadas, legado = _bootstrap_e_migrar(external_uri)
+        yield {"uri": external_uri, "user_a": user_a, "user_b": user_b, "migracoes": aplicadas, "legado": legado}
         return
 
     if pgserver is None:
@@ -289,8 +309,8 @@ def pg_env():
     try:
         with pgserver.get_server(pgdata, cleanup_mode="delete") as pg:
             uri = pg.get_uri()
-            user_a, user_b, aplicadas = _bootstrap_e_migrar(uri)
-            yield {"uri": uri, "user_a": user_a, "user_b": user_b, "migracoes": aplicadas}
+            user_a, user_b, aplicadas, legado = _bootstrap_e_migrar(uri)
+            yield {"uri": uri, "user_a": user_a, "user_b": user_b, "migracoes": aplicadas, "legado": legado}
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -329,6 +349,29 @@ def test_pg_todas_16_migracoes_aplicam_limpamente(pg_env):
             )
             cols = {r[0] for r in cur.fetchall()}
             assert cols == {"chapa_arranjada", "valor_pintura", "valor_final", "source_metadata"}
+    finally:
+        c.close()
+
+
+def test_pg_upgrade_preserva_dados_legados_sem_gerar_op_ou_reservas(pg_env):
+    anterior = pg_env["legado"]
+    assert anterior
+    c = _new_conn(pg_env["uri"])
+    try:
+        with c.cursor() as cur:
+            for tabela, linhas in anterior["snapshots"].items():
+                cur.execute(f"SELECT to_jsonb(t) FROM public.{tabela} t WHERE id=ANY(%s::uuid[]) ORDER BY id",
+                            ([r["id"] for r in linhas],))
+                novas = [r[0] for r in cur.fetchall()]
+                assert [{k: r[k] for k in old} for old, r in zip(linhas, novas)] == linhas
+                assert len(novas) == len(linhas)
+                if tabela == "estoque_chapas":
+                    assert all(r["quantidade_reservada"] == 0 for r in novas)
+                if tabela == "orcamento_itens":
+                    assert all(r["source_metadata"] is None for r in novas)
+            for tabela in ("ordens_producao", "op_reserva_chapas"):
+                cur.execute(f"SELECT count(*) FROM public.{tabela} WHERE user_id=%s", (anterior["user"],))
+                assert cur.fetchone()[0] == 0
     finally:
         c.close()
 
@@ -1440,6 +1483,11 @@ class _PgQuery:
         self.conditions, self.args = [], []
         self.order_by = None
         self.qty, self.offset, self.one = None, 0, False
+        self.changes = None
+
+    def update(self, changes):
+        self.changes = changes
+        return self
 
     def select(self, columns):
         self.cols = columns
@@ -1493,8 +1541,14 @@ class _PgQuery:
         from psycopg2 import sql
         cols = sql.SQL("*") if self.cols == "*" else sql.SQL(",").join(
             sql.Identifier(c.strip()) for c in self.cols.split(","))
-        query = sql.SQL("SELECT {} FROM public.{}").format(cols, sql.Identifier(self.table))
-        args = list(self.args)
+        if self.changes is None:
+            query = sql.SQL("SELECT {} FROM public.{}").format(cols, sql.Identifier(self.table))
+            args = list(self.args)
+        else:
+            assert self.conditions, "Atualização de teste exige filtro"
+            query = sql.SQL("UPDATE public.{} SET {}").format(sql.Identifier(self.table),
+                sql.SQL(",").join(sql.SQL("{}=%s").format(sql.Identifier(k)) for k in self.changes))
+            args = list(self.changes.values()) + list(self.args)
         if self.conditions:
             query += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(self.conditions)
         if self.order_by:
@@ -1506,7 +1560,10 @@ class _PgQuery:
         try:
             with c, c.cursor() as cur:
                 # JSON conserva o contrato de tipos recebido via PostgREST.
-                cur.execute(sql.SQL("SELECT row_to_json(r) FROM ({}) r").format(query), args)
+                if self.changes is None:
+                    cur.execute(sql.SQL("SELECT row_to_json(r) FROM ({}) r").format(query), args)
+                else:
+                    cur.execute(sql.SQL("WITH alteradas AS ({} RETURNING *) SELECT row_to_json(r) FROM alteradas r").format(query), args)
                 rows = [r[0] for r in cur.fetchall()]
                 if self.one:
                     assert len(rows) == 1
@@ -1700,3 +1757,87 @@ async def test_pg_blank_peso_fisico_snapshot_e_op(pg_env, monkeypatch):
     assert item["peso_total_kg"] == pytest.approx(4.716)
     assert item["peso_unitario_kg"] == pytest.approx(.4716)
     assert "peso_cobrado_kg" not in item and "coeficiente_comercial_kg_dm3" not in item
+
+
+@pytest.mark.asyncio
+async def test_pg_servico_legado_funciona_com_flags_desligadas_apos_upgrade(pg_env, monkeypatch):
+    """Aprovação real pela API de serviço, não apenas pelo SQL isolado."""
+    from app.orcamentos import service
+    uri, antigo = pg_env["uri"], pg_env["legado"]
+    uid = antigo["user"]
+    db = _PgTransport(uri)
+    monkeypatch.setattr(service, "get_supabase_service_client", lambda: db)
+    monkeypatch.delenv("ORDENS_PRODUCAO_HABILITADAS", raising=False)
+    monkeypatch.delenv("ESTOQUE_RESERVA_HABILITADA", raising=False)
+    # Rascunho novo no modo manual legado, após migração, sem reserva antiga nele.
+    c = _new_conn(uri)
+    with c, c.cursor() as cur:
+        oid = _insert_orcamento(cur, uid, [])
+    c.close()
+    assert (await service.update_status(oid, "aprovado", uid)).status == "aprovado"
+    assert db.table("ordens_producao").select("*").eq("orcamento_id", oid).execute().data == []
+    saldo = db.table("estoque_chapas").select("*").eq("id", antigo["chapa"]).single().execute().data
+    assert (saldo["quantidade"], saldo["quantidade_reservada"]) == (2, 0)
+    # Retry não repete a baixa antiga.
+    await service.update_status(oid, "aprovado", uid)
+    assert db.table("estoque_chapas").select("quantidade").eq("id", antigo["chapa"]).single().execute().data["quantidade"] == 2
+
+
+def test_pg_aprovacao_direta_e_rollback_de_flags_nao_burlam_reserva(pg_env):
+    uri = pg_env["uri"]
+    uid = str(uuid.uuid4())
+    admin = _new_conn(uri, role=None)
+    with admin, admin.cursor() as cur:
+        cur.execute("INSERT INTO auth.users(id,email) VALUES (%s,'rollback@homolog.local')", (uid,))
+    admin.close()
+    c = _new_conn(uri)
+    with c, c.cursor() as cur:
+        legado = _insert_orcamento(cur, uid, [])
+        agente = _insert_orcamento(cur, uid, [{"modo_cobranca":"inteligente","origem_fluxo":"agente_ia"}])
+        anterior = _insert_orcamento(cur, uid, [{"modo_cobranca":"inteligente"}])
+        cur.execute("UPDATE public.orcamento_itens SET source_metadata=%s::jsonb WHERE orcamento_id=%s",
+                    ('{"origem":"agente_ia"}', anterior))
+        contorno = _insert_orcamento(cur, uid, [{"modo_cobranca":"contorno_inteligente","origem":"compra"}])
+    c.close()
+    auth = _new_conn(uri, role="authenticated", user_id=uid)
+    try:
+        with auth.cursor() as cur:
+            for prazo in (None, _prazo_futuro()):
+                cur.execute("SAVEPOINT s")
+                cur.execute("SELECT set_config('metalcut.movimento_op','on',true)")
+                with pytest.raises(psycopg2.Error, match="Aprovação exige o serviço"):
+                    cur.execute("UPDATE public.orcamentos SET status='aprovado',prazo_op=%s WHERE id=%s", (prazo, legado))
+                cur.execute("ROLLBACK TO SAVEPOINT s")
+            with pytest.raises(psycopg2.Error, match="Crie o orçamento como rascunho"):
+                cur.execute("INSERT INTO public.orcamentos(numero,created_by,cliente_nome,cliente_estado,status) VALUES (%s,%s,'Teste','SP','aprovado')",
+                            (f"ORC-BYPASS-{uuid.uuid4().hex[:8]}", uid))
+    finally:
+        auth.close()
+    c = _new_conn(uri)
+    try:
+        with c, c.cursor() as cur:
+            for oid in (agente, anterior, contorno):
+                for prazo in (None, _prazo_futuro()):
+                    cur.execute("SAVEPOINT s")
+                    with pytest.raises(psycopg2.Error, match="Arranjo comercial exige aprovação com reserva"):
+                        cur.execute("UPDATE public.orcamentos SET status='aprovado',prazo_op=%s WHERE id=%s", (prazo, oid))
+                    cur.execute("ROLLBACK TO SAVEPOINT s")
+        # Cria reserva pela RPC, depois simula tentativa de aprovação antiga após desligar flags.
+        eid, _, op, [chapa] = _aprovar_fixture(uri, uid, qty=2, num_chapas=1)
+        with c, c.cursor() as cur:
+            cur.execute("SAVEPOINT s")
+            with pytest.raises(psycopg2.Error, match="Há reservas ativas"):
+                cur.execute("UPDATE public.orcamentos SET status='aprovado' WHERE id=%s", (legado,))
+            cur.execute("ROLLBACK TO SAVEPOINT s")
+            cur.execute("SELECT status FROM public.orcamentos WHERE id=%s", (legado,))
+            assert cur.fetchone()[0] == "rascunho"
+            cur.execute("SELECT quantidade,quantidade_reservada FROM public.estoque_chapas WHERE id=%s", (eid,))
+            assert cur.fetchone() == (1, 1)
+            cur.execute("SELECT public.finalizar_chapa_op(%s,%s,%s,%s::jsonb)",
+                        (op, chapa, uid, json.dumps(dict(acao="liberar",confirmado=True,compra_recebida=False,retalhos=[]))))
+            assert cur.fetchone()[0]["estado"] == "liberada"
+            cur.execute("UPDATE public.orcamentos SET status='aprovado' WHERE id=%s", (legado,))
+            cur.execute("SELECT count(*) FROM public.ordens_producao WHERE orcamento_id=%s", (legado,))
+            assert cur.fetchone()[0] == 0
+    finally:
+        c.close()

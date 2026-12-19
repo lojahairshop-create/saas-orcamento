@@ -27,11 +27,44 @@ declare
   v_itens jsonb;
   v_pendencias jsonb;
 begin
+  if TG_OP = 'INSERT' then
+    -- Uma aprovação tem de passar pela transição e pelo fluxo comercial.
+    if new.status = 'aprovado' then
+      raise exception 'Crie o orçamento como rascunho antes de aprovar.';
+    end if;
+    return new;
+  end if;
   if old.status = 'aprovado' and new.status <> 'aprovado'
       and exists (select 1 from public.ordens_producao where orcamento_id = new.id) then
     raise exception 'OP existente: revisão ou cancelamento exige fluxo próprio.';
   end if;
   if new.status <> 'aprovado' or old.status = 'aprovado' then
+    return new;
+  end if;
+  -- O backend é o único autorizado a aprovar; não usar ausência de prazo
+  -- como brecha de RLS. O prazo nulo é o fluxo legado SEM OP, apenas para
+  -- orçamentos que não exigem reserva comercial.
+  if current_user <> 'service_role' then
+    raise exception 'Aprovação exige o serviço de orçamento.';
+  end if;
+  if (
+    exists (
+      select 1 from jsonb_array_elements(
+        case when jsonb_typeof(new.nesting_json)='array' then new.nesting_json else '[]'::jsonb end
+      ) b
+      where b->>'origem' in ('estoque','compra','cliente')
+         or nullif(b->>'estoque_id','') is not null
+         or b->>'origem_fluxo'='agente_ia'
+         or b->>'modo_cobranca'='contorno_inteligente'
+    )
+    or exists (
+      select 1 from public.orcamento_itens i where i.orcamento_id=new.id
+        and to_jsonb(i)->'source_metadata'->>'origem'='agente_ia'
+    )
+  ) and current_setting('metalcut.movimento_op',true) is distinct from 'on' then
+    raise exception 'Arranjo comercial exige aprovação com reserva de produção.';
+  end if;
+  if new.prazo_op is null and current_setting('metalcut.movimento_op',true) is distinct from 'on' then
     return new;
   end if;
   if old.status not in ('rascunho','pendente') then
@@ -102,6 +135,9 @@ end;
 $$;
 revoke all on function public.gerar_op_na_aprovacao() from public, anon, authenticated;
 grant execute on function public.gerar_op_na_aprovacao() to service_role;
+create trigger impedir_insercao_aprovada
+before insert on public.orcamentos
+for each row execute function public.gerar_op_na_aprovacao();
 create trigger gerar_op_na_aprovacao
 after update of status on public.orcamentos
 for each row when (old.status is distinct from new.status)

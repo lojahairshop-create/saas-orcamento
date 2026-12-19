@@ -58,3 +58,53 @@ Casos sintéticos executados de ponta a ponta:
 **Validações locais da consolidação:** 411 testes principais (incluindo 24 de homologação PostgreSQL e proteção da URI), 5 QA scripts, 45 Vitest, TypeScript sem erros, build Next.js com 12 rotas e benchmark True Shape 18/18 completos e válidos (2,641 s). A suíte de concorrência foi executada com conexões TCP reais ao PostgreSQL 16.2; shims apenas para extensões ausentes conforme fixture. Os arquivos industriais utilizados nos novos casos são geometrias sintéticas; não houve corte físico. A ponte de testes não homologa PostgREST/GoTrue nativos.
 
 **Próxima homologação:** verificar primeiro, em modo somente leitura, o histórico e o estado do schema de um ambiente staging separado e autorizado. Não reaplicar indiscriminadamente migrações previamente instaladas; se uma revisão antiga de 011–016 já estiver aplicada, preparar uma migração aditiva específica após verificar as diferenças. Confirmar backup e autorização antes de qualquer alteração nesse ambiente. Validar login real, RLS via JWT/PostgREST, flags desabilitadas/habilitadas, PDFs/DXFs reais anonimizados, planificação calibrada e fluxo comercial no navegador. Nenhuma alteração de banco remoto, ativação de flags ou deploy faz parte desta consolidação.
+
+## Implantação gradual: atualização a partir do legado e rollback seguro
+
+O teste PostgreSQL também semeia orçamentos (inclusive aprovado), itens e estoque (inclusive retalho vinculado e reservado pelo modelo antigo) **após 011 e antes de 012**. Compara todos os campos preexistentes após aplicar 012–016, verifica ausência de OP/reserva retroativa e aprova um orçamento manual por meio do serviço de status com as flags desligadas. Não migra saldos antigos por tentativa de dedução; a nova coluna `quantidade_reservada` começa com zero.
+
+Após instalar o schema, existem dois modos suportados para novas aprovações:
+
+| Flags backend | Comportamento |
+|---|---|
+| `ORDENS_PRODUCAO_HABILITADAS=false` e `ESTOQUE_RESERVA_HABILITADA=false` | A API mantém o fluxo antigo de aprovação manual (sem OP nem prazo operacional, baixa legada). Rascunhos do agente/contornos e planos com origem explícita ficam bloqueados para evitar uma baixa incorreta. |
+| Ambas `true` | Aprovação com prazo real e arranjo validado, via RPC transacional; reserva física, OP, baixa somente após corte conferido. Rascunhos antigos sem arranjo compatível precisam de nova revisão antes de aprovar. |
+| Apenas uma `true` | HTTP 503 antes de qualquer alteração de status/estoque. Não usar OP isolada com a baixa legada. |
+
+As flags frontend correspondentes (`NEXT_PUBLIC_ORDENS_PRODUCAO_HABILITADAS` e `NEXT_PUBLIC_ESTOQUE_RESERVA_HABILITADA`) têm de coincidir com o backend. Ambas são decididas no build. A interface informa quando estiverem inconsistentes; o backend e o banco mantêm as proteções mesmo se o cliente estiver desatualizado.
+
+O banco não aceita INSERT já aprovado, nem UPDATE para aprovado com papel `authenticated`, mesmo sem prazo ou com marcador de movimento forjado. O serviço legado pode aprovar sem prazo apenas fora do fluxo comercial novo. A origem do fluxo do agente fica explícita em `nesting_json[*].origem_fluxo` (não confundir com a origem **física** da chapa). O trigger também reconhece a metadata de rascunhos do agente anteriores a esse campo. Não é possível desviar o arranjo comercial para a aprovação antiga usando apenas um prazo.
+
+**Inspeção preliminar somente leitura em staging autorizado.** Antes de escolher migrações, conferir histórico, colunas e objetos já instalados, e contar inconsistências sem expor registros de clientes:
+```sql
+begin read only;
+set local statement_timeout = '10s';
+select relname, relrowsecurity from pg_class c join pg_namespace n on n.oid=c.relnamespace
+where n.nspname='public' and relname in
+ ('arranjos','orcamentos','orcamento_itens','estoque_chapas','agente_ia_memoria','ordens_producao',
+  'agente_ia_criacoes','parametros_dobra','op_reserva_chapas');
+select table_name,column_name,data_type,is_nullable from information_schema.columns
+where table_schema='public' and (table_name,column_name) in
+ (('orcamentos','nesting_json'),('orcamentos','prazo_op'),
+  ('orcamento_itens','source_metadata'),('orcamento_itens','chapa_arranjada'),
+  ('orcamento_itens','valor_pintura'),('orcamento_itens','valor_final'),('estoque_chapas','quantidade_reservada'));
+select p.oid::regprocedure as assinatura,md5(pg_get_functiondef(p.oid)) as revisao
+from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+where n.nspname='public' and p.proname in ('update_modified_column','gerar_op_na_aprovacao',
+ 'salvar_rascunho_agente','snapshot_reserva_op','aprovar_reserva_op','finalizar_chapa_op','proteger_orcamento_op_reservada');
+select count(*) filter (where quantidade < 0) as saldo_negativo,
+       count(*) filter (where created_by is null) as sem_responsavel,
+       count(*) filter (where status='reservado' or orcamento_id is not null) as vinculos_legados
+from public.estoque_chapas;
+rollback;
+```
+
+Se 001–011 estiverem completos e 012–016 ainda não tiverem sido aplicados:
+1. Confirmar que não é produção, fazer backup recuperável e acordar janela de manutenção. Conferir `update_modified_column`/trigger de 011; nunca recriar tabelas de arranjo já existentes.
+2. Resolver manualmente eventuais saldos negativos, registros sem dono e divergências do histórico (não apagar nem atribuir material a usuários arbitrariamente). Aplicar somente 012–016, em ordem. Em banco vazio, aplicar 001–016. Se houver qualquer revisão anterior de 012–016 já instalada, parar e preparar uma migração incremental correspondente; os scripts dessas versões não são reexecutáveis.
+3. Validar o aplicativo com flags desligadas e depois ligar as duas flags de reserva/OP em conjunto em backend e frontend de staging, além das demais flags do agente necessárias. Confirmar integração, autenticação/RLS reais e PDFs industriais anonimizados.
+4. Antes de produção, exigir aceite do operador e teste de recuperação de backup. Não ativar flags automaticamente. Não prometer ótimo global, planificação complexa sem evidência ou saída CNC homologada.
+
+**Rollback:** não remover tabelas, colunas, OPs ou reservas após uso. Desligar primeiro as entradas de novos fluxos, manter a tela e as rotas de produção/reserva disponíveis durante a drenagem, realizar corte/liberação com conferência, conferir o saldo reservado e encerrar os movimentos pendentes. Só depois voltar ao modo legado e sincronizar as duas flags no backend/frontend. Mesmo se alguém desligar as flags prematuramente, o banco bloqueia nova aprovação antiga enquanto houver chapa própria reservada naquele usuário. A proteção não torna a baixa legada atomicamente transacional e não substitui uma janela coordenada para mudanças de versão; não executar versões antigas e novas em paralelo escrevendo no mesmo banco.
+
+**Evidência local da revisão de implantação:** 424 testes principais com PostgreSQL 16.2 e PDFs + 5 QA, 46 Vitest, TypeScript e build Next.js aprovados; benchmark 18/18 arranjos completos e válidos. Navegação Chromium headless com Next.js de produção local e FastAPI reais, usando PostgreSQL descartável e somente o transporte local de teste para SELECT/RPC e autenticação sintética. Com o seed 002 original, foram simulados, persistidos, visualizados, exportados em PDF, aprovados e encerrados quatro orçamentos sintéticos: inox de estoque, aço carbono comprado, alumínio comprado e alumínio do cliente. Conferência do peso físico e comercial na tela, somente peso físico na OP, seleção das origens, recebimento e corte explícitos, reserva do inox (2 livres → 1 livre + 1 reservado → 1 livre), retalho medido cadastrado e ausência de mudança de saldo próprio nas outras três operações. Zero erros JS ou HTTP não esperados (excluído favicon se ausente). Não substitui o teste com Supabase Auth/PostgREST nativos, arquivos reais ou corte industrial físico.

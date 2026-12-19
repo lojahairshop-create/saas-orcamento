@@ -8,6 +8,7 @@ import { Table, TableRow, TableCell } from "@/components/ui/Table";
 import { Badge } from "@/components/ui/Badge";
 import { api } from "@/lib/api";
 import { producao, producaoHabilitada, type Ordem } from "@/lib/producao";
+import { reservaHabilitada } from "@/lib/reservaProducao";
 import PrazoOP from "@/components/orcamento/PrazoOP";
 import { Orcamento, OrcamentoStatus } from "@/types";
 import {
@@ -188,7 +189,18 @@ export default function OrcamentoDetailPage() {
               <React.Fragment>
                 <Button
                   variant="primary"
-                  onClick={() => producaoHabilitada ? setPedirPrazo(true) : handleUpdateStatus(OrcamentoStatus.APROVADO)}
+                  onClick={() => {
+                    if (producaoHabilitada !== reservaHabilitada) {
+                      setStatusErro("Produção e reserva precisam estar habilitadas juntas. Solicite a revisão da configuração.");
+                      return;
+                    }
+                    if (producaoHabilitada) {
+                      setStatusErro("");
+                      setPedirPrazo(true);
+                    } else {
+                      handleUpdateStatus(OrcamentoStatus.APROVADO);
+                    }
+                  }}
                   className="flex items-center gap-1.5"
                   loading={statusLoading}
                 >

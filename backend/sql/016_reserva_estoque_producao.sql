@@ -93,6 +93,18 @@ for each row execute function public.proteger_itens_op_reservada();
 create function public.proteger_orcamento_op_reservada() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
+  -- Um rollback de flags não pode levar uma aprovação legada a efetuar
+  -- baixas sobre chapas comprometidas. Drenar as reservas antes de voltar
+  -- ao modo antigo. A RPC de reserva usa o marcador e service_role.
+  -- SECURITY DEFINER altera current_user: o papel efetivo da sessão está
+  -- em current_setting('role'), definido pelo PostgREST (SET ROLE).
+  if old.status <> 'aprovado' and new.status='aprovado'
+     and not ((current_setting('role', true)='service_role'
+               or (current_setting('role', true)='none' and session_user='service_role'))
+              and current_setting('metalcut.movimento_op',true) is not distinct from 'on')
+     and exists(select 1 from public.op_reserva_chapas r where r.user_id=new.created_by and r.estado='reservada') then
+    raise exception 'Há reservas ativas de produção; finalize-as antes de aprovar pelo fluxo legado';
+  end if;
   if exists(select 1 from public.ordens_producao o join public.op_reserva_chapas r on r.op_id=o.id where o.orcamento_id=old.id)
      and (to_jsonb(old)-'updated_at') is distinct from (to_jsonb(new)-'updated_at') then
     raise exception 'OP com plano de material: revisão exige fluxo próprio';

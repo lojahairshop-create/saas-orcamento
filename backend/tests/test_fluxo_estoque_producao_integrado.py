@@ -158,3 +158,39 @@ def test_identidade_divergente_ou_sem_snapshot_bloqueia_reserva():
     with pytest.raises(HTTPException): reservas.montar_chapas(s)
     b['identidade_estoque']={'material':'ALUMINIO','tipo_material':'304'}
     with pytest.raises(HTTPException): reservas.montar_chapas(s)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reserva,op", [("true","false"),("false","true")])
+async def test_flags_parciais_bloqueiam_aprovacao_antes_de_consulta(monkeypatch,reserva,op):
+    monkeypatch.setenv("ESTOQUE_RESERVA_HABILITADA",reserva)
+    monkeypatch.setenv("ORDENS_PRODUCAO_HABILITADAS",op)
+    def sem_banco():
+        pytest.fail("Configuração incompatível não pode iniciar acesso ao banco")
+    monkeypatch.setattr(service,"get_supabase_service_client",sem_banco)
+    with pytest.raises(HTTPException,match="Configuração inconsistente") as exc:
+        await service.update_status("id","aprovado",USER_A)
+    assert exc.value.status_code==503
+
+
+@pytest.mark.asyncio
+async def test_rascunho_retangular_agente_nao_cai_em_baixa_legada(monkeypatch):
+    from app.agente_ia.catalogo import simular
+    from app.agente_ia.rascunho import CriarRascunho, criar
+    from test_agente_catalogo import entrada,cat
+    db = _FakeSupabase()
+    monkeypatch.setattr(service,"get_supabase_service_client",lambda:db)
+    monkeypatch.setattr("app.database.get_supabase_service_client",lambda:db)
+    monkeypatch.delenv("ESTOQUE_RESERVA_HABILITADA",raising=False)
+    monkeypatch.delenv("ORDENS_PRODUCAO_HABILITADAS",raising=False)
+    pedido=entrada()
+    previa=simular(pedido,cat())
+    req=CriarRascunho(chave=uuid4(),fingerprint=previa["fingerprint"],simulacao=pedido,
+        cliente_nome="Cliente",condicao_pagamento="30 dias",prazo_entrega="10 dias",frete="FOB",validade=15,confirmado=True)
+    r=await criar(req,USER_A,cat)
+    assert all(b["origem_fluxo"]=="agente_ia" for b in r.nesting_json)
+    with pytest.raises(HTTPException,match="Habilite a reserva") as exc:
+        await service.update_status(r.id,"aprovado",USER_A)
+    assert exc.value.status_code==503
+    assert db.store["orcamentos"][0]["status"]=="rascunho"
+    assert "estoque_chapas" not in db.store

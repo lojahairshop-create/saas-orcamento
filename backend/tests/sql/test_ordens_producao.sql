@@ -17,8 +17,14 @@ begin
   if exists(select 1 from public.ordens_producao where orcamento_id in(a,r)) then
     raise exception 'Fixtures já possuem OP.';
   end if;
-  -- Sem prazo manual, a aprovação inteira deve falhar.
-  update public.orcamentos set prazo_op=null where id=a;
+  -- Com as flags desligadas, a atualização legada sem prazo não cria OP.
+  update public.orcamentos set status='aprovado', prazo_op=null where id=a;
+  if exists(select 1 from public.ordens_producao where orcamento_id=a) then
+    raise exception 'Aprovação legada criou OP.';
+  end if;
+  update public.orcamentos set status='rascunho' where id=a;
+  -- No fluxo de reserva, sem prazo manual, a aprovação inteira falha.
+  perform set_config('metalcut.movimento_op','on',true);
   begin
     update public.orcamentos set status='aprovado' where id=a;
     raise exception 'TESTE: aprovação sem prazo foi aceita.';
@@ -26,6 +32,7 @@ begin
     if SQLERRM <> 'Informe uma data de entrega válida para a OP.' then raise; end if;
   end;
   update public.orcamentos set status='aprovado', prazo_op=(now() at time zone 'America/Sao_Paulo')::date+10 where id=a;
+  perform set_config('metalcut.movimento_op','off',true);
   if (select data_entrega from public.ordens_producao where orcamento_id=a) is distinct from (now() at time zone 'America/Sao_Paulo')::date+10 then
     raise exception 'Prazo operacional não registrado.';
   end if;
