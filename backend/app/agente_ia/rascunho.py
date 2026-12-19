@@ -22,7 +22,12 @@ class CriarRascunho(BaseModel):
     confirmado: Literal[True]
 
 def hash_pedido(pedido):
-    return hashlib.sha256(json.dumps(pedido.model_dump(mode='json'),sort_keys=True,ensure_ascii=False,allow_nan=False).encode()).hexdigest()
+    dados = pedido.model_dump(mode='json')
+    # Preserva chaves idempotentes de rascunhos anteriores ao novo registro opcional.
+    for item in dados['simulacao']['itens']:
+        if item.get('conferencia_divergencias') is None:
+            item.pop('conferencia_divergencias', None)
+    return hashlib.sha256(json.dumps(dados,sort_keys=True,ensure_ascii=False,allow_nan=False).encode()).hexdigest()
 
 def montar(pedido,catalogo,engine, *, resolver_planificacao=None):
     if not all(x.strip() for x in (pedido.cliente_nome,pedido.condicao_pagamento,pedido.prazo_entrega)):

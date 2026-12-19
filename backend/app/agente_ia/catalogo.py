@@ -1,7 +1,7 @@
 """Consulta e simulação explícita. Não grava orçamentos nem altera cadastros."""
 import math
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .regras import material_norm, RevisaoPlanificacaoComercial
 from app.calculo.planificacao import avaliar_recortes_blank
 from app.calculo.pesos import estimar_peso_fisico
@@ -58,6 +58,34 @@ class DadosComerciaisPeca(Estrito):
     preco_chapa_conferido: Literal[True]
 
 
+class ConferenciaDivergencias(Estrito):
+    """Registro do aceite humano: desenho vigente define requisitos técnicos."""
+    campos: list[Literal['material', 'espessura']] = Field(min_length=1, max_length=2)
+    material_lista: str | None = Field(max_length=120)
+    espessura_lista_mm: float | None
+    material_confirmado: str = Field(min_length=1, max_length=120)
+    espessura_confirmada_mm: float = Field(gt=0, le=100)
+    evidencia_pedido: str = Field(min_length=1, max_length=1000)
+    evidencia_desenho: str = Field(min_length=1, max_length=1000)
+    justificativa: str = Field(min_length=1, max_length=500)
+    confirmado: Literal[True]
+
+    @model_validator(mode='after')
+    def validar(self):
+        if len(set(self.campos)) != len(self.campos) or not all(
+            v.strip() for v in (self.material_confirmado, self.evidencia_pedido, self.evidencia_desenho, self.justificativa)
+        ):
+            raise ValueError('Confira a fonte e justifique a resolução das divergências.')
+        esperados = set()
+        if material_norm(self.material_lista) and material_norm(self.material_lista) != material_norm(self.material_confirmado):
+            esperados.add('material')
+        if self.espessura_lista_mm is not None and self.espessura_lista_mm != self.espessura_confirmada_mm:
+            esperados.add('espessura')
+        if set(self.campos) != esperados:
+            raise ValueError('O registro deve incluir todas e somente as divergências demonstradas.')
+        return self
+
+
 class PecaConferida(DadosComerciaisPeca):
     largura: float = Field(gt=0, le=20000)
     comprimento: float = Field(gt=0, le=20000)
@@ -67,6 +95,15 @@ class PecaConferida(DadosComerciaisPeca):
     chapa_plana_somente_laser: Literal[True] | None = None
     blank_retangular_conferido: Literal[True] | None = None
     planificacao_conferida: RevisaoPlanificacaoComercial | None = None
+    conferencia_divergencias: ConferenciaDivergencias | None = None
+
+    @model_validator(mode='after')
+    def conferir_divergencias(self):
+        r = self.conferencia_divergencias
+        if r is not None and (material_norm(r.material_confirmado) != material_norm(self.material_desenho)
+                              or r.espessura_confirmada_mm != self.espessura):
+            raise ValueError('Material ou espessura mudaram após a conferência das divergências.')
+        return self
 
 
 class DadosSimulacao(Estrito):
@@ -178,6 +215,8 @@ def preparar(pedido, catalogo, engine, *, geometrias=None, resolver_planificacao
             quantidade=p.quantidade,chapa_l=w,chapa_c=h,preco_kg=preco,margem_lucro=pedido.margem,taxa_comissao=pedido.comissao,
             beneficiamento=p.material_cliente,origem_material='cliente' if p.material_cliente else 'chapa_inteira',operacoes=ops,
             source_metadata=dict(codigo=p.codigo,revisao=p.revisao,arquivo=p.arquivo,origem='agente_ia',conferencia='operador')))
+        if not contorno and p.conferencia_divergencias is not None:
+            items[-1]['source_metadata']['conferencia_divergencias'] = p.conferencia_divergencias.model_dump()
         if contorno:
             items[-1].update(area_liquida_mm2=g.area,densidade_contorno=densidade)
         if planificacao:

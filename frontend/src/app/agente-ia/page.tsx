@@ -11,11 +11,15 @@ import {
   type Referencia,
 } from "@/components/orcamento/MemoriaAgente";
 import PlanificacaoAvancada from "@/components/orcamento/PlanificacaoAvancada";
+import ConferenciaPDF, { type ConferenciaPDFResultado } from "@/components/orcamento/ConferenciaPDF";
+import RevisaoDivergencias from "@/components/orcamento/RevisaoDivergencias";
 import { api } from "@/lib/api";
 import { ParametroDobra, PlanificacaoResultado, RevisaoPlanificacaoComercialPayload } from "@/types";
 import { formatarNumeroCalibrado } from "@/utils/parametrosDobra";
 import {
   aplicarRevisaoPlanificacaoNoItem,
+  reabrirDivergencias,
+  type ConferenciaDivergencias,
   chaveIntegracaoSimulacao,
   GeometriaExtraida,
   podeLiberarSimulacao,
@@ -53,6 +57,8 @@ type Item = {
   pendencias: string[];
   status: string;
   referencias_memoria?: Referencia[];
+  pedido?: { material: string | null; espessura_mm: number | null; evidencia: string };
+  conferencia_divergencias?: ConferenciaDivergencias | null;
   revisao_planificacao?: {
     confirmado_em: string;
     correcoes: string[];
@@ -75,6 +81,8 @@ export default function AgenteIA() {
   const [arquivos, setArquivos] = useState<File[]>([]);
   const [consentimento, setConsentimento] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [conferenciaPDF, setConferenciaPDF] = useState<ConferenciaPDFResultado | null>(null);
+  const [lendoPDF, setLendoPDF] = useState(false);
   const [erro, setErro] = useState("");
   const [resultadoOriginal, setResultadoOriginal] = useState<Result | null>(null);
   const [resultado, setResultado] = useState<Result | null>(null);
@@ -113,8 +121,36 @@ export default function AgenteIA() {
   }, []);
 
   const total = arquivos.reduce((s, f) => s + f.size, 0);
-  const valido =
-    arquivos.length > 0 && arquivos.length <= 8 && total <= 12 * 1024 * 1024 && consentimento;
+  const arquivosValidos = arquivos.length > 0 && arquivos.length <= 8 && total <= 12 * 1024 * 1024;
+  const valido = arquivosValidos && consentimento && !lendoPDF;
+
+  async function conferirLocalmente() {
+    if (!arquivosValidos || busy || lendoPDF || bloqueioComercial) return;
+    setLendoPDF(true);
+    setErro("");
+    setConferenciaPDF(null);
+    try {
+      const token = localStorage.getItem("token");
+      if (!token) throw new Error("Sua sessão expirou. Entre novamente.");
+      const body = new FormData();
+      arquivos.forEach(f => body.append("arquivos", f));
+      const res = await fetch(base + "/agente-ia/conferir-pdfs", {
+        method: "POST", headers: {Authorization: "Bearer " + token}, body,
+        signal: AbortSignal.timeout(120000)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Falha na leitura local.");
+      setConferenciaPDF(data as ConferenciaPDFResultado);
+    } catch(e) {
+      setErro(e instanceof Error ? e.message : "Não foi possível conferir os PDFs.");
+    } finally { setLendoPDF(false); }
+  }
+
+  function alterarConferenciaDivergencias(indice: number, novo: Item) {
+    setResultado(prev => prev ? {...prev, itens:prev.itens.map((it,j)=>j===indice?novo:it)} : prev);
+    setVersaoPlanificacao(v=>v+1);
+    setAvisoInvalidacao("Conferência técnica alterada. Confira novamente antes de simular.");
+  }
 
   function limparAnalise() {
     setResultado(null);
@@ -248,7 +284,7 @@ export default function AgenteIA() {
           <label className="block text-sm font-medium">
             Solicitação do cliente (opcional)
             <textarea
-              disabled={busy || bloqueioComercial}
+              disabled={busy || lendoPDF || bloqueioComercial}
               value={pedido}
               maxLength={20000}
               onChange={(e) => {
@@ -267,9 +303,11 @@ export default function AgenteIA() {
               type="file"
               accept=".pdf,application/pdf"
               multiple
-              disabled={busy || bloqueioComercial}
+              disabled={busy || lendoPDF || bloqueioComercial}
               onChange={(e) => {
                 setArquivos(Array.from(e.target.files || []));
+                setConsentimento(false);
+                setConferenciaPDF(null);
                 limparAnalise();
               }}
               className="block mx-auto mt-3 max-w-full text-sm"
@@ -290,11 +328,14 @@ export default function AgenteIA() {
               Reduza a quantidade ou tamanho dos arquivos.
             </p>
           ) : null}
+          <button type="button" onClick={conferirLocalmente} disabled={!arquivosValidos || busy || lendoPDF || bloqueioComercial} className="rounded-xl border border-teal-700 text-teal-800 px-4 py-2 text-sm disabled:opacity-40">
+            {lendoPDF ? "Lendo PDFs localmente..." : "Conferir PDFs localmente (sem IA externa)"}
+          </button>
           <label className="flex gap-2 items-start text-xs text-slate-600">
             <input
               type="checkbox"
               checked={consentimento}
-              disabled={busy || bloqueioComercial}
+              disabled={busy || lendoPDF || bloqueioComercial}
               onChange={(e) => setConsentimento(e.target.checked)}
             />
             Tenho autorização para enviar estes documentos ao provedor externo de IA (OpenAI).
@@ -313,6 +354,8 @@ export default function AgenteIA() {
             </p>
           )}
         </section>
+
+        {conferenciaPDF && <ConferenciaPDF resultado={conferenciaPDF} />}
 
         {resultado && (
           <section className="space-y-3">
@@ -470,7 +513,7 @@ export default function AgenteIA() {
 
                   {/* Planificação avançada integrada ao item */}
                   {item.desenho && (
-                    <fieldset disabled={busy || bloqueioComercial} className="min-w-0">
+                    <fieldset disabled={busy || lendoPDF || bloqueioComercial} className="min-w-0">
                     <PlanificacaoAvancada
                       key={`${item.codigo}-${item.arquivo ?? i}-${resultadoOriginal ? "orig" : "none"}`}
                       titulo="Planificação avançada — revisar cotas, dobras, ferramenta e confirmar blank"
@@ -488,6 +531,11 @@ export default function AgenteIA() {
                     </fieldset>
                   )}
 
+                  <RevisaoDivergencias key={JSON.stringify([item.codigo,item.desenho?.material,item.desenho?.espessura_mm,item.pendencias,item.conferencia_divergencias])} item={item}
+                    disabled={busy || lendoPDF || bloqueioComercial || itensEmEdicao.has(i)}
+                    onResolver={novo=>alterarConferenciaDivergencias(i,novo)}
+                    onReabrir={()=>alterarConferenciaDivergencias(i,reabrirDivergencias(item))}
+                  />
                   {item.pendencias.map((p, j) => (
                     <p key={j} className="text-sm text-amber-800">
                       {p}
@@ -545,7 +593,7 @@ export default function AgenteIA() {
         )}
 
         {/* Planificação direta calibrada (sem necessidade de envio de PDF à IA externa) */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2">
+        <section id="planificacao-direta" className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2">
           <p className="text-xs text-slate-500">
             Deseja conferir o desenvolvimento de uma peça dobrada diretamente com a tabela
             calibrada de dobras, sem enviar arquivos à IA externa?

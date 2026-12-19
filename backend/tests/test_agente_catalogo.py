@@ -106,3 +106,42 @@ def test_peso_do_formulario_manual_nao_e_snapshot_conferido():
     res = _build_item_response(item, calc, item["operacoes"])
     assert "pesos" not in res.source_metadata
     assert res.source_metadata["codigo"] == "P1"
+
+
+def _divergencias(**kw):
+    return dict(campos=['material','espessura'],material_lista='INOX A 316',espessura_lista_mm=2.,
+                material_confirmado='INOX A 304',espessura_confirmada_mm=3.,evidencia_pedido='P1 2 mm / 316',
+                evidencia_desenho='P1 Rev B, 3 mm / 304',justificativa='Cliente confirmou Rev B.',confirmado=True) | kw
+
+
+def test_registro_divergencias_faz_parte_da_previa_e_rascunho():
+    from app.agente_ia.catalogo import simular
+    from app.agente_ia.rascunho import montar
+    from test_agente_rascunho import pedido
+    p=entrada(conferencia_divergencias=_divergencias())
+    outro=entrada(conferencia_divergencias=_divergencias(justificativa="Confirmação por e-mail."))
+    r=simular(p,cat())
+    assert r['total_nf']==simular(outro,cat())['total_nf']
+    assert r['fingerprint']!=simular(outro,cat())['fingerprint']
+    _,ctx=montar(pedido().model_copy(update={'simulacao':p,'fingerprint':r['fingerprint']}),cat(),Engine())
+    metadados=ctx['itens'][0]['source_metadata']['conferencia_divergencias']
+    assert metadados==_divergencias() and ctx['itens'][0]['quantidade']==10
+
+
+@pytest.mark.parametrize('patch',[{'confirmado':False},{'justificativa':' '},{'campos':['material','material']},
+                                   {'material_confirmado':'INOX A 316'},{'espessura_confirmada_mm':2.},
+                                   {'evidencia_desenho':' '}, {'espessura_confirmada_mm':4.}])
+def test_rejeita_aceite_divergencia_incoerente(patch):
+    with pytest.raises(ValueError):
+        entrada(conferencia_divergencias=_divergencias(**patch))
+
+
+def test_hash_legado_sem_novo_campo_preservado():
+    import hashlib,json
+    from app.agente_ia.rascunho import hash_pedido
+    from test_agente_rascunho import pedido
+    p=pedido()
+    dados=p.model_dump(mode='json')
+    dados['simulacao']['itens'][0].pop('conferencia_divergencias')
+    esperado=hashlib.sha256(json.dumps(dados,sort_keys=True,ensure_ascii=False,allow_nan=False).encode()).hexdigest()
+    assert hash_pedido(p)==esperado

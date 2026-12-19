@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useState,useRef} from "react";
 import type {PesosConferidos,PlanificacaoResultado,RevisaoPlanificacaoComercialPayload} from "@/types";
-import {cortePlanificadoConfirmado} from "@/utils/planificacaoAgente";
+import {cortePlanificadoConfirmado, type ConferenciaDivergencias} from "@/utils/planificacaoAgente";
 import {
   contextosPrecificacao,
   valorVigente,
@@ -13,7 +13,7 @@ import ChatAgente,{type ContextoChat,type PropostaChat} from "./ChatAgente";
 
 type Sugestao={nome:string;evidencia:string;tempo_min:number|null;base:'unitario'|'lote'|null;justificativa:string};
 type Op={nome:string;tempo:string;base:'unitario'|'lote'|'';sugestao?:Sugestao};
-export type ItemSimulacaoAgente={blank?:PlanificacaoResultado|null;revisao_planificacao?:{comercial?:RevisaoPlanificacaoComercialPayload}|null;codigo:string;quantidade:number|null;status:string;arquivo?:string|null;desenho:{material:string|null;espessura_mm:number|null;largura_mm:number|null;comprimento_mm:number|null;descricao?:string|null;revisao?:string|null;roteiro?:Sugestao[]}|null};
+export type ItemSimulacaoAgente={conferencia_divergencias?:ConferenciaDivergencias|null;blank?:PlanificacaoResultado|null;revisao_planificacao?:{comercial?:RevisaoPlanificacaoComercialPayload}|null;codigo:string;quantidade:number|null;status:string;arquivo?:string|null;desenho:{material:string|null;espessura_mm:number|null;largura_mm:number|null;comprimento_mm:number|null;descricao?:string|null;revisao?:string|null;roteiro?:Sugestao[]}|null};
 type Material={id:string;nome:string;tipo:string;preco_kg:number;densidade:number};
 type Chapa={id:string;descricao:string;largura:number;comprimento:number};
 type Catalogo={materiais:Material[];chapas:Chapa[];custos:{operacao:string;custo_hora:number}[]};
@@ -131,7 +131,7 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
       }
       return {...basePeca,material_desenho:d.material,material_id:l.material_id,chapa_id:l.chapa_id,
         espessura:d.espessura_mm,largura:i.blank?.largura_mm,comprimento:i.blank?.comprimento_mm,
-        perimetro:Number(l.perimetro),entradas:Number(l.entradas),material_cliente:l.cliente,blank_retangular_conferido:true,...(i.revisao_planificacao?.comercial?{planificacao_conferida:i.revisao_planificacao.comercial}:{})};
+        perimetro:Number(l.perimetro),entradas:Number(l.entradas),material_cliente:l.cliente,blank_retangular_conferido:true,...(i.conferencia_divergencias?{conferencia_divergencias:i.conferencia_divergencias}:{}),...(i.revisao_planificacao?.comercial?{planificacao_conferida:i.revisao_planificacao.comercial}:{})};
     });
     return {...comum,itens:pecas};
   }

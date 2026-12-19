@@ -83,6 +83,21 @@ export interface GeometriaExtraida {
   evidencia_abas_externas?: string;
 }
 
+export const PENDENCIA_MATERIAL = "Divergência de material: lista x desenho.";
+export const PENDENCIA_ESPESSURA = "Divergência de espessura: lista x desenho.";
+
+export type ConferenciaDivergencias = {
+  campos: ("material" | "espessura")[];
+  material_lista: string | null;
+  espessura_lista_mm: number | null;
+  material_confirmado: string;
+  espessura_confirmada_mm: number;
+  evidencia_pedido: string;
+  evidencia_desenho: string;
+  justificativa: string;
+  confirmado: true;
+};
+
 export interface ItemAgentePlanificavel {
   codigo: string;
   quantidade: number | null;
@@ -102,6 +117,8 @@ export interface ItemAgentePlanificavel {
     geometria?: GeometriaExtraida | null;
   } | null;
   referencias_memoria?: any[];
+  pedido?: { material: string | null; espessura_mm: number | null; evidencia: string };
+  conferencia_divergencias?: ConferenciaDivergencias | null;
   revisao_planificacao?: {
     confirmado_em: string;
     correcoes: string[];
@@ -582,6 +599,48 @@ export function montarPayloadPlanificacao(
  * - Preserva integralmente pendências de divergência ou observações técnicas.
  * - Exige status === "conferir" e confirmação humana explícita.
  */
+/** Confirma apenas divergências técnicas identificadas, sem alterar a lista original. */
+export function resolverDivergencias<T extends ItemAgentePlanificavel>(
+  item: T, justificativa: string, confirmado: boolean
+): T {
+  const campos: ConferenciaDivergencias["campos"] = [];
+  if (item.pendencias.includes(PENDENCIA_MATERIAL)) campos.push("material");
+  if (item.pendencias.includes(PENDENCIA_ESPESSURA)) campos.push("espessura");
+  const d = item.desenho, pedido = item.pedido;
+  const motivo = justificativa.trim();
+  if (!confirmado || !motivo || motivo.length > 500 || !campos.length ||
+      !d?.material?.trim() || !d.espessura_mm || d.espessura_mm <= 0 || d.espessura_mm > 100 ||
+      !pedido?.evidencia.trim() || !d.evidencia.trim() || pedido.evidencia.length > 1000 || d.evidencia.length > 1000 ||
+      d.material.length > 120 || (pedido.material?.length ?? 0) > 120 ||
+      (campos.includes("material") && (!pedido.material?.trim() ||
+        normalizarChaveTexto(pedido.material) === normalizarChaveTexto(d.material))) ||
+      (campos.includes("espessura") && (pedido.espessura_mm == null || pedido.espessura_mm === d.espessura_mm))) {
+    throw new Error("Confirme os valores divergentes do desenho vigente e informe a justificativa.");
+  }
+  const divergenciaMaterial = Boolean(pedido.material?.trim()) && normalizarChaveTexto(pedido.material) !== normalizarChaveTexto(d.material);
+  const divergenciaEspessura = pedido.espessura_mm != null && pedido.espessura_mm !== d.espessura_mm;
+  if (divergenciaMaterial !== campos.includes("material") || divergenciaEspessura !== campos.includes("espessura")) {
+    throw new Error("Os valores técnicos mudaram. Revise o desenho e faça nova análise.");
+  }
+  const pendencias = item.pendencias.filter(p => p !== PENDENCIA_MATERIAL && p !== PENDENCIA_ESPESSURA);
+  return {...item, pendencias, status: pendencias.length ? "bloqueado" : "revisar_extracao",
+    conferencia_divergencias: {
+      campos, material_lista: pedido.material, espessura_lista_mm: pedido.espessura_mm,
+      material_confirmado: d.material, espessura_confirmada_mm: d.espessura_mm,
+      evidencia_pedido: pedido.evidencia, evidencia_desenho: d.evidencia,
+      justificativa: motivo, confirmado: true,
+    }};
+}
+
+/** Qualquer nova revisão técnica reabre aceite anterior. Não perde pedido ou desenho. */
+export function reabrirDivergencias<T extends ItemAgentePlanificavel>(item: T): T {
+  const rev = item.conferencia_divergencias;
+  if (!rev) return item;
+  return {...item, status: "bloqueado", conferencia_divergencias: null,
+    pendencias: [...new Set([...item.pendencias,
+      ...rev.campos.map(c => c === "material" ? PENDENCIA_MATERIAL : PENDENCIA_ESPESSURA)])]};
+}
+
 export function aplicarRevisaoPlanificacaoNoItem<T extends ItemAgentePlanificavel>(
   item: T,
   revisao: RevisaoPlanificacaoConfirmada,
@@ -598,6 +657,7 @@ export function aplicarRevisaoPlanificacaoNoItem<T extends ItemAgentePlanificave
     throw new Error("Planificação bloqueada ou sem dimensões desenvolvidas válidas não pode ser aplicada.");
   }
 
+  item = reabrirDivergencias(item);
   const correcoes: string[] = [...(revisao.resumoCorrecoes || [])];
   const desenhoBase = item.desenho
     ? { ...item.desenho }
@@ -643,7 +703,12 @@ export function aplicarRevisaoPlanificacaoNoItem<T extends ItemAgentePlanificave
     return true;
   });
 
-  let novoStatus = item.status;
+  if (item.pedido?.material && normalizarChaveTexto(item.pedido.material) !== normalizarChaveTexto(desenhoBase.material)
+      && !pendenciasRestantes.includes(PENDENCIA_MATERIAL)) pendenciasRestantes.push(PENDENCIA_MATERIAL);
+  if (item.pedido?.espessura_mm != null && item.pedido.espessura_mm !== desenhoBase.espessura_mm
+      && !pendenciasRestantes.includes(PENDENCIA_ESPESSURA)) pendenciasRestantes.push(PENDENCIA_ESPESSURA);
+
+  let novoStatus = pendenciasRestantes.length ? "bloqueado" : item.status;
   if (pendenciasRestantes.length === 0 && item.status === "bloqueado") {
     novoStatus = somenteDesenhos && item.quantidade === null ? "quantidade_pendente" : "revisar_extracao";
   }
@@ -713,6 +778,7 @@ export function chaveIntegracaoSimulacao(
     bo: i.blank?.origem ?? null,
     bk: i.blank?.fator_k ?? null,
     rev: i.revisao_planificacao?.confirmado_em ?? null,
+    divergencias: i.conferencia_divergencias ?? null,
     plano: i.revisao_planificacao?.comercial ?? null,
     per: i.blank?.perimetro_blank_mm ?? null,
     ent: i.blank?.entradas_laser ?? null,

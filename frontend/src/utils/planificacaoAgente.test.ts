@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { ParametroDobra, PlanificacaoResultado, RevisaoPlanificacaoComercialPayload } from "@/types";
 import {
   aplicarRevisaoPlanificacaoNoItem,
+  resolverDivergencias,
+  reabrirDivergencias,
   chaveIntegracaoSimulacao,
   criarEstadoPlanificacaoInicial,
   cortePlanificadoConfirmado,
@@ -325,5 +327,42 @@ describe("transferência de métricas para a prévia comercial", () => {
     expect(cortePlanificadoConfirmado({...blank,perimetro_blank_mm:662.8319,entradas_laser:3},comFuros))
       .toEqual({perimetro:"662.8319",entradas:"3"});
     expect(cortePlanificadoConfirmado({...blank,perimetro_blank_mm:662.8319,entradas_laser:10001},comFuros)).toBeNull();
+  });
+});
+
+describe("resolução explícita de divergências",()=>{
+  const original: ItemAgentePlanificavel = {
+    codigo:"P-100",quantidade:10,arquivo:"p100.pdf",status:"bloqueado",
+    pedido:{material:"INOX A 316",espessura_mm:2,evidencia:"Lista P-100, 10 un"},
+    desenho:{material:"INOX A 304",espessura_mm:3,comprimento_mm:200,largura_mm:100,evidencia:"Rev B, carimbo",revisao:"B"},
+    pendencias:["Divergência de material: lista x desenho.","Divergência de espessura: lista x desenho."],
+    blank:{status:"conferir",largura_mm:100,comprimento_mm:200},
+  };
+  it("exige aceite humano e conserva pedido, quantidade e desenho; reabertura invalida",()=>{
+    expect(()=>resolverDivergencias(original,"",true)).toThrow();
+    expect(()=>resolverDivergencias(original,"Rev B",false)).toThrow();
+    const novo=resolverDivergencias(original,"Rev B confirmada",true);
+    expect(novo.pedido).toEqual(original.pedido);
+    expect(novo.quantidade).toBe(10);
+    expect(novo.desenho).toEqual(original.desenho);
+    expect(novo.conferencia_divergencias?.campos).toEqual(["material","espessura"]);
+    expect(podeLiberarSimulacao({itens:[novo],pendencias:[]},new Set())).toBe(true);
+    const reaberto=reabrirDivergencias(novo);
+    expect(podeLiberarSimulacao({itens:[reaberto],pendencias:[]},new Set())).toBe(false);
+    expect(chaveIntegracaoSimulacao([novo],0)).not.toEqual(chaveIntegracaoSimulacao([reaberto],0));
+  });
+  it("não apaga pendências de revisão, observações ou quantidade",()=>{
+    const novo=resolverDivergencias({...original,pendencias:[...original.pendencias,"Revisão ambígua"]},"Rev B",true);
+    expect(novo.pendencias).toEqual(["Revisão ambígua"]);
+    expect(novo.status).toBe("bloqueado");
+  });
+  it("reabre a resolução quando a planificação muda ou introduz nova divergência",()=>{
+    const novo=resolverDivergencias(original,"Rev B",true);
+    const revisao={resultado:original.blank!,material:"INOX A 304",espessura_mm:4,confirmadoPorHumano:true};
+    const alterado=aplicarRevisaoPlanificacaoNoItem(novo,revisao);
+    expect(alterado.conferencia_divergencias).toBeNull();
+    expect(alterado.pendencias).toEqual(original.pendencias);
+    const antes={...original,pendencias:[],status:"revisar_extracao",pedido:{...original.pedido!,material:"INOX A 304",espessura_mm:3}};
+    expect(aplicarRevisaoPlanificacaoNoItem(antes,revisao).pendencias).toEqual(["Divergência de espessura: lista x desenho."]);
   });
 });
