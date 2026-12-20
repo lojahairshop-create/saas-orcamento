@@ -176,6 +176,7 @@ class OrcamentoCreate(BaseModel):
     tipo_venda: str = "pecas"
     ipi_rate: float = 0.05
     taxa_comissao: float = 0.03
+    reserva_tecnica_pct: Optional[float] = Field(default=0.0, ge=0.0, le=0.5)
     condicao_pagamento: Optional[str] = None
     prazo_entrega: Optional[str] = None
     frete: Optional[str] = "FOB"
@@ -196,6 +197,7 @@ class OrcamentoUpdate(BaseModel):
     tipo_venda: Optional[str] = None
     ipi_rate: Optional[float] = None
     taxa_comissao: Optional[float] = None
+    reserva_tecnica_pct: Optional[float] = Field(default=None, ge=0.0, le=0.5)
     condicao_pagamento: Optional[str] = None
     prazo_entrega: Optional[str] = None
     frete: Optional[str] = None
@@ -222,6 +224,7 @@ class OrcamentoResponse(BaseModel):
     tipo_venda: str = "pecas"
     ipi_rate: float = 0.05
     taxa_comissao: float = 0.03
+    reserva_tecnica_pct: Optional[float] = Field(default=0.0, ge=0.0, le=0.5)
     condicao_pagamento: Optional[str] = None
     prazo_entrega: Optional[str] = None
     frete: Optional[str] = "FOB"
@@ -274,6 +277,7 @@ class SimulacaoComparacaoRequest(BaseModel):
     tipo_venda: str = "pecas"
     ipi_rate: float = 0.05
     taxa_comissao: float = 0.03
+    reserva_tecnica_pct: Optional[float] = Field(default=0.0, ge=0.0, le=0.5)
 
 
 class CenarioClassicoResponse(BaseModel):

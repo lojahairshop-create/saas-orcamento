@@ -109,6 +109,48 @@ async def _ler_pdfs(arquivos, *, max_files: int = MAX_FILES, max_total: int = MA
     return documentos, ignorados
 
 
+@router.get('/status')
+def status_agente(user: dict = Depends(get_current_user)):
+    """Informa se a IA externa (OpenAI) e o OCR local estão disponíveis no servidor."""
+    habilitado = os.getenv('AGENTE_IA_HABILITADO', '').lower() == 'true'
+    openai_ok = bool(os.getenv('OPENAI_API_KEY', '').strip() and os.getenv('AGENTE_IA_MODELO', '').strip())
+    from app.engenharia.pdf_leitura import _idiomas_ocr
+    binario, idioma = _idiomas_ocr()
+    return {
+        'habilitado': habilitado,
+        'openai_configurada': openai_ok,
+        'ocr_disponivel': bool(binario and idioma),
+        'idioma_ocr': idioma,
+    }
+
+
+@router.post('/extrair-orcamento-local')
+async def extrair_orcamento_local_endpoint(
+    arquivos: list[UploadFile] = File(...),
+    solicitacao: str = Form(""),
+    user: dict = Depends(get_current_user),
+):
+    """Lê PDFs/ZIP automaticamente no servidor local (texto + OCR + miniatura) e monta rascunho pronto para calcular."""
+    try:
+        if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
+            raise HTTPException(503, 'Agente IA desabilitado.')
+        if len(solicitacao) > 20000:
+            raise HTTPException(400, 'A solicitação deve ter até 20.000 caracteres.')
+        documentos, ignorados = await _ler_pdfs(arquivos, max_files=MAX_FILES_LOCAL, max_total=MAX_TOTAL_LOCAL)
+        from .extracao_local import extrair_orcamento_local
+        try:
+            cat = await run_in_threadpool(carregar_catalogo)
+            res = await run_in_threadpool(lambda: extrair_orcamento_local(documentos, cat, solicitacao=solicitacao))
+            if ignorados:
+                res['arquivos_ignorados_zip'] = ignorados[:30]
+            return res
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+    finally:
+        for arq in arquivos:
+            await arq.close()
+
+
 @router.post('/conferir-pdfs')
 async def conferir_pdfs(arquivos: list[UploadFile] = File(...), usar_ocr: bool = Form(True),
                         user: dict = Depends(get_current_user)):
@@ -200,10 +242,7 @@ async def analisar(solicitacao: str = Form(""), autorizacao: bool = Form(False),
             if pendencia_dobras:
                 resposta['pendencias'].append(pendencia_dobras)
             if ignorados:
-                resposta['pendencias'].append(
-                    f'Arquivo(s) não-PDF ignorado(s) no ZIP ({len(ignorados)}): ' + ', '.join(ignorados[:10])
-                    + '. Para arquivos DXF, importe em Arranjo de Chapas.'
-                )
+                resposta['arquivos_ignorados_zip'] = ignorados[:30]
             if memoria_habilitada():
                 try:
                     await run_in_threadpool(lambda: MemoriaStore(user["id"]).anexar_referencias(resposta))

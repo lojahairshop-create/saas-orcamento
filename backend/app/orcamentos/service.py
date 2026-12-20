@@ -201,16 +201,21 @@ async def create_orcamento(
     payload_nesting = getattr(data, 'usar_nesting_2d', False)
     usar_nesting_2d = env_nesting_ativo and payload_nesting
 
+    reserva_pct = float(getattr(data, "reserva_tecnica_pct", 0.0) or 0.0)
     config = {
         "estado": data.cliente.estado,
         "tipo_venda": data.tipo_venda,
         "ipi_rate": data.ipi_rate,
         "custos_operacao": custos_op,
         "usar_nesting_2d": usar_nesting_2d,
+        **({"reserva_tecnica_pct": reserva_pct} if reserva_pct > 0 else {}),
     }
 
     # Converter itens para dicts
     items_dicts = [_item_create_to_dict(item, data.taxa_comissao) for item in data.itens]
+    if reserva_pct > 0 and agente_contexto is None:
+        for it in items_dicts:
+            it["source_metadata"] = {**(it.get("source_metadata") or {}), "reserva_tecnica_pct": reserva_pct}
     if agente_contexto is not None:
         if data.modo_cobranca_nesting != 'inteligente' or not data.comparison_validation_required:
             raise HTTPException(422, 'Prévia do agente precisa de revisão inteligente.')
@@ -580,7 +585,10 @@ async def get_orcamento(orcamento_id: str, user_id: str) -> OrcamentoResponse:
             for tax in ("icms", "ipi", "pis", "cofins"):
                 calc[tax] = float(item_db.get(f"{tax}_valor") or 0)
         else:
-            calc = engine.calcular_item(item_dict, config)
+            meta_item = item_db.get("source_metadata") or {}
+            res_item = float(meta_item.get("reserva_tecnica_pct") or 0.0) if isinstance(meta_item, dict) else 0.0
+            cfg_item = {**config, "reserva_tecnica_pct": res_item} if res_item > 0 else config
+            calc = engine.calcular_item(item_dict, cfg_item)
 
         tot_peso += calc.get("peso_total", 0.0)
         tot_custo_mp += calc.get("custo_mp", 0.0)

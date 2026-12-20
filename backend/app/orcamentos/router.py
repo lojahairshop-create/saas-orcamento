@@ -27,8 +27,15 @@ async def revisao_nesting(payload: OrcamentoCreate, current_user: dict = Depends
     from app.database import get_supabase_service_client
     from app.orcamentos.nesting_review import calculate_review
     rows = get_supabase_service_client().table('custos_operacao').select('operacao, custo_hora').execute().data or []
-    config = dict(estado=payload.cliente.estado, tipo_venda=payload.tipo_venda,
-                  ipi_rate=payload.ipi_rate, custos_operacao={r['operacao']: float(r['custo_hora']) for r in rows}, usar_nesting_2d=False)
+    reserva_pct = float(getattr(payload, 'reserva_tecnica_pct', 0.0) or 0.0)
+    config = dict(
+        estado=payload.cliente.estado,
+        tipo_venda=payload.tipo_venda,
+        ipi_rate=payload.ipi_rate,
+        custos_operacao={r['operacao']: float(r['custo_hora']) for r in rows},
+        usar_nesting_2d=False,
+        **({'reserva_tecnica_pct': reserva_pct} if reserva_pct > 0 else {}),
+    )
     return calculate_review([service._item_create_to_dict(i, payload.taxa_comissao) for i in payload.itens], config,
                             payload.modo_cobranca_nesting or 'individual', payload.layout_revisao)
 

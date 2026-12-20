@@ -14,6 +14,7 @@ import ImportarContornos from "@/components/nesting/ImportarContornos";
 import {fontesSugestao,type SugestaoContorno} from "@/utils/sugestaoContorno";
 import PlanificacaoAvancada from "@/components/orcamento/PlanificacaoAvancada";
 import ConferenciaPDF, { type ConferenciaPDFResultado } from "@/components/orcamento/ConferenciaPDF";
+import GeradorRapidoDesenhos, { type ExtracaoLocalResposta } from "@/components/orcamento/GeradorRapidoDesenhos";
 import RevisaoDivergencias from "@/components/orcamento/RevisaoDivergencias";
 import { api } from "@/lib/api";
 import { ParametroDobra, PlanificacaoResultado, RevisaoPlanificacaoComercialPayload } from "@/types";
@@ -87,6 +88,9 @@ export default function AgenteIA() {
   const [busy, setBusy] = useState(false);
   const [conferenciaPDF, setConferenciaPDF] = useState<ConferenciaPDFResultado | null>(null);
   const [lendoPDF, setLendoPDF] = useState(false);
+  const [extraindoLocal, setExtraindoLocal] = useState(false);
+  const [extracaoLocal, setExtracaoLocal] = useState<ExtracaoLocalResposta | null>(null);
+  const [openaiConfigurada, setOpenaiConfigurada] = useState<boolean | null>(null);
   const [erro, setErro] = useState("");
   const [resultadoOriginal, setResultadoOriginal] = useState<Result | null>(null);
   const [resultado, setResultado] = useState<Result | null>(null);
@@ -104,6 +108,17 @@ export default function AgenteIA() {
 
   useEffect(() => {
     let ativo = true;
+    const token = localStorage.getItem("token");
+    if (token) {
+      fetch(base + "/agente-ia/status", {
+        headers: { Authorization: "Bearer " + token },
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((st) => {
+          if (ativo && st) setOpenaiConfigurada(Boolean(st.openai_configurada));
+        })
+        .catch(() => {});
+    }
     api
       .getParametrosDobra()
       .then((lista) => {
@@ -127,7 +142,46 @@ export default function AgenteIA() {
 
   const total = arquivos.reduce((s, f) => s + f.size, 0);
   const arquivosValidos = arquivos.length > 0 && arquivos.length <= 30 && total <= 30 * 1024 * 1024;
-  const valido = arquivosValidos && consentimento && !lendoPDF;
+  const valido = arquivosValidos && consentimento && !lendoPDF && !extraindoLocal;
+
+  async function extrairAutomaticoLocal(listaArquivos: File[], textoSolicitacao = pedido) {
+    const somaBytes = listaArquivos.reduce((s, f) => s + f.size, 0);
+    if (
+      listaArquivos.length === 0 ||
+      listaArquivos.length > 30 ||
+      somaBytes > 30 * 1024 * 1024 ||
+      busy ||
+      bloqueioComercial
+    ) {
+      return;
+    }
+    setExtraindoLocal(true);
+    setErro("");
+    try {
+      const token = localStorage.getItem("token");
+      if (!token) throw new Error("Sua sessão expirou. Entre novamente.");
+      const body = new FormData();
+      if (textoSolicitacao.trim()) {
+        body.append("solicitacao", textoSolicitacao);
+      }
+      listaArquivos.forEach((f) => body.append("arquivos", f));
+      const res = await fetch(base + "/agente-ia/extrair-orcamento-local", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body,
+        signal: AbortSignal.timeout(120000),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(typeof data.detail === "string" ? data.detail : "Falha ao ler os PDFs enviados.");
+      }
+      setExtracaoLocal(data as ExtracaoLocalResposta);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Não foi possível processar os desenhos enviados.");
+    } finally {
+      setExtraindoLocal(false);
+    }
+  }
 
   async function conferirLocalmente() {
     if (!arquivosValidos || busy || lendoPDF || bloqueioComercial) return;
@@ -339,12 +393,17 @@ export default function AgenteIA() {
               type="file"
               accept=".pdf,.zip,application/pdf,application/zip,application/x-zip-compressed"
               multiple
-              disabled={busy || lendoPDF || bloqueioComercial}
+              disabled={busy || lendoPDF || extraindoLocal || bloqueioComercial}
               onChange={(e) => {
-                setArquivos(Array.from(e.target.files || []));
+                const selecionados = Array.from(e.target.files || []);
+                setArquivos(selecionados);
                 setConsentimento(false);
                 setConferenciaPDF(null);
+                setExtracaoLocal(null);
                 limparAnalise();
+                if (selecionados.length > 0) {
+                  void extrairAutomaticoLocal(selecionados, pedido);
+                }
               }}
               className="block mx-auto mt-3 max-w-full text-sm"
             />
@@ -364,32 +423,75 @@ export default function AgenteIA() {
               Reduza a quantidade ou tamanho dos arquivos (máximo 30 arquivos / 30 MiB).
             </p>
           ) : null}
-          <button type="button" onClick={conferirLocalmente} disabled={!arquivosValidos || busy || lendoPDF || bloqueioComercial} className="rounded-xl border border-teal-700 text-teal-800 px-4 py-2 text-sm disabled:opacity-40">
-            {lendoPDF ? "Lendo PDFs localmente..." : "Conferir PDFs localmente (sem IA externa)"}
-          </button>
-          <label className="flex gap-2 items-start text-xs text-slate-600">
-            <input
-              type="checkbox"
-              checked={consentimento}
-              disabled={busy || lendoPDF || bloqueioComercial}
-              onChange={(e) => setConsentimento(e.target.checked)}
-            />
-            Tenho autorização para enviar estes documentos ao provedor externo de IA (OpenAI).
-          </label>
-          <button
-            type="button"
-            disabled={!valido || busy || bloqueioComercial}
-            onClick={analisar}
-            className="rounded-xl bg-teal-700 text-white px-5 py-3 text-sm font-medium disabled:opacity-40"
-          >
-            {busy ? "Analisando documentos..." : "Analisar desenhos"}
-          </button>
+
+          {extraindoLocal && (
+            <div className="flex items-center gap-3 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm font-medium text-teal-900">
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-teal-700 border-t-transparent" />
+              <span>Lendo {arquivos.length} arquivo(s) e preparando os itens do orçamento automaticamente...</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => extrairAutomaticoLocal(arquivos, pedido)}
+              disabled={!arquivosValidos || busy || lendoPDF || extraindoLocal || bloqueioComercial}
+              className="rounded-xl bg-teal-700 text-white px-5 py-2.5 text-sm font-semibold hover:bg-teal-800 disabled:opacity-40 cursor-pointer"
+            >
+              {extraindoLocal
+                ? "Processando desenhos..."
+                : extracaoLocal
+                ? "Atualizar leitura dos desenhos"
+                : "Extrair desenhos e montar orçamento"}
+            </button>
+            <button
+              type="button"
+              onClick={conferirLocalmente}
+              disabled={!arquivosValidos || busy || lendoPDF || extraindoLocal || bloqueioComercial}
+              className="rounded-xl border border-slate-300 text-slate-700 px-4 py-2.5 text-xs font-medium hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+            >
+              {lendoPDF ? "Lendo OCR detalhado..." : "Inspecionar OCR / região do PDF"}
+            </button>
+          </div>
+
+          {openaiConfigurada ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+              <label className="flex gap-2 items-start text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={consentimento}
+                  disabled={busy || lendoPDF || extraindoLocal || bloqueioComercial}
+                  onChange={(e) => setConsentimento(e.target.checked)}
+                />
+                Tenho autorização para enviar estes documentos ao provedor externo de IA (OpenAI Vision).
+              </label>
+              <button
+                type="button"
+                disabled={!valido || busy || bloqueioComercial}
+                onClick={analisar}
+                className="rounded-xl border border-teal-700 text-teal-800 bg-white px-4 py-2 text-xs font-semibold hover:bg-teal-50 disabled:opacity-40"
+              >
+                {busy ? "Analisando via OpenAI..." : "Analisar com IA Externa (OpenAI)"}
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500">
+              Leitura local automática com OCR ativa (os desenhos permanecem 100% no seu computador e o orçamento é montado abaixo assim que você seleciona os PDFs).
+            </p>
+          )}
           {erro && (
             <p role="alert" className="text-sm text-red-700">
               {erro}
             </p>
           )}
         </section>
+
+        {extracaoLocal && !resultado && (
+          <GeradorRapidoDesenhos
+            dados={extracaoLocal}
+            onRecarregar={() => extrairAutomaticoLocal(arquivos, pedido)}
+          />
+        )}
 
         {conferenciaPDF && <ConferenciaPDF resultado={conferenciaPDF} arquivos={arquivos} disabled={busy || bloqueioComercial} />}
 

@@ -340,3 +340,108 @@ def test_resumo_tempos_fabricacao_e_render_pagina2():
     assert "2h 25min" in html
     assert "Reserva técnica aplicada: 5,00%" in html
     assert "Argônio e escovação" in html
+
+
+def _gerar_pdf_desenho_sintetico(linhas_texto: list[str]) -> bytes:
+    import io
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(595, 842))
+    c.setFont("Helvetica", 11)
+    y = 780
+    for txt in linhas_texto:
+        c.drawString(40, y, txt)
+        y -= 20
+    c.rect(50, 200, 180, 120, stroke=1, fill=0)
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def test_extracao_local_automatica_pdf_e_endpoints(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.agente_ia import router as ag_router
+
+    cat = {
+        "materiais": [
+            {"id": "m-carb", "nome": "AÇO CARBONO", "tipo": "SAE 1020", "preco_kg": 9.5, "densidade": 7.86},
+            {"id": "m-inox", "nome": "INOX", "tipo": "A 304", "preco_kg": 26.0, "densidade": 7.93},
+        ],
+        "chapas": [
+            {"id": "ch-3000", "descricao": "1200x3000", "largura": 1200.0, "comprimento": 3000.0},
+        ],
+        "laser": [
+            {"id": "l1", "material": "INOX", "espessura": 12.7, "avanco": 225.0, "peck": 4.0},
+            {"id": "l2", "material": "AÇO CARBONO", "espessura": 2.0, "avanco": 4900.0, "peck": 1.0},
+        ],
+        "custos": [
+            {"operacao": "CORTE LASER", "custo_hora": 350.0},
+            {"operacao": "SET-UP", "custo_hora": 100.0},
+            {"operacao": "DOBRA", "custo_hora": 100.0},
+            {"operacao": "SOLDA TIG", "custo_hora": 180.0},
+            {"operacao": "ACABAMENTO", "custo_hora": 120.0},
+        ],
+    }
+
+    pdf1 = _gerar_pdf_desenho_sintetico([
+        "CLIENTE: Metalurgica Alfa S.A.",
+        "DESENHO Nº: 732040069363",
+        "DESCRIÇÃO: Suporte Lateral Dobrado",
+        "MATERIAL: AÇO INOX AISI 304",
+        "MATÉRIA-PRIMA: CHAPA 12,7 x 180 x 350 mm",
+        "NOTAS: DOBRAR 90 GRAUS, SOLDA TIG E ACABAMENTO ESCOVADO",
+    ])
+    pdf2 = _gerar_pdf_desenho_sintetico([
+        "PEÇA: 735740069349",
+        "Cotas principais: 140   260   45",
+    ])
+
+    monkeypatch.setenv("AGENTE_IA_HABILITADO", "true")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("AGENTE_IA_MODELO", "")
+    monkeypatch.setattr(ag_router, "carregar_catalogo", lambda: cat)
+
+    app = FastAPI()
+    app.include_router(ag_router.router, prefix="/agente-ia")
+    app.dependency_overrides[ag_router.get_current_user] = lambda: {"id": "user-local"}
+
+    with TestClient(app) as client:
+        st = client.get("/agente-ia/status")
+        assert st.status_code == 200
+        assert st.json()["habilitado"] is True
+        assert st.json()["openai_configurada"] is False
+
+        resp = client.post(
+            "/agente-ia/extrair-orcamento-local",
+            data={"solicitacao": "732040069363 - 12 pçs"},
+            files=[
+                ("arquivos", ("732040069363.pdf", pdf1, "application/pdf")),
+                ("arquivos", ("735740069349.pdf", pdf2, "application/pdf")),
+            ],
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["cliente_sugerido"] == "Metalurgica Alfa S.A"
+        assert len(body["itens"]) == 2
+
+        it1 = body["itens"][0]
+        assert it1["codigo"] == "732040069363"
+        assert it1["descricao"] == "Suporte Lateral Dobrado"
+        assert it1["quantidade"] == 12
+        assert it1["material_id"] == "m-inox"
+        assert it1["espessura_mm"] == pytest.approx(12.7)
+        assert it1["largura_mm"] == pytest.approx(180.0)
+        assert it1["comprimento_mm"] == pytest.approx(350.0)
+        nomes_ops = [o["nome"] for o in it1["operacoes"]]
+        assert "DOBRA" in nomes_ops
+        assert "SOLDA TIG" in nomes_ops
+        assert "ACABAMENTO" in nomes_ops
+        assert it1["miniatura_png"]
+
+        it2 = body["itens"][1]
+        assert it2["codigo"] == "735740069349"
+        assert it2["largura_mm"] is None
+        assert 140.0 in it2["cotas_candidatas_mm"]
+        assert 260.0 in it2["cotas_candidatas_mm"]
