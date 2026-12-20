@@ -473,7 +473,8 @@ export default function GeradorRapidoDesenhos({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
         <div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-800">
-            <Calculator className="h-3.5 w-3.5" /> {linhas.length} desenho(s) carregado(s) para orçamento
+            <Calculator className="h-3.5 w-3.5" /> {linhas.length} desenho(s) carregado(s) ·{" "}
+            {dados.modo === "openai_vision" ? "Leitura Visual OpenAI (GPT Vision)" : "Leitura Local (PDF + OCR)"}
           </span>
           <h2 className="text-lg font-bold text-slate-900 mt-1">
             Montagem Rápida do Orçamento (Layout Oficial FF Caldeiraria)

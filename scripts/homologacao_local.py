@@ -359,12 +359,15 @@ def run_session(work: Path, env: dict, cli: list[str], npm: str, node: str) -> N
     node_marker = frontend / "node_modules/.metalcut-homologacao.sha256"
     install_if_changed(node_marker, frontend / "package-lock.json", [npm, "ci", "--no-audit", "--no-fund"], frontend, env)
     password = prepare_user(service)
+    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    openai_mod = os.environ.get("AGENTE_IA_MODELO", "").strip() or ("gpt-4o" if openai_key else "")
+    chat_flag = "true" if openai_key else "false"
     api_env = {**env, **dict.fromkeys(FLAGS, "true"), "TRUE_SHAPE_ENABLED": "true",
                "NESTING_2D_HABILITADO": "true", "SUPABASE_URL": SUPABASE_URL,
                "SUPABASE_KEY": anon, "SUPABASE_SERVICE_KEY": service,
-               "AGENTE_IA_CHAT_HABILITADO": "false", "OPENAI_API_KEY": "", "AGENTE_IA_MODELO": ""}
+               "AGENTE_IA_CHAT_HABILITADO": chat_flag, "OPENAI_API_KEY": openai_key, "AGENTE_IA_MODELO": openai_mod}
     front_env = {**env, **dict.fromkeys(("NEXT_PUBLIC_" + f for f in FLAGS), "true"),
-                 "NEXT_PUBLIC_API_URL": API_URL, "NEXT_PUBLIC_AGENTE_IA_CHAT_HABILITADO": "false"}
+                 "NEXT_PUBLIC_API_URL": API_URL, "NEXT_PUBLIC_AGENTE_IA_CHAT_HABILITADO": chat_flag}
     processes = []
     try:
         api = subprocess.Popen([str(py), "-m", "uvicorn", "app.main:app", "--app-dir",

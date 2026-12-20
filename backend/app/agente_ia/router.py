@@ -10,7 +10,16 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from app.auth.dependencies import get_current_user
 from app.configuracoes.dobras_store import ParametrosDobraStore
+from pydantic import BaseModel, Field
 from .provedor import extrair
+from .provedor_local_cfg import (
+    MODELO_PADRAO,
+    ambiente_local_homologacao,
+    mascarar_chave,
+    obter_credencial_openai,
+    remover_credencial_local,
+    salvar_credencial_local,
+)
 from .regras import conferir, positivo
 from .memoria import Correcao
 from .memoria_store import MemoriaStore
@@ -109,19 +118,125 @@ async def _ler_pdfs(arquivos, *, max_files: int = MAX_FILES, max_total: int = MA
     return documentos, ignorados
 
 
+class ConfigurarProvedorLocalPayload(BaseModel):
+    api_key: str = Field(min_length=20, max_length=300)
+    modelo: str = Field(default=MODELO_PADRAO, max_length=40)
+
+
 @router.get('/status')
 def status_agente(user: dict = Depends(get_current_user)):
     """Informa se a IA externa (OpenAI) e o OCR local estão disponíveis no servidor."""
     habilitado = os.getenv('AGENTE_IA_HABILITADO', '').lower() == 'true'
-    openai_ok = bool(os.getenv('OPENAI_API_KEY', '').strip() and os.getenv('AGENTE_IA_MODELO', '').strip())
+    chave, modelo, origem = obter_credencial_openai()
     from app.engenharia.pdf_leitura import _idiomas_ocr
     binario, idioma = _idiomas_ocr()
     return {
         'habilitado': habilitado,
-        'openai_configurada': openai_ok,
+        'openai_configurada': bool(chave and modelo),
+        'modelo': modelo,
+        'chave_mascarada': mascarar_chave(chave) if chave else None,
+        'origem_credencial': origem,
+        'permite_configurar_local': ambiente_local_homologacao(),
         'ocr_disponivel': bool(binario and idioma),
         'idioma_ocr': idioma,
     }
+
+
+@router.post('/configurar-provedor-local')
+def configurar_provedor_local_endpoint(
+    payload: ConfigurarProvedorLocalPayload,
+    user: dict = Depends(get_current_user),
+):
+    """Grava a chave OpenAI apenas no diretório local do usuário (fora do Git), exclusivo de homologação local."""
+    if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
+        raise HTTPException(503, 'Agente IA desabilitado.')
+    try:
+        return salvar_credencial_local(payload.api_key, payload.modelo)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@router.delete('/configurar-provedor-local')
+def remover_provedor_local_endpoint(user: dict = Depends(get_current_user)):
+    """Remove a chave OpenAI gravada localmente."""
+    try:
+        return remover_credencial_local()
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from None
+
+
+@router.post('/extrair-orcamento-ia')
+async def extrair_orcamento_ia_endpoint(
+    arquivos: list[UploadFile] = File(...),
+    solicitacao: str = Form(""),
+    instrucoes_extras: str = Form(""),
+    autorizacao: bool = Form(False),
+    user: dict = Depends(get_current_user),
+):
+    """Lê PDFs/ZIP com OpenAI Vision + miniaturas locais e devolve itens já preenchidos para gerar orçamento em 1 clique."""
+    try:
+        if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
+            raise HTTPException(503, 'Agente IA desabilitado.')
+        chave, modelo, _ = obter_credencial_openai()
+        if not chave or not modelo:
+            raise HTTPException(503, 'Chave OpenAI ainda não configurada.')
+        if not autorizacao:
+            raise HTTPException(400, 'Confirme a autorização para leitura dos desenhos via OpenAI.')
+        if len(solicitacao) > 20000:
+            raise HTTPException(400, 'A solicitação deve ter até 20.000 caracteres.')
+        if len(instrucoes_extras) > 4000:
+            raise HTTPException(400, 'As instruções adicionais devem ter até 4.000 caracteres.')
+        documentos, ignorados = await _ler_pdfs(arquivos, max_files=MAX_FILES, max_total=MAX_TOTAL)
+        from .extracao_local import enriquecer_extracao_com_ia, extrair_orcamento_local
+
+        cat = await run_in_threadpool(carregar_catalogo)
+        base_local = await run_in_threadpool(
+            lambda: extrair_orcamento_local(documentos, cat, solicitacao=solicitacao)
+        )
+        orientacoes = []
+        if memoria_habilitada():
+            try:
+                orientacoes.extend(await run_in_threadpool(lambda: MemoriaStore(user["id"]).listar_orientacoes_ativas()))
+            except Exception:
+                pass
+        if instrucoes_extras.strip():
+            orientacoes.append({'titulo': 'Instrução desta análise', 'categoria': 'outro', 'instrucao': instrucoes_extras.strip()})
+
+        try:
+            extracao_ia = (
+                await extrair(modelo, chave, solicitacao, documentos, orientacoes_operador=orientacoes)
+                if orientacoes
+                else await extrair(modelo, chave, solicitacao, documentos)
+            )
+        except Exception as exc:
+            import httpx
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403):
+                raise HTTPException(401, 'Chave OpenAI inválida ou sem permissão. Confira sua chave sk-...') from None
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+                raise HTTPException(429, 'Limite/créditos da conta OpenAI excedidos (HTTP 429). Confira o saldo na OpenAI.') from None
+            raise HTTPException(502, 'Falha na leitura visual da OpenAI. Verifique sua conexão ou chave.') from None
+
+        tabela_dobra = None
+        desenhos_dobra = [d for d in extracao_ia.desenhos if _precisa_tabela_dobra(d.geometria)]
+        if desenhos_dobra:
+            materiais_dobra = sorted({d.material for d in desenhos_dobra if d.material and d.material.strip()})
+            if materiais_dobra:
+                try:
+                    tabela_dobra = await run_in_threadpool(
+                        lambda: carregar_tabela_dobra_usuario(user["id"], materiais=materiais_dobra)
+                    )
+                except Exception:
+                    pass
+
+        res = enriquecer_extracao_com_ia(base_local, extracao_ia, cat, tabela_dobra=tabela_dobra)
+        if ignorados:
+            res['arquivos_ignorados_zip'] = ignorados[:30]
+        return res
+    finally:
+        for arq in arquivos:
+            await arq.close()
 
 
 @router.post('/extrair-orcamento-local')
@@ -203,7 +318,7 @@ async def analisar(solicitacao: str = Form(""), autorizacao: bool = Form(False),
     try:
         if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
             raise HTTPException(503, 'Agente IA desabilitado.')
-        chave, modelo = os.getenv('OPENAI_API_KEY'), os.getenv('AGENTE_IA_MODELO')
+        chave, modelo, _ = obter_credencial_openai()
         if not chave or not modelo: raise HTTPException(503, 'Provedor IA não configurado.')
         if not autorizacao: raise HTTPException(400, 'Confirme a autorização para processar documentos no provedor externo.')
         if len(solicitacao) > 20000: raise HTTPException(400, 'A solicitação deve ter até 20.000 caracteres.')
@@ -348,8 +463,7 @@ async def chat_previa(ctx: ChatRequest, user: dict = Depends(get_current_user)):
     exigir_simulacao()
     if os.getenv('AGENTE_IA_CHAT_HABILITADO','').lower()!='true':
         raise HTTPException(503,'Chat indisponível neste ambiente.')
-    chave=os.getenv('OPENAI_API_KEY')
-    modelo=os.getenv('AGENTE_IA_MODELO')
+    chave, modelo, _ = obter_credencial_openai()
     if not chave or not modelo:
         raise HTTPException(503,'Provedor não configurado.')
     if not ctx.mensagem.strip() or sum(l.quantidade for l in ctx.linhas)>500 or len({l.codigo for l in ctx.linhas})!=len(ctx.linhas):

@@ -445,3 +445,98 @@ def test_extracao_local_automatica_pdf_e_endpoints(monkeypatch):
         assert it2["largura_mm"] is None
         assert 140.0 in it2["cotas_candidatas_mm"]
         assert 260.0 in it2["cotas_candidatas_mm"]
+
+
+def test_configurar_provedor_local_seguranca_e_extracao_ia(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.agente_ia import provedor_local_cfg as cfg_local
+    from app.agente_ia import router as ag_router
+    from app.agente_ia.regras import Desenho, Extracao
+    from app.agente_ia.roteiro import SugestaoOperacao
+
+    cfg_file = tmp_path / "openai_provider.json"
+    monkeypatch.setattr(cfg_local, "_caminho_config_local", lambda: cfg_file)
+    monkeypatch.setenv("AGENTE_IA_HABILITADO", "true")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("AGENTE_IA_MODELO", "")
+
+    app = FastAPI()
+    app.include_router(ag_router.router, prefix="/agente-ia")
+    app.dependency_overrides[ag_router.get_current_user] = lambda: {"id": "user-local"}
+
+    # Em ambiente remoto (não loopback), gravação local de chave deve ser bloqueada com 403
+    monkeypatch.setenv("SUPABASE_URL", "https://projeto-producao.supabase.co")
+    with TestClient(app) as client:
+        r_forbid = client.post(
+            "/agente-ia/configurar-provedor-local",
+            json={"api_key": "sk-proj-12345678901234567890abcd", "modelo": "gpt-4o"},
+        )
+        assert r_forbid.status_code == 403
+
+    # Em ambiente local de homologação (127.0.0.1), grava mascarado e habilita extração IA
+    monkeypatch.setenv("SUPABASE_URL", "http://127.0.0.1:55321")
+    cat = _catalogo_ff()
+    monkeypatch.setattr(ag_router, "carregar_catalogo", lambda: cat)
+
+    async def _fake_extrair(modelo, chave, solicitacao, documentos, orientacoes_operador=None):
+        assert modelo == "gpt-4o"
+        assert chave.startswith("sk-proj-")
+        return Extracao(
+            pedidos=[],
+            pendencias=[],
+            desenhos=[
+                Desenho(
+                    arquivo_id="A1",
+                    codigo="732040069363",
+                    revisao="A",
+                    descricao="Flange Dobrada Inox",
+                    material="INOX A 304",
+                    espessura_mm=2.0,
+                    largura_mm=240.0,
+                    comprimento_mm=410.0,
+                    evidencia="Carimbo p.1",
+                    observacoes=[],
+                    roteiro=[
+                        SugestaoOperacao(
+                            nome="SOLDA TIG",
+                            evidencia="Simbolo TIG",
+                            tempo_min=8.0,
+                            base="unitario",
+                            justificativa="Cordao continuo",
+                        )
+                    ],
+                )
+            ],
+        )
+
+    monkeypatch.setattr(ag_router, "extrair", _fake_extrair)
+
+    pdf_sample = _gerar_pdf_desenho_sintetico(["DESENHO 732040069363"])
+    with TestClient(app) as client:
+        r_save = client.post(
+            "/agente-ia/configurar-provedor-local",
+            json={"api_key": "sk-proj-12345678901234567890abcd", "modelo": "gpt-4o"},
+        )
+        assert r_save.status_code == 200
+        assert r_save.json()["openai_configurada"] is True
+        assert "123456789012" not in r_save.text
+        assert r_save.json()["chave_mascarada"].endswith("abcd")
+
+        r_ia = client.post(
+            "/agente-ia/extrair-orcamento-ia",
+            data={"autorizacao": "true"},
+            files=[("arquivos", ("732040069363.pdf", pdf_sample, "application/pdf"))],
+        )
+        assert r_ia.status_code == 200, r_ia.text
+        dados_ia = r_ia.json()
+        assert dados_ia["modo"] == "openai_vision"
+        it = dados_ia["itens"][0]
+        assert it["largura_mm"] == pytest.approx(240.0)
+        assert it["comprimento_mm"] == pytest.approx(410.0)
+        assert it["operacoes"][0]["nome"] == "SOLDA TIG"
+        assert it["operacoes"][0]["tempo_min"] == pytest.approx(8.0)
+
+        r_del = client.delete("/agente-ia/configurar-provedor-local")
+        assert r_del.status_code == 200
+        assert r_del.json()["openai_configurada"] is False

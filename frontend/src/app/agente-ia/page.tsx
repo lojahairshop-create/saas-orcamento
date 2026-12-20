@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
-import { FileText, Sparkles, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { FileText, Sparkles, AlertTriangle, CheckCircle2, KeyRound } from "lucide-react";
 import SimulacaoAgente from "@/components/orcamento/SimulacaoAgente";
 import {
   RegistrarCorrecao,
@@ -91,6 +91,14 @@ export default function AgenteIA() {
   const [extraindoLocal, setExtraindoLocal] = useState(false);
   const [extracaoLocal, setExtracaoLocal] = useState<ExtracaoLocalResposta | null>(null);
   const [openaiConfigurada, setOpenaiConfigurada] = useState<boolean | null>(null);
+  const [permiteConfigurarLocal, setPermiteConfigurarLocal] = useState(false);
+  const [chaveMascarada, setChaveMascarada] = useState<string | null>(null);
+  const [modeloAtivo, setModeloAtivo] = useState("gpt-4o");
+  const [chaveInput, setChaveInput] = useState("");
+  const [modeloInput, setModeloInput] = useState("gpt-4o");
+  const [salvandoChave, setSalvandoChave] = useState(false);
+  const [mostrarFormChave, setMostrarFormChave] = useState(false);
+  const [usarIAAutomatica, setUsarIAAutomatica] = useState(true);
   const [erro, setErro] = useState("");
   const [resultadoOriginal, setResultadoOriginal] = useState<Result | null>(null);
   const [resultado, setResultado] = useState<Result | null>(null);
@@ -108,6 +116,8 @@ export default function AgenteIA() {
 
   useEffect(() => {
     let ativo = true;
+    const savedConsent = sessionStorage.getItem("mc_openai_consent") === "true";
+    if (savedConsent) setConsentimento(true);
     const token = localStorage.getItem("token");
     if (token) {
       fetch(base + "/agente-ia/status", {
@@ -115,7 +125,15 @@ export default function AgenteIA() {
       })
         .then((r) => (r.ok ? r.json() : null))
         .then((st) => {
-          if (ativo && st) setOpenaiConfigurada(Boolean(st.openai_configurada));
+          if (ativo && st) {
+            setOpenaiConfigurada(Boolean(st.openai_configurada));
+            setPermiteConfigurarLocal(Boolean(st.permite_configurar_local));
+            setChaveMascarada(st.chave_mascarada || null);
+            if (st.modelo) {
+              setModeloAtivo(st.modelo);
+              setModeloInput(st.modelo);
+            }
+          }
         })
         .catch(() => {});
     }
@@ -144,7 +162,70 @@ export default function AgenteIA() {
   const arquivosValidos = arquivos.length > 0 && arquivos.length <= 30 && total <= 30 * 1024 * 1024;
   const valido = arquivosValidos && consentimento && !lendoPDF && !extraindoLocal;
 
-  async function extrairAutomaticoLocal(listaArquivos: File[], textoSolicitacao = pedido) {
+  async function salvarChaveOpenAI() {
+    if (!chaveInput.trim() || salvandoChave) return;
+    setSalvandoChave(true);
+    setErro("");
+    try {
+      const token = localStorage.getItem("token");
+      if (!token) throw new Error("Sua sessão expirou. Entre novamente.");
+      const res = await fetch(base + "/agente-ia/configurar-provedor-local", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ api_key: chaveInput.trim(), modelo: modeloInput }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(typeof data.detail === "string" ? data.detail : "Não foi possível salvar a chave OpenAI.");
+      }
+      setOpenaiConfigurada(true);
+      setChaveMascarada(data.chave_mascarada || "configurada");
+      setModeloAtivo(data.modelo || modeloInput);
+      setChaveInput("");
+      setMostrarFormChave(false);
+      setConsentimento(true);
+      sessionStorage.setItem("mc_openai_consent", "true");
+      if (arquivos.length > 0) {
+        void extrairAutomatico(arquivos, pedido, true, true);
+      }
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Erro ao salvar chave OpenAI.");
+    } finally {
+      setSalvandoChave(false);
+    }
+  }
+
+  async function removerChaveOpenAI() {
+    if (salvandoChave) return;
+    setSalvandoChave(true);
+    setErro("");
+    try {
+      const token = localStorage.getItem("token");
+      if (!token) throw new Error("Sua sessão expirou.");
+      const res = await fetch(base + "/agente-ia/configurar-provedor-local", {
+        method: "DELETE",
+        headers: { Authorization: "Bearer " + token },
+      });
+      const data = await res.json();
+      setOpenaiConfigurada(Boolean(data.openai_configurada));
+      setChaveMascarada(data.chave_mascarada || null);
+      setMostrarFormChave(false);
+    } catch {
+      setErro("Não foi possível remover a chave local.");
+    } finally {
+      setSalvandoChave(false);
+    }
+  }
+
+  async function extrairAutomatico(
+    listaArquivos: File[],
+    textoSolicitacao = pedido,
+    forcarIA?: boolean,
+    consentimentoExplicito?: boolean
+  ) {
     const somaBytes = listaArquivos.reduce((s, f) => s + f.size, 0);
     if (
       listaArquivos.length === 0 ||
@@ -160,19 +241,52 @@ export default function AgenteIA() {
     try {
       const token = localStorage.getItem("token");
       if (!token) throw new Error("Sua sessão expirou. Entre novamente.");
+
+      const podeUsarIA =
+        (forcarIA ?? (Boolean(openaiConfigurada) && usarIAAutomatica)) &&
+        (consentimentoExplicito ?? consentimento) &&
+        listaArquivos.length <= 20 &&
+        somaBytes <= 24 * 1024 * 1024;
+
       const body = new FormData();
       if (textoSolicitacao.trim()) {
         body.append("solicitacao", textoSolicitacao);
       }
+      if (podeUsarIA) {
+        body.append("autorizacao", "true");
+        if (instrucoesExtras.trim()) {
+          body.append("instrucoes_extras", instrucoesExtras.trim());
+        }
+      }
       listaArquivos.forEach((f) => body.append("arquivos", f));
-      const res = await fetch(base + "/agente-ia/extrair-orcamento-local", {
+
+      const rota = podeUsarIA ? "/agente-ia/extrair-orcamento-ia" : "/agente-ia/extrair-orcamento-local";
+      const res = await fetch(base + rota, {
         method: "POST",
         headers: { Authorization: "Bearer " + token },
         body,
-        signal: AbortSignal.timeout(120000),
+        signal: AbortSignal.timeout(150000),
       });
       const data = await res.json();
       if (!res.ok) {
+        // Se a chamada OpenAI falhar (ex: saldo/quota 429 ou chave inválida), avisa claramente e faz fallback local!
+        if (podeUsarIA) {
+          const msgIA = typeof data.detail === "string" ? data.detail : "Falha na leitura OpenAI.";
+          setErro(msgIA + " Exibindo leitura local (PDF + OCR) para você não ficar travado.");
+          const fbBody = new FormData();
+          if (textoSolicitacao.trim()) fbBody.append("solicitacao", textoSolicitacao);
+          listaArquivos.forEach((f) => fbBody.append("arquivos", f));
+          const fbRes = await fetch(base + "/agente-ia/extrair-orcamento-local", {
+            method: "POST",
+            headers: { Authorization: "Bearer " + token },
+            body: fbBody,
+            signal: AbortSignal.timeout(120000),
+          });
+          if (fbRes.ok) {
+            setExtracaoLocal((await fbRes.json()) as ExtracaoLocalResposta);
+            return;
+          }
+        }
         throw new Error(typeof data.detail === "string" ? data.detail : "Falha ao ler os PDFs enviados.");
       }
       setExtracaoLocal(data as ExtracaoLocalResposta);
@@ -348,6 +462,98 @@ export default function AgenteIA() {
         </header>
 
         <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
+          {/* Barra de configuração e status da chave OpenAI (GPT Vision) */}
+          <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <KeyRound className="h-4 w-4 text-teal-700" />
+                {openaiConfigurada ? (
+                  <span>
+                    IA OpenAI (GPT Vision) Ativa ·{" "}
+                    <span className="font-mono text-xs text-teal-800">
+                      {modeloAtivo} ({chaveMascarada || "configurada"})
+                    </span>
+                  </span>
+                ) : (
+                  <span>Ativar IA OpenAI (GPT Vision) para leitura visual completa dos desenhos</span>
+                )}
+              </div>
+              {permiteConfigurarLocal && openaiConfigurada && (
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setMostrarFormChave((v) => !v)}
+                    className="text-teal-700 font-medium underline"
+                  >
+                    {mostrarFormChave ? "Cancelar" : "Trocar chave / modelo"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={removerChaveOpenAI}
+                    disabled={salvandoChave}
+                    className="text-red-700 underline"
+                  >
+                    Desativar
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {permiteConfigurarLocal && (!openaiConfigurada || mostrarFormChave) && (
+              <div className="grid sm:grid-cols-12 gap-2.5 items-end">
+                <label className="text-xs font-medium text-slate-700 sm:col-span-7">
+                  Chave da API OpenAI (salva apenas neste computador, fora do Git)
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    placeholder="Cole sua chave sk-proj-..."
+                    value={chaveInput}
+                    onChange={(e) => setChaveInput(e.target.value)}
+                    className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono"
+                  />
+                </label>
+                <label className="text-xs font-medium text-slate-700 sm:col-span-3">
+                  Modelo Vision
+                  <select
+                    value={modeloInput}
+                    onChange={(e) => setModeloInput(e.target.value)}
+                    className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                  >
+                    <option value="gpt-4o">gpt-4o (Recomendado)</option>
+                    <option value="gpt-4.1">gpt-4.1</option>
+                    <option value="gpt-4o-mini">gpt-4o-mini (Rápido)</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  disabled={!chaveInput.trim() || salvandoChave}
+                  onClick={salvarChaveOpenAI}
+                  className="sm:col-span-2 rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-40 cursor-pointer"
+                >
+                  {salvandoChave ? "Salvando..." : "Ativar IA"}
+                </button>
+              </div>
+            )}
+
+            {openaiConfigurada && (
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1 text-xs text-slate-700">
+                <label className="flex items-center gap-2 cursor-pointer font-medium">
+                  <input
+                    type="checkbox"
+                    checked={consentimento && usarIAAutomatica}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      setConsentimento(on);
+                      setUsarIAAutomatica(on);
+                      sessionStorage.setItem("mc_openai_consent", on ? "true" : "false");
+                    }}
+                  />
+                  Ler desenhos automaticamente com OpenAI (GPT Vision) ao selecionar os PDFs (autorizo envio à OpenAI)
+                </label>
+              </div>
+            )}
+          </div>
+
           <label className="block text-sm font-medium">
             Solicitação do cliente (opcional)
             <textarea
@@ -397,12 +603,11 @@ export default function AgenteIA() {
               onChange={(e) => {
                 const selecionados = Array.from(e.target.files || []);
                 setArquivos(selecionados);
-                setConsentimento(false);
                 setConferenciaPDF(null);
                 setExtracaoLocal(null);
                 limparAnalise();
                 if (selecionados.length > 0) {
-                  void extrairAutomaticoLocal(selecionados, pedido);
+                  void extrairAutomatico(selecionados, pedido);
                 }
               }}
               className="block mx-auto mt-3 max-w-full text-sm"
@@ -427,23 +632,37 @@ export default function AgenteIA() {
           {extraindoLocal && (
             <div className="flex items-center gap-3 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm font-medium text-teal-900">
               <div className="h-4 w-4 animate-spin rounded-full border-2 border-teal-700 border-t-transparent" />
-              <span>Lendo {arquivos.length} arquivo(s) e preparando os itens do orçamento automaticamente...</span>
+              <span>
+                {openaiConfigurada && consentimento && usarIAAutomatica
+                  ? `Analisando visualmente ${arquivos.length} desenho(s) na OpenAI (GPT Vision) e calculando orçamento...`
+                  : `Lendo ${arquivos.length} arquivo(s) localmente e preparando os itens do orçamento...`}
+              </span>
             </div>
           )}
 
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={() => extrairAutomaticoLocal(arquivos, pedido)}
+              onClick={() => extrairAutomatico(arquivos, pedido)}
               disabled={!arquivosValidos || busy || lendoPDF || extraindoLocal || bloqueioComercial}
               className="rounded-xl bg-teal-700 text-white px-5 py-2.5 text-sm font-semibold hover:bg-teal-800 disabled:opacity-40 cursor-pointer"
             >
               {extraindoLocal
                 ? "Processando desenhos..."
-                : extracaoLocal
-                ? "Atualizar leitura dos desenhos"
-                : "Extrair desenhos e montar orçamento"}
+                : openaiConfigurada && consentimento && usarIAAutomatica
+                ? "Ler desenhos com IA OpenAI e montar orçamento"
+                : "Extrair desenhos localmente e montar orçamento"}
             </button>
+            {openaiConfigurada && (
+              <button
+                type="button"
+                disabled={!valido || busy || bloqueioComercial}
+                onClick={analisar}
+                className="rounded-xl border border-teal-700 text-teal-800 bg-white px-4 py-2.5 text-xs font-semibold hover:bg-teal-50 disabled:opacity-40 cursor-pointer"
+              >
+                {busy ? "Analisando..." : "Modo Engenharia Detalhado (Planificação / Divergências)"}
+              </button>
+            )}
             <button
               type="button"
               onClick={conferirLocalmente}
@@ -453,32 +672,6 @@ export default function AgenteIA() {
               {lendoPDF ? "Lendo OCR detalhado..." : "Inspecionar OCR / região do PDF"}
             </button>
           </div>
-
-          {openaiConfigurada ? (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
-              <label className="flex gap-2 items-start text-xs text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={consentimento}
-                  disabled={busy || lendoPDF || extraindoLocal || bloqueioComercial}
-                  onChange={(e) => setConsentimento(e.target.checked)}
-                />
-                Tenho autorização para enviar estes documentos ao provedor externo de IA (OpenAI Vision).
-              </label>
-              <button
-                type="button"
-                disabled={!valido || busy || bloqueioComercial}
-                onClick={analisar}
-                className="rounded-xl border border-teal-700 text-teal-800 bg-white px-4 py-2 text-xs font-semibold hover:bg-teal-50 disabled:opacity-40"
-              >
-                {busy ? "Analisando via OpenAI..." : "Analisar com IA Externa (OpenAI)"}
-              </button>
-            </div>
-          ) : (
-            <p className="text-xs text-slate-500">
-              Leitura local automática com OCR ativa (os desenhos permanecem 100% no seu computador e o orçamento é montado abaixo assim que você seleciona os PDFs).
-            </p>
-          )}
           {erro && (
             <p role="alert" className="text-sm text-red-700">
               {erro}
@@ -489,7 +682,7 @@ export default function AgenteIA() {
         {extracaoLocal && !resultado && (
           <GeradorRapidoDesenhos
             dados={extracaoLocal}
-            onRecarregar={() => extrairAutomaticoLocal(arquivos, pedido)}
+            onRecarregar={() => extrairAutomatico(arquivos, pedido)}
           />
         )}
 

@@ -425,3 +425,182 @@ def extrair_orcamento_local(
         "itens": itens_extraidos,
         "catalogo": catalogo,
     }
+
+
+def enriquecer_extracao_com_ia(
+    base_local: Dict[str, Any],
+    extracao_ia: Any,
+    catalogo: Dict[str, List[Dict[str, Any]]],
+    tabela_dobra: Any = None,
+) -> Dict[str, Any]:
+    """Combina miniaturas locais com a leitura visual completa da IA (OpenAI Vision)."""
+    from .regras import avaliar_blank, norm
+
+    materiais = catalogo.get("materiais") or []
+    laser_rows = catalogo.get("laser") or []
+    custos_rows = catalogo.get("custos") or []
+    cadastradas = {
+        str(r.get("operacao", "")).strip().upper(): float(r.get("custo_hora", 0) or 0)
+        for r in custos_rows
+    }
+
+    pedidos_por_cod = {
+        norm(p.codigo): p
+        for p in (getattr(extracao_ia, "pedidos", None) or [])
+        if norm(getattr(p, "codigo", ""))
+    }
+    desenhos_por_aid = {}
+    for d in (getattr(extracao_ia, "desenhos", None) or []):
+        desenhos_por_aid.setdefault(d.arquivo_id, []).append(d)
+
+    novos_itens: List[Dict[str, Any]] = []
+    for item_loc in base_local.get("itens", []):
+        aid = item_loc["arquivo_id"]
+        lista_d = desenhos_por_aid.get(aid) or [None]
+        for idx_d, d in enumerate(lista_d):
+            if d is None:
+                novos_itens.append(item_loc)
+                continue
+
+            cod = (d.codigo or "").strip() or (
+                f"{item_loc['codigo']}-{idx_d + 1}" if len(lista_d) > 1 else item_loc["codigo"]
+            )
+            desc = (d.descricao or "").strip() or item_loc["descricao"]
+            ped = pedidos_por_cod.get(norm(cod))
+            qtd = (
+                int(ped.quantidade)
+                if (ped and getattr(ped, "quantidade", None) and ped.quantidade > 0)
+                else item_loc["quantidade"]
+            )
+
+            # Material
+            if d.material and d.material.strip():
+                mat_row, mat_conf = _casar_material(d.material, materiais)
+            else:
+                mat_row = next(
+                    (m for m in materiais if str(m["id"]) == item_loc["material_id"]),
+                    materiais[0] if materiais else None,
+                )
+                mat_conf = item_loc["material_confirmado_texto"]
+            nome_mat = str(mat_row.get("nome", "AÇO CARBONO")) if mat_row else "AÇO CARBONO"
+
+            # Espessura
+            if d.espessura_mm and d.espessura_mm > 0:
+                esp_catalogo = sorted({
+                    float(r["espessura"])
+                    for r in laser_rows
+                    if str(r.get("material", "")).strip().upper() == nome_mat.upper()
+                    and float(r.get("avanco", 0) or 0) > 0
+                })
+                esp_mm = float(d.espessura_mm)
+                if esp_catalogo:
+                    prox = min(esp_catalogo, key=lambda e: abs(e - esp_mm))
+                    if abs(prox - esp_mm) <= 0.08:
+                        esp_mm = prox
+                esp_conf = True
+            else:
+                esp_mm = item_loc["espessura_mm"]
+                esp_conf = item_loc["espessura_confirmada_texto"]
+
+            # Dimensões (prioriza blank planificado -> blank explícito -> dimensões gerais do desenho -> local)
+            larg_mm: Optional[float] = None
+            comp_mm: Optional[float] = None
+            avisos = []
+
+            if d.geometria is not None:
+                blank_res = avaliar_blank(
+                    d.geometria,
+                    esp_mm,
+                    tabela_dobra=tabela_dobra,
+                    material=d.material,
+                )
+                if (
+                    blank_res.get("status") == "conferir"
+                    and blank_res.get("largura_mm")
+                    and blank_res.get("comprimento_mm")
+                ):
+                    larg_mm = round(float(blank_res["largura_mm"]), 2)
+                    comp_mm = round(float(blank_res["comprimento_mm"]), 2)
+
+            if (larg_mm is None or comp_mm is None) and d.largura_mm and d.comprimento_mm:
+                if d.largura_mm > 0 and d.comprimento_mm > 0:
+                    larg_mm = round(float(d.largura_mm), 2)
+                    comp_mm = round(float(d.comprimento_mm), 2)
+                    if getattr(d.geometria, "tipo", None) == "dobrada":
+                        avisos.append(
+                            "Peça dobrada: dimensões gerais extraídas pela IA — confira o desenvolvimento do blank."
+                        )
+
+            if larg_mm is None or comp_mm is None:
+                larg_mm = item_loc["largura_mm"]
+                comp_mm = item_loc["comprimento_mm"]
+
+            # Roteiro sugerido pela IA mapeado para o cadastro custos_operacao
+            ops_ia: List[Dict[str, Any]] = []
+            for rop in (d.roteiro or []):
+                raw_op = " ".join(str(rop.nome or "").strip().upper().split())
+                if not raw_op or raw_op in {"CORTE LASER", "SET-UP", "SETUP"}:
+                    continue
+                if raw_op == "USINAGEM":
+                    raw_op = "USINAGEM INTERNA"
+                alvo_op = raw_op if raw_op in cadastradas else None
+                if alvo_op is None:
+                    if "TIG" in raw_op:
+                        alvo_op = next((x for x in ("SOLDA TIG", "SOLDA") if x in cadastradas), None)
+                    elif "SOLDA" in raw_op or "MIG" in raw_op or "MAG" in raw_op:
+                        alvo_op = next((x for x in ("SOLDA MIG/MAG", "SOLDA", "SOLDA TIG") if x in cadastradas), None)
+                    elif "DOBRA" in raw_op:
+                        alvo_op = "DOBRA" if "DOBRA" in cadastradas else None
+                    elif "SERRA" in raw_op:
+                        alvo_op = "SERRA" if "SERRA" in cadastradas else None
+                    elif "USINA" in raw_op or "ROSCA" in raw_op or "FUR" in raw_op:
+                        alvo_op = "USINAGEM INTERNA" if "USINAGEM INTERNA" in cadastradas else None
+                    elif "ACABA" in raw_op or "ESCOV" in raw_op or "POLI" in raw_op or "REBARB" in raw_op:
+                        alvo_op = "ACABAMENTO" if "ACABAMENTO" in cadastradas else None
+                    elif "INSPE" in raw_op or "PREP" in raw_op:
+                        alvo_op = "PREPARAÇÃO E INSPEÇÃO" if "PREPARAÇÃO E INSPEÇÃO" in cadastradas else None
+                    elif "EMBAL" in raw_op:
+                        alvo_op = "EMBALAGEM" if "EMBALAGEM" in cadastradas else None
+                    elif "MONTA" in raw_op:
+                        alvo_op = "MONTAGEM" if "MONTAGEM" in cadastradas else None
+                    elif "CALAND" in raw_op:
+                        alvo_op = next((x for x in ("CALANDRAGEM", "CALDEIRARIA") if x in cadastradas), None)
+                if alvo_op and all(x["nome"] != alvo_op for x in ops_ia):
+                    t_min = float(rop.tempo_min) if (rop.tempo_min and rop.tempo_min > 0) else 5.0
+                    if rop.base == "lote" and qtd > 1:
+                        t_min = round(t_min / qtd, 2)
+                    ops_ia.append({
+                        "nome": alvo_op,
+                        "tempo_min": t_min,
+                        "custo_hora": cadastradas[alvo_op],
+                        "motivo": rop.justificativa or rop.evidencia,
+                    })
+
+            if not ops_ia:
+                ops_ia = item_loc["operacoes"]
+
+            avisos.extend(d.observacoes or [])
+
+            novos_itens.append({
+                **item_loc,
+                "codigo": cod,
+                "descricao": desc[:150],
+                "quantidade": qtd,
+                "material_id": str(mat_row["id"]) if mat_row else item_loc["material_id"],
+                "material_nome": nome_mat,
+                "material_tipo": str(mat_row.get("tipo", "")) if mat_row else "",
+                "material_confirmado_texto": mat_conf,
+                "espessura_mm": esp_mm,
+                "espessura_confirmada_texto": esp_conf,
+                "largura_mm": larg_mm,
+                "comprimento_mm": comp_mm,
+                "operacoes": ops_ia,
+                "texto_resumo": (d.evidencia or item_loc["texto_resumo"])[:1200],
+                "avisos": avisos,
+            })
+
+    return {
+        **base_local,
+        "modo": "openai_vision",
+        "itens": novos_itens,
+    }
