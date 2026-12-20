@@ -540,3 +540,180 @@ def test_configurar_provedor_local_seguranca_e_extracao_ia(monkeypatch, tmp_path
         r_del = client.delete("/agente-ia/configurar-provedor-local")
         assert r_del.status_code == 200
         assert r_del.json()["openai_configurada"] is False
+
+
+@pytest.mark.asyncio
+async def test_chat_orcamentista_ff_tubos_conjuntos_pdf_limpo_e_formula():
+    import io
+    import zipfile
+    from app.agente_ia.chat_orcamentista import (
+        ComponenteMPChat,
+        ItemOrcamentoChat,
+        ProcessoItemChat,
+        RespostaEstruturadaChatFF,
+        _schema_openai_estrito,
+        consolidar_calculo_ff,
+        ler_anexos_chat,
+    )
+    from app.orcamentos.service import _item_create_to_dict
+
+    # 1. Schema estrito compatível com OpenAI Structured Outputs
+    schema = _schema_openai_estrito()
+    assert schema["additionalProperties"] is False
+    assert "itens" in schema["required"]
+
+    # 2. Conjunto soldado com Tubo + Chapa + Serviços (exatamente como no ChatGPT)
+    extracao = RespostaEstruturadaChatFF(
+        resposta_chat="Orçamento calculado considerando tubo 50x50x3 e chapa inox 304 com pesquisa de mercado.",
+        gerar_ou_atualizar_orcamento=True,
+        cliente_nome="Indústria Metal Alfa",
+        condicao_pagamento="28 DDL",
+        prazo_entrega="12 dias úteis",
+        reserva_tecnica_pct=5.0,
+        lucro_pct=35.0,
+        impostos_pct=32.0,
+        divergencias_tecnicas=["Lista indica SAE 1020 no tubo e desenho confirma SAE 1020."],
+        itens=[
+            ItemOrcamentoChat(
+                codigo="732040069363",
+                descricao_limpa="732040069363 - CONJUNTO SUPORTE TUBULAR",
+                dimensao_exibicao="CONJUNTO",
+                quantidade=10,
+                material_principal="AÇO CARBONO SAE 1020 / INOX 304",
+                espessura_mm=3.0,
+                largura_blank_mm=0.0,
+                comprimento_blank_mm=0.0,
+                aproveitamento_e_perdas="2 barras de 6m (sobra 0,8m) + aproveitamento de chapa 80%",
+                componentes_mp=[
+                    ComponenteMPChat(
+                        especificacao="Tubo quadrado 50x50x3,0mm SAE 1020",
+                        formato_comercial="tubo",
+                        consumo_bruto="48 kg brutos (2 barras 6m)",
+                        preco_unitario_pesquisado="R$ 12,50/kg",
+                        fonte_preco="Pesquisa mercado industrial SP",
+                        custo_lote_reais=600.0,
+                    ),
+                    ComponenteMPChat(
+                        especificacao="Chapa Inox 304 #3,0mm (flanges)",
+                        formato_comercial="chapa",
+                        consumo_bruto="15,38 kg brutos (aprov. 78%)",
+                        preco_unitario_pesquisado="R$ 26,00/kg",
+                        fonte_preco="Fornecedor inox BR",
+                        custo_lote_reais=400.0,
+                    ),
+                ],
+                processos=[
+                    ProcessoItemChat(
+                        processo="CORTE LASER",
+                        tempo_unitario_min=2.0,   # 20 min no lote -> 20/60 * 350 = 116,6667
+                        custo_hora_reais=350.0,
+                        justificativa="Corte das flanges",
+                    ),
+                    ProcessoItemChat(
+                        processo="SERRA",
+                        tempo_unitario_min=3.0,   # 30 min no lote -> 30/60 * 120 = 60,00
+                        custo_hora_reais=120.0,
+                        justificativa="Corte dos tubos em meia-esquadria",
+                    ),
+                    ProcessoItemChat(
+                        processo="SOLDAGEM TIG",
+                        tempo_unitario_min=10.0,  # 100 min no lote -> 100/60 * 180 = 300,00
+                        custo_hora_reais=180.0,
+                        justificativa="Soldagem completa do conjunto",
+                    ),
+                    ProcessoItemChat(
+                        processo="ACABAMENTO",
+                        tempo_unitario_min=5.0,   # 50 min no lote -> 50/60 * 120 = 100,00
+                        custo_hora_reais=120.0,
+                        justificativa="Esmerilhamento e limpeza",
+                    ),
+                    ProcessoItemChat(
+                        processo="PREPARAÇÃO E INSPEÇÃO",
+                        tempo_unitario_min=2.0,   # 20 min no lote -> 20/60 * 100 = 33,3333
+                        custo_hora_reais=100.0,
+                        justificativa="Gabarito e conferência dimensional",
+                    ),
+                ],
+                demais_custos_lote_reais=90.0,
+                demais_custos_detalhe="Gás argônio, consumíveis e embalagem",
+            )
+        ],
+    )
+
+    orc_payload, memoria = consolidar_calculo_ff(extracao)
+    # MP=1000 + Proc=610 + Demais=90 => Direto=1700
+    # Reserva 5%=85 => 1785; Lucro 35%=624,75 => 2409,75; ÷ 0,68 => 3543,75 (Unit = 354,375)
+    assert memoria["totais"]["custo_mp"] == pytest.approx(1000.0)
+    assert memoria["totais"]["custo_processos"] == pytest.approx(610.0)
+    assert memoria["totais"]["custo_direto"] == pytest.approx(1700.0)
+    assert memoria["totais"]["reserva_tecnica"] == pytest.approx(85.0)
+    assert memoria["totais"]["lucro"] == pytest.approx(624.75)
+    assert memoria["totais"]["preco_venda_total"] == pytest.approx(3543.75)
+
+    # Verifica paridade exata no CalculoEngine ao persistir o Orcamento
+    items_dicts = [_item_create_to_dict(i, 0.0) for i in orc_payload["itens"]]
+    res_engine = CalculoEngine().calcular_orcamento(
+        items_dicts,
+        {"estado": "SP", "tipo_venda": "pecas", "ipi_rate": 0.0, "reserva_tecnica_pct": 0.05},
+    )
+    assert res_engine["total_preco"] == pytest.approx(3543.75, abs=1e-2)
+    assert res_engine["total_nf"] == pytest.approx(3543.75, abs=1e-2)
+
+    # Verifica que a descrição comercial ficou 100% limpa e sem duplicar o código nem exibir subtexto extra no PDF comercial
+    item_payload = orc_payload["itens"][0]
+    assert item_payload["descricao"] == "732040069363 - CONJUNTO SUPORTE TUBULAR"
+
+    template_dir = os.path.join(os.path.dirname(__file__), "..", "app", "pdf", "templates")
+    env = Environment(loader=FileSystemLoader(template_dir))
+    orc_render = {
+        "numero": "ORC-2026-1000",
+        "validade": 15,
+        "ipi_rate": 0.0,
+        "observacoes": "",
+        "prazo_entrega": "12 dias úteis",
+        "condicao_pagamento": "28 DDL",
+        "frete": "FOB",
+        "total_preco": res_engine["total_preco"],
+        "cliente": {"nome": "Indústria Metal Alfa", "estado": "SP"},
+        "itens": [
+            {
+                **item_payload,
+                **res_engine["items_calculados"][0],
+            }
+        ],
+    }
+    html_comercial = env.get_template("orcamento.html").render(
+        orcamento=orc_render,
+        exibir_processos=False,
+        datetime=datetime,
+        configs_globais=None,
+        logo_default_b64="",
+        fmt=fmt_br,
+        fmt_dim=fmt_dim,
+    )
+    assert "732040069363 - CONJUNTO SUPORTE TUBULAR" in html_comercial
+    assert "Processos:" not in html_comercial
+    assert "0 X 0" not in html_comercial
+
+    # 3. Verifica leitura de ZIP contendo PDF + Print PNG colado
+    class _FakeUpload:
+        def __init__(self, filename: str, content: bytes):
+            self.filename = filename
+            self._buf = io.BytesIO(content)
+
+        async def read(self, n: int = -1) -> bytes:
+            return self._buf.read(n)
+
+    pdf_bytes = _gerar_pdf_desenho_sintetico(["DESENHO 732040069363"])
+    png_bytes = b"\x89PNG\r\n\x1a\nfakeimage"
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        zf.writestr("desenhos/732040069363.pdf", pdf_bytes)
+        zf.writestr("lista_pecas.png", png_bytes)
+
+    anexos, ignorados = await ler_anexos_chat([
+        _FakeUpload("pacote.zip", zbuf.getvalue()),
+        _FakeUpload("print-lista-1.png", png_bytes),
+    ])
+    assert ignorados == []
+    assert [a["tipo"] for a in anexos] == ["pdf", "imagem", "imagem"]

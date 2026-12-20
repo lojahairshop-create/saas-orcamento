@@ -246,11 +246,21 @@
                     <strong style="color: #0f172a;">{{ item.descricao }}</strong>
                     <br>
                     <span style="font-size: 7pt; color: #475569;">
+                        {%- if item.source_metadata and item.source_metadata.get('resumo_materia_prima') -%}
+                        {{ item.source_metadata.get('resumo_materia_prima') }}
+                        {%- else -%}
                         {{ item.material }} {{ ("%.2f"|format(item.espessura))|replace('.00', '')|replace('.', ',') }}mm
+                        {%- endif -%}
                     </span>
                     <div class="process-list">
+                        {%- if item.source_metadata and item.source_metadata.get('componentes_mp') -%}
+                        {%- for cmp in item.source_metadata.get('componentes_mp') -%}
+                        • MP: {{ cmp.especificacao }} — {{ cmp.consumo_bruto }} (R$ {{ fmt(cmp.custo_lote) }}{% if cmp.fonte_preco %} · {{ cmp.fonte_preco }}{% endif %})<br>
+                        {%- endfor -%}
+                        {%- endif -%}
                         {%- if item.tempo_corte_laser and item.tempo_corte_laser > 0 %}
-                        {%- set custo_laser = (item.tempo_corte_laser / 60) * custos_op.get('CORTE LASER', 0) %}
+                        {%- set ch_laser = item.source_metadata.get('custo_hora_laser') if (item.source_metadata and item.source_metadata.get('custo_hora_laser')) else custos_op.get('CORTE LASER', 0) %}
+                        {%- set custo_laser = (item.tempo_corte_laser / 60) * ch_laser %}
                         Laser: {{ fmt(item.tempo_corte_laser) }}min (R$ {{ fmt(custo_laser) }})<br>
                         {%- endif -%}
                         {%- for op in item.operacoes %}{%- if op.tempo_min and op.tempo_min > 0 %}
@@ -271,6 +281,9 @@
                         {%- endif -%}
                         {%- if item.source_metadata and item.source_metadata.get('reserva_tecnica_pct') %}
                         Reserva técnica aplicada: {{ fmt(item.source_metadata.get('reserva_tecnica_pct') * 100) }}%<br>
+                        {%- endif -%}
+                        {%- if item.source_metadata and item.source_metadata.get('impostos_pct_override') is not none %}
+                        Impostos s/ faturamento: {{ fmt(item.source_metadata.get('impostos_pct_override') * 100) }}%<br>
                         {%- endif -%}
                     </div>
                 </td>

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import AppLayout from "@/components/layout/AppLayout";
 import { FileText, Sparkles, AlertTriangle, CheckCircle2, KeyRound } from "lucide-react";
 import SimulacaoAgente from "@/components/orcamento/SimulacaoAgente";
+import ChatOrcamentistaFF from "@/components/orcamento/ChatOrcamentistaFF";
 import {
   RegistrarCorrecao,
   ReferenciasMemoria,
@@ -447,7 +448,14 @@ export default function AgenteIA() {
 
   return (
     <AppLayout>
-      <div className="max-w-4xl mx-auto space-y-6">
+      <div className="max-w-5xl mx-auto space-y-5">
+        <ChatOrcamentistaFF />
+
+        <details className="rounded-2xl border border-slate-200 bg-white p-4">
+          <summary className="cursor-pointer text-xs font-semibold text-slate-600 hover:text-slate-900">
+            Ferramentas auxiliares de engenharia (Base de Conhecimento permanente, OCR manual e Planificação calibrada por fator K)
+          </summary>
+          <div className="mt-4 space-y-6">
         <header className="space-y-2">
           <div className="flex items-center gap-2 text-teal-700 text-sm font-medium">
             <Sparkles size={18} /> Assistente industrial · Prévia
@@ -951,6 +959,8 @@ export default function AgenteIA() {
         </section>
 
         {memoria && <CentralMemoria />}
+          </div>
+        </details>
       </div>
     </AppLayout>
   );

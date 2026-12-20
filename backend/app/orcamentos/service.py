@@ -175,6 +175,14 @@ def _item_create_to_dict(item, taxa_comissao: float) -> dict:
     else:
         d = dict(item)
     d["taxa_comissao"] = taxa_comissao
+    meta = d.get("source_metadata")
+    if isinstance(meta, dict) and meta.get("modo_calculo") == "chat_ff_caldeiraria":
+        if meta.get("custo_mp_lote_ff") is not None:
+            d["custo_mp_override"] = float(meta["custo_mp_lote_ff"])
+        if meta.get("impostos_pct_override") is not None:
+            d["impostos_pct_override"] = float(meta["impostos_pct_override"])
+        if meta.get("custo_hora_laser") is not None:
+            d["custo_hora_laser_override"] = float(meta["custo_hora_laser"])
     return d
 
 
@@ -586,9 +594,19 @@ async def get_orcamento(orcamento_id: str, user_id: str) -> OrcamentoResponse:
                 calc[tax] = float(item_db.get(f"{tax}_valor") or 0)
         else:
             meta_item = item_db.get("source_metadata") or {}
-            res_item = float(meta_item.get("reserva_tecnica_pct") or 0.0) if isinstance(meta_item, dict) else 0.0
-            cfg_item = {**config, "reserva_tecnica_pct": res_item} if res_item > 0 else config
-            calc = engine.calcular_item(item_dict, cfg_item)
+            if isinstance(meta_item, dict) and meta_item.get("modo_calculo") == "chat_ff_caldeiraria":
+                calc = dict(item_db)
+                for tax in ("icms", "ipi", "pis", "cofins"):
+                    calc[tax] = float(item_db.get(f"{tax}_valor") or 0)
+            else:
+                res_item = float(meta_item.get("reserva_tecnica_pct") or 0.0) if isinstance(meta_item, dict) else 0.0
+                imp_over = meta_item.get("impostos_pct_override") if isinstance(meta_item, dict) else None
+                cfg_item = {
+                    **config,
+                    **({"reserva_tecnica_pct": res_item} if res_item > 0 else {}),
+                    **({"impostos_pct_override": float(imp_over)} if imp_over is not None else {}),
+                }
+                calc = engine.calcular_item(item_dict, cfg_item)
 
         tot_peso += calc.get("peso_total", 0.0)
         tot_custo_mp += calc.get("custo_mp", 0.0)
@@ -839,12 +857,14 @@ async def update_orcamento(
         payload_nesting = getattr(data, 'usar_nesting_2d', False)
         usar_nesting_2d = env_nesting_ativo and payload_nesting
 
+        reserva_pct = float(getattr(data, "reserva_tecnica_pct", None) or 0.0)
         config = {
             "estado": estado,
             "tipo_venda": tipo_venda,
             "ipi_rate": ipi_rate,
             "custos_operacao": custos_op,
             "usar_nesting_2d": usar_nesting_2d,
+            **({"reserva_tecnica_pct": reserva_pct} if reserva_pct > 0 else {}),
         }
 
         items_dicts = [_item_create_to_dict(item, taxa_comissao) for item in data.itens]
@@ -978,6 +998,7 @@ async def update_orcamento(
                 "comissao": calc.get("comissao", 0),
                 "observacoes": item_input.get("observacoes", ""),
                 "operacoes": json.dumps(operacoes_json),
+                **({"source_metadata": item_input.get("source_metadata")} if item_input.get("source_metadata") is not None else {}),
             }
             supabase.table("orcamento_itens").insert(item_db).execute()
 

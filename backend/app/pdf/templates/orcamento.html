@@ -289,10 +289,19 @@
             <tr>
                 <td class="text-center">{{ loop.index }}</td>
                 <td class="text-center" style="white-space: nowrap;">
-                    {{ fmt_dim(item.largura) }} X {{ fmt_dim(item.comprimento) }}
+                    {%- set dim_custom = (item.source_metadata or {}).get('dimensao_exibicao') if item.source_metadata else None -%}
+                    {%- if dim_custom -%}
+                        {{ dim_custom }}
+                    {%- elif item.largura and item.comprimento and item.largura > 0 and item.comprimento > 0 -%}
+                        {{ fmt_dim(item.largura) }} X {{ fmt_dim(item.comprimento) }}
+                    {%- else -%}
+                        —
+                    {%- endif -%}
                 </td>
                 <td>
                     <strong>{{ item.descricao }}</strong>
+                    {%- set apenas_desc = (item.source_metadata or {}).get('ocultar_detalhes_pdf_comercial') if item.source_metadata else False -%}
+                    {%- if not apenas_desc -%}
                     {%- set mat_upper = (item.material or '')|upper -%}
                     {%- set mat_nome = 'Aço Carbono' if ('CARBONO' in mat_upper or 'CARBON' in mat_upper) else ('Inox' if 'INOX' in mat_upper else ('Alumínio' if 'ALUM' in mat_upper else item.material|title)) -%}
                     <br>
@@ -305,6 +314,9 @@
                     {% if item.chapa_arranjada %}
                     <br><span style="font-size: 7.5pt; color: #b45309; font-weight: bold; white-space: nowrap;">Cálculo: Chapa Arranjada ({{ fmt_dim(item.chapa_l) }} X {{ fmt_dim(item.comprimento + 20) }} mm)</span>
                     {% endif %}
+                    {%- elif item.beneficiamento -%}
+                    <br><span style="font-size: 7.5pt; color: #334155; font-weight: bold; white-space: nowrap;">Material Fornecido Pelo Cliente</span>
+                    {%- endif -%}
                 </td>
                 <td class="text-center">{{ item.quantidade }}</td>
                 <td class="text-right" style="white-space: nowrap;">R$ {{ fmt(item.preco_unitario_com_imp) }}</td>

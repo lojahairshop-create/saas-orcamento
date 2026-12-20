@@ -123,6 +123,178 @@ class ConfigurarProvedorLocalPayload(BaseModel):
     modelo: str = Field(default=MODELO_PADRAO, max_length=40)
 
 
+class PromptMestrePayload(BaseModel):
+    prompt: str = Field(default="", max_length=30000)
+
+
+@router.get('/prompt-mestre')
+def get_prompt_mestre(user: dict = Depends(get_current_user)):
+    """Retorna o prompt mestre FF Caldeiraria atual do operador (e o padrão original)."""
+    from .chat_orcamentista import PROMPT_MESTRE_FF_CALDEIRARIA, obter_prompt_mestre_usuario
+    atual = obter_prompt_mestre_usuario(user["id"])
+    return {**atual, "padrao": PROMPT_MESTRE_FF_CALDEIRARIA}
+
+
+@router.put('/prompt-mestre')
+def put_prompt_mestre(payload: PromptMestrePayload, user: dict = Depends(get_current_user)):
+    """Salva ou restaura (se vazio) o prompt mestre FF Caldeiraria do operador."""
+    from .chat_orcamentista import PROMPT_MESTRE_FF_CALDEIRARIA, salvar_prompt_mestre_usuario
+    try:
+        salvo = salvar_prompt_mestre_usuario(user["id"], payload.prompt)
+        return {**salvo, "padrao": PROMPT_MESTRE_FF_CALDEIRARIA}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@router.post('/chat-orcamento')
+async def chat_orcamentista_ff(
+    mensagem: str = Form(""),
+    historico_json: str = Form("[]"),
+    estado_orcamento_json: str = Form(""),
+    orcamento_id: str = Form(""),
+    cliente_nome: str = Form(""),
+    prompt_mestre: str = Form(""),
+    arquivos: list[UploadFile] = File(default=[]),
+    user: dict = Depends(get_current_user),
+):
+    """Chat estilo ChatGPT: recebe texto, PDFs, ZIP e prints/imagens, pesquisa preços na web, calcula e gera o Orçamento Oficial."""
+    import httpx
+    from .chat_orcamentista import (
+        _montar_conteudo_usuario,
+        _montar_contexto_sistema,
+        consolidar_calculo_ff,
+        executar_chat_openai,
+        ler_anexos_chat,
+        obter_prompt_mestre_usuario,
+    )
+    from app.orcamentos.schemas import OrcamentoCreate, OrcamentoUpdate
+    from app.orcamentos import service as orc_service
+
+    try:
+        if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
+            raise HTTPException(503, 'Agente IA desabilitado.')
+        chave, modelo, _ = obter_credencial_openai()
+        if not chave or not modelo:
+            raise HTTPException(503, 'Configure sua chave da OpenAI no topo da tela para usar o Chat Orçamentista.')
+        if len(mensagem) > 30000:
+            raise HTTPException(400, 'Mensagem muito longa (máximo 30.000 caracteres).')
+
+        try:
+            historico = json.loads(historico_json) if historico_json.strip() else []
+            if not isinstance(historico, list):
+                historico = []
+        except Exception:
+            historico = []
+
+        estado_atual = None
+        if estado_orcamento_json.strip():
+            try:
+                parsed_est = json.loads(estado_orcamento_json)
+                if isinstance(parsed_est, dict):
+                    estado_atual = parsed_est
+            except Exception:
+                estado_atual = None
+
+        try:
+            anexos, ignorados = await ler_anexos_chat(arquivos)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+        if not mensagem.strip() and not anexos:
+            raise HTTPException(400, 'Envie uma mensagem, lista de peças, print ou anexe os desenhos PDF/ZIP.')
+
+        prompt_efetivo = (prompt_mestre or "").strip()
+        if not prompt_efetivo:
+            prompt_efetivo = obter_prompt_mestre_usuario(user["id"])["prompt"]
+
+        cat = await run_in_threadpool(carregar_catalogo)
+        orientacoes = []
+        if memoria_habilitada():
+            try:
+                orientacoes = await run_in_threadpool(lambda: MemoriaStore(user["id"]).listar_orientacoes_ativas())
+            except Exception:
+                orientacoes = []
+
+        instrucoes_sis = _montar_contexto_sistema(prompt_efetivo, cat, orientacoes, estado_atual)
+        conteudo_usr = _montar_conteudo_usuario(mensagem, historico, anexos)
+
+        try:
+            extracao, usou_web = await executar_chat_openai(
+                modelo=modelo,
+                chave=chave,
+                instrucoes_sistema=instrucoes_sis,
+                conteudo_usuario=conteudo_usr,
+            )
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if code in (401, 403):
+                raise HTTPException(401, 'Chave OpenAI inválida ou sem permissão. Confira sua chave sk-...') from None
+            if code == 429:
+                raise HTTPException(429, 'Limite ou créditos da conta OpenAI excedidos (HTTP 429). Confira o saldo na OpenAI.') from None
+            raise HTTPException(502, f'Erro na comunicação com a OpenAI (HTTP {code}). Tente novamente.') from None
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        except Exception:
+            raise HTTPException(502, 'Falha temporária ao consultar a OpenAI. Tente enviar novamente.') from None
+
+        orc_salvo_resumo = None
+        memoria_calculo = None
+        novo_estado = estado_atual
+
+        if extracao.gerar_ou_atualizar_orcamento and extracao.itens:
+            orc_payload, memoria_calculo = consolidar_calculo_ff(
+                extracao,
+                cliente_override=cliente_nome.strip() or None,
+            )
+            novo_estado = {
+                "cliente_nome": orc_payload["cliente"]["nome"],
+                "parametros": memoria_calculo["parametros"],
+                "itens": [it.model_dump() for it in extracao.itens],
+            }
+
+            orc_obj = None
+            oid = orcamento_id.strip()
+            if oid:
+                try:
+                    atual_db = await orc_service.get_orcamento(oid, user["id"])
+                    if atual_db and str(atual_db.status) in ("rascunho", "StatusOrcamento.RASCUNHO"):
+                        orc_obj = await orc_service.update_orcamento(
+                            oid,
+                            OrcamentoUpdate(**orc_payload),
+                            user["id"],
+                        )
+                except Exception:
+                    orc_obj = None
+
+            if orc_obj is None:
+                orc_obj = await orc_service.create_orcamento(
+                    OrcamentoCreate(**orc_payload),
+                    user["id"],
+                )
+
+            orc_salvo_resumo = {
+                "id": orc_obj.id,
+                "numero": orc_obj.numero,
+                "status": orc_obj.status,
+                "cliente_nome": orc_obj.cliente.nome,
+                "total_preco": round(float(orc_obj.total_preco), 2),
+                "total_nf": round(float(orc_obj.total_nf), 2),
+            }
+
+        return {
+            "resposta_chat": extracao.resposta_chat,
+            "usou_pesquisa_web": usou_web,
+            "memoria_calculo": memoria_calculo,
+            "estado_orcamento": novo_estado,
+            "orcamento": orc_salvo_resumo,
+            "anexos_processados": [a["nome"] for a in anexos],
+            "arquivos_ignorados": ignorados[:20],
+        }
+    finally:
+        for arq in arquivos:
+            await arq.close()
+
+
 @router.get('/status')
 def status_agente(user: dict = Depends(get_current_user)):
     """Informa se a IA externa (OpenAI) e o OCR local estão disponíveis no servidor."""

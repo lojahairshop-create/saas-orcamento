@@ -291,11 +291,14 @@ class CalculoEngine:
         custos_hora: Dict[str, float] = {}
         custos_op_config = config.get("custos_operacao", {})
 
-        # Adicionar corte laser como primeira operação (se houver perimetro)
+        # Adicionar corte laser como primeira operação (se houver perimetro ou tempo_corte)
         if tempo_corte_laser > 0:
             tempos_min["CORTE LASER"] = tempo_corte_laser
-            custos_hora["CORTE LASER"] = custos_op_config.get(
-                "CORTE LASER", self.CUSTO_HORA_DEFAULT
+            custo_laser_override = item_data.get("custo_hora_laser_override")
+            custos_hora["CORTE LASER"] = (
+                float(custo_laser_override)
+                if custo_laser_override is not None
+                else custos_op_config.get("CORTE LASER", self.CUSTO_HORA_DEFAULT)
             )
 
         # Demais operações informadas (multiplica todas por quantidade, inclusive SET-UP)
@@ -339,8 +342,17 @@ class CalculoEngine:
         tipo_venda = config.get("tipo_venda", "pecas")
         ipi_rate = float(config.get("ipi_rate", 0.05))
 
-        tax_cfg = get_tax_config(estado, tipo_venda, ipi_rate, valor_venda_sem_imp)
-        total_impostos = tax_cfg.total_impostos
+        impostos_pct_override = item_data.get("impostos_pct_override", config.get("impostos_pct_override"))
+        if impostos_pct_override is not None:
+            total_impostos = float(impostos_pct_override)
+            if not math.isfinite(total_impostos) or not (0.0 <= total_impostos < 0.95):
+                raise ValueError("Alíquota de impostos inválida.")
+            tax_cfg = get_tax_config(estado, tipo_venda, 0.0, valor_venda_sem_imp)
+            ipi_efetivo = 0.0
+        else:
+            tax_cfg = get_tax_config(estado, tipo_venda, ipi_rate, valor_venda_sem_imp)
+            total_impostos = tax_cfg.total_impostos
+            ipi_efetivo = tax_cfg.ipi
 
         # 12. Preço unitário com impostos (POR UNIDADE)
         valor_final = float(item_data.get("valor_final", 0.0))
@@ -356,9 +368,19 @@ class CalculoEngine:
             preco_total = preco_unitario_com_imp * quantidade
 
         # 14. Impostos individuais
-        impostos = calcular_impostos_individuais(
-            preco_total, tax_cfg.icms, tax_cfg.ipi, tax_cfg.pis, tax_cfg.cofins
-        )
+        if impostos_pct_override is not None:
+            tributos_embutidos = preco_total - valor_venda_sem_imp
+            impostos = {
+                "icms": tributos_embutidos,
+                "ipi": 0.0,
+                "pis": 0.0,
+                "cofins": 0.0,
+                "total_tributos": tributos_embutidos,
+            }
+        else:
+            impostos = calcular_impostos_individuais(
+                preco_total, tax_cfg.icms, ipi_efetivo, tax_cfg.pis, tax_cfg.cofins
+            )
 
         # 15. Total NF
         total_nf = calcular_total_nf(preco_total, impostos["ipi"])
