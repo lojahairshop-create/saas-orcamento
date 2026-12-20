@@ -1,7 +1,9 @@
 """Fase 1: pré-análise protegida e somente leitura; sem criação de orçamento."""
+import io
 import os
 import hashlib
 import json
+import zipfile
 from pathlib import PurePath
 from uuid import UUID
 from fastapi.concurrency import run_in_threadpool
@@ -14,22 +16,97 @@ from .memoria import Correcao
 from .memoria_store import MemoriaStore
 
 router = APIRouter()
-MAX_TOTAL = 12 * 1024 * 1024
-MAX_FILES = 8
+MAX_TOTAL = 24 * 1024 * 1024
+MAX_FILES = 20
+MAX_TOTAL_LOCAL = 30 * 1024 * 1024
+MAX_FILES_LOCAL = 30
+MAX_ZIP_ENTRIES = 120
 
 
-async def _ler_pdfs(arquivos):
-    if not 1 <= len(arquivos) <= MAX_FILES: raise HTTPException(400, 'Anexe de 1 a 8 PDFs.')
-    documentos, total = [], 0
-    for i, arq in enumerate(arquivos, 1):
+def _extrair_pdfs_de_zip(zip_bytes: bytes, *, max_files: int, max_total: int, total_atual: int, qtd_atual: int):
+    documentos_zip, ignorados = [], []
+    total = total_atual
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
+    except zipfile.BadZipFile:
+        raise HTTPException(400, 'Arquivo ZIP inválido ou corrompido.') from None
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_ZIP_ENTRIES:
+            raise HTTPException(400, f'O arquivo ZIP contém mais de {MAX_ZIP_ENTRIES} entradas. Reduza o pacote.')
+        for info in infos:
+            if info.is_dir():
+                continue
+            caminho = info.filename.replace('\\', '/')
+            partes = [p for p in caminho.split('/') if p]
+            if not partes or any(p in ('..', '.') for p in partes) or caminho.startswith('/'):
+                raise HTTPException(400, 'Arquivo ZIP contém caminho inválido.')
+            if partes[0] == '__MACOSX' or partes[-1].startswith('._') or partes[-1].startswith('.'):
+                continue
+            nome = PurePath(partes[-1]).name
+            if not nome.lower().endswith('.pdf'):
+                ignorados.append(nome)
+                continue
+            if len(nome) > 180:
+                raise HTTPException(400, f'Nome de arquivo muito longo no ZIP: {nome[:40]}...')
+            if info.flag_bits & 0x1:
+                raise HTTPException(400, f'O arquivo "{nome}" dentro do ZIP está protegido por senha.')
+            if qtd_atual + len(documentos_zip) >= max_files:
+                raise HTTPException(400, f'Limite de até {max_files} PDFs por lote excedido.')
+            restante = max_total - total
+            if info.file_size > restante:
+                raise HTTPException(413, f'Limite total descompactado de {max_total // (1024 * 1024)} MiB excedido.')
+            with zf.open(info, 'r') as membro:
+                dados = membro.read(restante + 1)
+            total += len(dados)
+            if total > max_total:
+                raise HTTPException(413, f'Limite total descompactado de {max_total // (1024 * 1024)} MiB excedido.')
+            if not dados.startswith(b'%PDF-'):
+                raise HTTPException(400, f'Arquivo "{nome}" dentro do ZIP não é um PDF válido.')
+            documentos_zip.append((nome, dados))
+    if not documentos_zip:
+        raise HTTPException(400, 'Nenhum arquivo PDF encontrado dentro da pasta ZIP.')
+    return documentos_zip, ignorados, total
+
+
+async def _ler_pdfs(arquivos, *, max_files: int = MAX_FILES, max_total: int = MAX_TOTAL):
+    if not arquivos:
+        raise HTTPException(400, f'Anexe de 1 a {max_files} PDFs ou uma pasta ZIP com desenhos PDF.')
+    if len(arquivos) > max_files:
+        raise HTTPException(400, f'Anexe de 1 a {max_files} PDFs (ou envie uma pasta ZIP com até {max_files} PDFs).')
+    documentos, ignorados, total = [], [], 0
+    for arq in arquivos:
         nome = PurePath((arq.filename or '').replace('\\', '/')).name
-        if not nome.lower().endswith('.pdf') or len(nome) > 180: raise HTTPException(400, 'Nesta fase são aceitos somente arquivos PDF.')
-        dados = await arq.read(MAX_TOTAL - total + 1)
-        total += len(dados)
-        if total > MAX_TOTAL: raise HTTPException(413, 'Limite total de 12 MiB excedido.')
-        if not dados.startswith(b'%PDF-'): raise HTTPException(400, 'Arquivo não reconhecido como PDF.')
-        documentos.append((f'A{i}', nome, dados))
-    return documentos
+        lower = nome.lower()
+        if not (lower.endswith('.pdf') or lower.endswith('.zip')) or len(nome) > 180:
+            raise HTTPException(400, 'Nesta fase são aceitos arquivos PDF ou pastas compactadas (.zip) contendo PDFs.')
+        if lower.endswith('.zip'):
+            zip_bytes = await arq.read(max_total + 1)
+            if len(zip_bytes) > max_total:
+                raise HTTPException(413, f'Arquivo ZIP excede o limite de {max_total // (1024 * 1024)} MiB.')
+            extraidos, ign, total = _extrair_pdfs_de_zip(
+                zip_bytes,
+                max_files=max_files,
+                max_total=max_total,
+                total_atual=total,
+                qtd_atual=len(documentos),
+            )
+            ignorados.extend(ign)
+            for pdf_nome, pdf_dados in extraidos:
+                documentos.append((f'A{len(documentos) + 1}', pdf_nome, pdf_dados))
+        else:
+            if len(documentos) >= max_files:
+                raise HTTPException(400, f'Limite de até {max_files} PDFs por lote excedido.')
+            dados = await arq.read(max_total - total + 1)
+            total += len(dados)
+            if total > max_total:
+                raise HTTPException(413, f'Limite total de {max_total // (1024 * 1024)} MiB excedido.')
+            if not dados.startswith(b'%PDF-'):
+                raise HTTPException(400, 'Arquivo não reconhecido como PDF.')
+            documentos.append((f'A{len(documentos) + 1}', nome, dados))
+    if not 1 <= len(documentos) <= max_files:
+        raise HTTPException(400, f'Anexe de 1 a {max_files} PDFs.')
+    return documentos, ignorados
 
 
 @router.post('/conferir-pdfs')
@@ -39,10 +116,13 @@ async def conferir_pdfs(arquivos: list[UploadFile] = File(...), usar_ocr: bool =
     try:
         if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
             raise HTTPException(503, 'Agente IA desabilitado.')
-        documentos = await _ler_pdfs(arquivos)
+        documentos, ignorados = await _ler_pdfs(arquivos, max_files=MAX_FILES_LOCAL, max_total=MAX_TOTAL_LOCAL)
         from app.engenharia.pdf_leitura import conferir_pdfs_locais
         try:
-            return await run_in_threadpool(lambda: conferir_pdfs_locais(documentos, usar_ocr=usar_ocr))
+            res = await run_in_threadpool(lambda: conferir_pdfs_locais(documentos, usar_ocr=usar_ocr))
+            if ignorados:
+                res['arquivos_ignorados_zip'] = ignorados[:30]
+            return res
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
     finally:
@@ -57,7 +137,8 @@ async def conferir_regiao(arquivo: UploadFile = File(...), sha256: str = Form(..
     try:
         if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
             raise HTTPException(503, 'Agente IA desabilitado.')
-        documentos = await _ler_pdfs([arquivo])
+        documentos, _ = await _ler_pdfs([arquivo], max_files=MAX_FILES_LOCAL, max_total=MAX_TOTAL_LOCAL)
+        alvo = next((d[2] for d in documentos if hashlib.sha256(d[2]).hexdigest() == sha256), documentos[0][2])
         from app.engenharia.pdf_leitura import conferir_pdf_regiao
         try:
             if regiao is not None and len(regiao) > 200:
@@ -66,7 +147,7 @@ async def conferir_regiao(arquivo: UploadFile = File(...), sha256: str = Form(..
             if regiao is not None and coords is None:
                 raise ValueError("Região inválida.")
             return await run_in_threadpool(lambda: conferir_pdf_regiao(
-                documentos[0][2], sha256, pagina, coords, modo=modo))
+                alvo, sha256, pagina, coords, modo=modo))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
     finally:
@@ -75,6 +156,7 @@ async def conferir_regiao(arquivo: UploadFile = File(...), sha256: str = Form(..
 
 @router.post('/analisar')
 async def analisar(solicitacao: str = Form(""), autorizacao: bool = Form(False),
+                   instrucoes_extras: str = Form(""),
                    arquivos: list[UploadFile] = File(...), user: dict = Depends(get_current_user)):
     try:
         if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
@@ -83,9 +165,22 @@ async def analisar(solicitacao: str = Form(""), autorizacao: bool = Form(False),
         if not chave or not modelo: raise HTTPException(503, 'Provedor IA não configurado.')
         if not autorizacao: raise HTTPException(400, 'Confirme a autorização para processar documentos no provedor externo.')
         if len(solicitacao) > 20000: raise HTTPException(400, 'A solicitação deve ter até 20.000 caracteres.')
-        documentos = await _ler_pdfs(arquivos)
+        if len(instrucoes_extras) > 4000: raise HTTPException(400, 'As instruções adicionais devem ter até 4.000 caracteres.')
+        documentos, ignorados = await _ler_pdfs(arquivos, max_files=MAX_FILES, max_total=MAX_TOTAL)
+        orientacoes = []
+        if memoria_habilitada():
+            try:
+                orientacoes.extend(await run_in_threadpool(lambda: MemoriaStore(user["id"]).listar_orientacoes_ativas()))
+            except Exception:
+                pass
+        if instrucoes_extras.strip():
+            orientacoes.append({'titulo': 'Instrução desta análise', 'categoria': 'outro', 'instrucao': instrucoes_extras.strip()})
         try:
-            resultado = await extrair(modelo, chave, solicitacao, documentos)
+            resultado = (
+                await extrair(modelo, chave, solicitacao, documentos, orientacoes_operador=orientacoes)
+                if orientacoes
+                else await extrair(modelo, chave, solicitacao, documentos)
+            )
             tabela_dobra = None
             pendencia_dobras = None
             desenhos_dobra = [d for d in resultado.desenhos if _precisa_tabela_dobra(d.geometria)]
@@ -104,6 +199,11 @@ async def analisar(solicitacao: str = Form(""), autorizacao: bool = Form(False),
                                  hashes_arquivos={aid: hashlib.sha256(dados).hexdigest() for aid, _, dados in documentos})
             if pendencia_dobras:
                 resposta['pendencias'].append(pendencia_dobras)
+            if ignorados:
+                resposta['pendencias'].append(
+                    f'Arquivo(s) não-PDF ignorado(s) no ZIP ({len(ignorados)}): ' + ', '.join(ignorados[:10])
+                    + '. Para arquivos DXF, importe em Arranjo de Chapas.'
+                )
             if memoria_habilitada():
                 try:
                     await run_in_threadpool(lambda: MemoriaStore(user["id"]).anexar_referencias(resposta))

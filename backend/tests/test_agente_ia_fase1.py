@@ -180,3 +180,64 @@ def test_endpoint_pdf_com_pedido(cliente_analise):
 def test_endpoint_pdf_sem_autorizacao(cliente_analise):
     p = cliente_analise.post('/analisar', files={'arquivos':('p.pdf',b'%PDF-test','application/pdf')})
     assert p.status_code == 400
+
+
+def test_payload_inclui_orientacoes_operador_com_guardrail():
+    orientacoes = [{'titulo': 'Inox Escovado', 'categoria': 'processo', 'instrucao': 'Incluir rebarbação e preservar sentido da fibra.'}]
+    p = montar_payload('modelo-teste', 'P-01 10', [('A1', 'p.pdf', b'%PDF-')], orientacoes_operador=orientacoes)
+    bloco = json.loads(p['input'][0]['content'][0]['text'])
+    assert bloco['orientacoes_operador'] == orientacoes
+    assert 'nunca autorizam inventar medidas' in p['instructions']
+
+
+def test_zip_valido_e_rejeicoes_seguranca(monkeypatch):
+    import io, zipfile
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from reportlab.pdfgen import canvas
+    from app.agente_ia import router as modulo
+
+    def pdf_bytes(texto):
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf)
+        c.drawString(72, 720, texto)
+        c.showPage()
+        c.save()
+        return buf.getvalue()
+
+    monkeypatch.setenv('AGENTE_IA_HABILITADO', 'true')
+    app = FastAPI()
+    app.include_router(modulo.router)
+    app.dependency_overrides[modulo.get_current_user] = lambda: {'id': 'teste'}
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, 'w') as zf:
+        zf.writestr('lote/peca1.pdf', pdf_bytes('PECA 01'))
+        zf.writestr('lote/peca2.pdf', pdf_bytes('PECA 02'))
+        zf.writestr('__MACOSX/._peca1.pdf', b'junk')
+        zf.writestr('lote/contorno.dxf', b'0\nEOF\n')
+
+    bad_path_buf = io.BytesIO()
+    with zipfile.ZipFile(bad_path_buf, 'w') as zf:
+        zf.writestr('../escape.pdf', b'%PDF-1.4')
+
+    empty_pdf_buf = io.BytesIO()
+    with zipfile.ZipFile(empty_pdf_buf, 'w') as zf:
+        zf.writestr('somente.txt', b'sem pdf')
+
+    with TestClient(app) as client:
+        r = client.post('/conferir-pdfs', data={'usar_ocr': 'false'},
+                        files={'arquivos': ('desenhos.zip', zip_buf.getvalue(), 'application/zip')})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert len(body['arquivos']) == 2
+        assert body['arquivos_ignorados_zip'] == ['contorno.dxf']
+
+        r_bad = client.post('/conferir-pdfs', files={'arquivos': ('bad.zip', b'nao-e-zip', 'application/zip')})
+        assert r_bad.status_code == 400
+
+        r_trav = client.post('/conferir-pdfs', files={'arquivos': ('trav.zip', bad_path_buf.getvalue(), 'application/zip')})
+        assert r_trav.status_code == 400
+
+        r_empty = client.post('/conferir-pdfs', files={'arquivos': ('empty.zip', empty_pdf_buf.getvalue(), 'application/zip')})
+        assert r_empty.status_code == 400

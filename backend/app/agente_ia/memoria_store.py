@@ -27,6 +27,32 @@ class MemoriaStore:
         rows = self.tabela().update({'ativo': False, 'desativado_em': datetime.now(timezone.utc).isoformat()}).eq('user_id', self.user_id).eq('id', str(id)).eq('ativo', True).execute().data or []
         return bool(rows)
 
+    def listar_orientacoes_ativas(self, limite=20):
+        rows = (
+            self.tabela()
+            .select('codigo,campo,corrigido,motivo,material,espessura_mm')
+            .eq('user_id', self.user_id)
+            .eq('ativo', True)
+            .eq('anterior', 'instrucao_operador')
+            .order('created_at', desc=True)
+            .limit(limite)
+            .execute()
+            .data
+            or []
+        )
+        return [
+            {
+                'titulo': r.get('codigo'),
+                'categoria': r.get('campo'),
+                'instrucao': r.get('corrigido'),
+                'contexto': r.get('motivo'),
+                'material': r.get('material'),
+                'espessura_mm': r.get('espessura_mm'),
+            }
+            for r in rows
+            if r.get('corrigido')
+        ]
+
     def anexar_referencias(self, resultado):
         chaves = sorted({k for i in resultado['itens'] for k in chaves_item(i)})
         # Uma consulta por chave, com limite explícito; referências antigas da peça

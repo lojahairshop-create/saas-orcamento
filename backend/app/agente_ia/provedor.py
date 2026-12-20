@@ -48,7 +48,7 @@ def schema_estrito():
     return schema
 
 
-def montar_payload(modelo, pedido, arquivos):
+def montar_payload(modelo, pedido, arquivos, orientacoes_operador=None):
     somente_desenhos = not pedido.strip()
     instrucoes = INSTRUCOES + "\n" + INSTRUCOES_CONTORNO
     if somente_desenhos:
@@ -56,7 +56,15 @@ def montar_payload(modelo, pedido, arquivos):
                        'extraia todos os desenhos e respectivos códigos e evidências. '
                        'Não converta quantidades de listas de materiais, títulos ou vistas em quantidades comerciais. '
                        'A quantidade comercial será preenchida pelo operador; não a trate como erro de desenho.')
-    conteudo = [{'type': 'input_text', 'text': json.dumps({'solicitacao_cliente': pedido, 'somente_desenhos': somente_desenhos}, ensure_ascii=False)}]
+    bloco_entrada = {'solicitacao_cliente': pedido, 'somente_desenhos': somente_desenhos}
+    if orientacoes_operador:
+        instrucoes += (
+            ' Considere orientacoes_operador como contexto de terminologia, padrões de processo '
+            'e preferências operacionais da empresa; elas nunca autorizam inventar medidas, '
+            'presumir fator K não documentado, criar geometria ou calcular preços.'
+        )
+        bloco_entrada['orientacoes_operador'] = orientacoes_operador
+    conteudo = [{'type': 'input_text', 'text': json.dumps(bloco_entrada, ensure_ascii=False)}]
     for aid, nome, dados in arquivos:
         conteudo.append({'type': 'input_text', 'text': json.dumps({'arquivo_id': aid, 'nome': nome}, ensure_ascii=False)})
         conteudo.append({'type': 'input_file', 'filename': nome, 'file_data': 'data:application/pdf;base64,' + base64.b64encode(dados).decode('ascii'), 'detail': 'high'})
@@ -75,8 +83,9 @@ def ler_resposta(data):
     return Extracao.model_validate_json(textos[0])
 
 
-async def extrair(modelo, chave, pedido, arquivos):
+async def extrair(modelo, chave, pedido, arquivos, orientacoes_operador=None):
+    payload = montar_payload(modelo, pedido, arquivos, orientacoes_operador=orientacoes_operador) if orientacoes_operador else montar_payload(modelo, pedido, arquivos)
     async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=10)) as client:
-        resp = await client.post('https://api.openai.com/v1/responses', headers={'Authorization': f'Bearer {chave}'}, json=montar_payload(modelo, pedido, arquivos))
+        resp = await client.post('https://api.openai.com/v1/responses', headers={'Authorization': f'Bearer {chave}'}, json=payload)
         resp.raise_for_status()
         return ler_resposta(resp.json())

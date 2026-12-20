@@ -81,6 +81,7 @@ const memoria = process.env.NEXT_PUBLIC_AGENTE_IA_MEMORIA_HABILITADA === "true";
 
 export default function AgenteIA() {
   const [pedido, setPedido] = useState("");
+  const [instrucoesExtras, setInstrucoesExtras] = useState("");
   const [arquivos, setArquivos] = useState<File[]>([]);
   const [consentimento, setConsentimento] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -125,7 +126,7 @@ export default function AgenteIA() {
   }, []);
 
   const total = arquivos.reduce((s, f) => s + f.size, 0);
-  const arquivosValidos = arquivos.length > 0 && arquivos.length <= 8 && total <= 12 * 1024 * 1024;
+  const arquivosValidos = arquivos.length > 0 && arquivos.length <= 30 && total <= 30 * 1024 * 1024;
   const valido = arquivosValidos && consentimento && !lendoPDF;
 
   async function conferirLocalmente() {
@@ -176,6 +177,9 @@ export default function AgenteIA() {
       const body = new FormData();
       body.append("solicitacao", pedido);
       body.append("autorizacao", "true");
+      if (instrucoesExtras.trim()) {
+        body.append("instrucoes_extras", instrucoesExtras.trim());
+      }
       arquivos.forEach((f) => body.append("arquivos", f));
       const res = await fetch(base + "/agente-ia/analisar", {
         method: "POST",
@@ -305,12 +309,35 @@ export default function AgenteIA() {
               className="block mt-2 w-full rounded-xl border border-slate-200 p-3 font-normal"
             />
           </label>
+          <label className="block text-sm font-medium">
+            Prompt / orientações adicionais para a IA nesta análise (opcional)
+            <textarea
+              disabled={busy || lendoPDF || bloqueioComercial}
+              value={instrucoesExtras}
+              maxLength={4000}
+              onChange={(e) => {
+                setInstrucoesExtras(e.target.value);
+                limparAnalise();
+              }}
+              rows={2}
+              placeholder="Ex: Considere acabamento escovado em sentido único, ou ignore carimbo do cliente X. Para regras permanentes, salve na Base de Conhecimento abaixo."
+              className="block mt-2 w-full rounded-xl border border-slate-200 p-3 font-normal text-sm"
+            />
+            {memoria && (
+              <span className="block mt-1 text-xs font-normal text-slate-500">
+                Quer ensinar uma regra permanente para todas as análises?{" "}
+                <a href="#base-conhecimento" className="text-teal-700 font-medium underline">
+                  Abrir Base de Conhecimento da IA ↓
+                </a>
+              </span>
+            )}
+          </label>
           <label className="block rounded-xl border border-dashed border-slate-300 p-5 text-center text-sm font-medium cursor-pointer">
             <FileText className="mx-auto mb-2 text-teal-600" />
-            Selecionar desenhos PDF
+            Selecionar desenhos PDF ou pasta compactada (.zip)
             <input
               type="file"
-              accept=".pdf,application/pdf"
+              accept=".pdf,.zip,application/pdf,application/zip,application/x-zip-compressed"
               multiple
               disabled={busy || lendoPDF || bloqueioComercial}
               onChange={(e) => {
@@ -322,7 +349,7 @@ export default function AgenteIA() {
               className="block mx-auto mt-3 max-w-full text-sm"
             />
             <span className="block mt-2 text-xs text-slate-500">
-              Até 8 PDFs, 12 MiB no total.
+              Aceita múltiplos PDFs ou pasta compactada (.zip) — até 30 PDFs / 30 MiB na conferência local (até 20 PDFs / 24 MiB na análise IA).
             </span>
           </label>
           {arquivos.length > 0 && (
@@ -332,9 +359,9 @@ export default function AgenteIA() {
               ))}
             </ul>
           )}
-          {arquivos.length > 8 || total > 12 * 1024 * 1024 ? (
+          {arquivos.length > 30 || total > 30 * 1024 * 1024 ? (
             <p role="alert" className="text-sm text-amber-800">
-              Reduza a quantidade ou tamanho dos arquivos.
+              Reduza a quantidade ou tamanho dos arquivos (máximo 30 arquivos / 30 MiB).
             </p>
           ) : null}
           <button type="button" onClick={conferirLocalmente} disabled={!arquivosValidos || busy || lendoPDF || bloqueioComercial} className="rounded-xl border border-teal-700 text-teal-800 px-4 py-2 text-sm disabled:opacity-40">
