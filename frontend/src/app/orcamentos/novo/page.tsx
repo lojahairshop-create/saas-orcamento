@@ -14,6 +14,7 @@ import NestingComparisonModal from "@/components/orcamento/NestingComparisonModa
 import NestingPreviewModal from "@/components/orcamento/NestingPreviewModal";
 import { SimulacaoComparacaoResponse } from "@/types";
 import { api } from "@/lib/api";
+import { producaoHabilitada } from "@/lib/producao";
 import { DXFResult, Material } from "@/types";
 import {
   calcularArea,
@@ -902,7 +903,7 @@ function NovoOrcamentoWizardContent() {
       }
 
       // Atualizar status
-      if (resultId) {
+      if (resultId && !(status === "aprovado" && producaoHabilitada)) {
         await api.updateStatus(resultId, status);
       }
 
@@ -1930,7 +1931,7 @@ function NovoOrcamentoWizardContent() {
                   <div>
                     <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Cálculo Selecionado</p>
                     <p className={`font-bold text-lg ${usarNesting2d ? 'text-teal-700' : 'text-slate-700'}`}>
-                      {reviewMode === "chapa_inteira" ? "Chapa inteira" : reviewMode === "retalho_arranjado" ? "Retalho arranjado" : "Peças — cálculo convencional"}
+                      {reviewMode === "inteligente" ? "Cobrança inteligente" : reviewMode === "chapa_inteira" ? "Chapa inteira" : reviewMode === "retalho_arranjado" ? "Retalho arranjado" : "Peças — cálculo convencional"}
                     </p>
                   </div>
                   <Layers className={`h-8 w-8 ${usarNesting2d ? 'text-teal-500' : 'text-slate-400'}`} />
@@ -1996,7 +1997,7 @@ function NovoOrcamentoWizardContent() {
                       loading={loading}
                       onClick={() => handleSave("aprovado")}
                     >
-                      <CheckCircle className="h-4.5 w-4.5" /> Aprovar Orçamento
+                      <CheckCircle className="h-4.5 w-4.5" /> {producaoHabilitada ? "Salvar e revisar aprovação" : "Aprovar Orçamento"}
                     </Button>
 
                     <Button

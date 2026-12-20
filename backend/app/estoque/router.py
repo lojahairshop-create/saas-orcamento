@@ -4,6 +4,7 @@ Rotas para o estoque de chapas e sugestões de retalhos/chapas.
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import List
+from postgrest.exceptions import APIError
 
 from app.auth.dependencies import get_current_user
 from app.estoque.schemas import (
@@ -51,6 +52,10 @@ async def atualizar_chapa(
     user_id = current_user["id"]
     try:
         return await update_estoque(id, payload, user_id)
+    except APIError as e:
+        if e.code == "P0001":
+            raise HTTPException(409, e.message) from None
+        raise
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -65,7 +70,12 @@ async def remover_chapa(
 ):
     """Remove um item do estoque de chapas."""
     user_id = current_user["id"]
-    success = await delete_estoque(id, user_id)
+    try:
+        success = await delete_estoque(id, user_id)
+    except APIError as e:
+        if e.code == "P0001":
+            raise HTTPException(409, e.message) from None
+        raise
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -89,3 +99,26 @@ async def obter_sugestao(
         quantidade=payload.quantidade,
         user_id=user_id,
     )
+
+
+from app.estoque.arranjo import ArranjoEstoqueInput, simular_arranjo_estoque
+from app.estoque.service import consultar_estoque_arranjo, consultar_material_reposicao
+
+
+@router.post('/arranjo-contornos')
+def previa_arranjo_estoque(payload: ArranjoEstoqueInput, current_user: dict = Depends(get_current_user)):
+    """Prévia de estoque próprio e compra opcional, com valorização de reposição; nunca baixa estoque."""
+    import os
+    if (os.getenv('TRUE_SHAPE_PREVIEW_HABILITADO','').lower()!='true'
+            or os.getenv('TRUE_SHAPE_ESTOQUE_PREVIEW_HABILITADO','').lower()!='true'):
+        raise HTTPException(503,'Prévia de estoque indisponível.')
+    try:
+        user_id=current_user['id']
+        rows=consultar_estoque_arranjo(user_id,payload.material,payload.tipo_material,
+                                     payload.espessura,payload.estoque_ids)
+        cadastro=consultar_material_reposicao(payload.material_id) if payload.material_id else None
+        return simular_arranjo_estoque(payload,rows,user_id,cadastro)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+    except Exception:
+        raise HTTPException(503,'Não foi possível consultar o estoque e calcular a prévia.') from None

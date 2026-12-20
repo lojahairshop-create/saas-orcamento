@@ -27,8 +27,15 @@ async def revisao_nesting(payload: OrcamentoCreate, current_user: dict = Depends
     from app.database import get_supabase_service_client
     from app.orcamentos.nesting_review import calculate_review
     rows = get_supabase_service_client().table('custos_operacao').select('operacao, custo_hora').execute().data or []
-    config = dict(estado=payload.cliente.estado, tipo_venda=payload.tipo_venda,
-                  ipi_rate=payload.ipi_rate, custos_operacao={r['operacao']: float(r['custo_hora']) for r in rows}, usar_nesting_2d=False)
+    reserva_pct = float(getattr(payload, 'reserva_tecnica_pct', 0.0) or 0.0)
+    config = dict(
+        estado=payload.cliente.estado,
+        tipo_venda=payload.tipo_venda,
+        ipi_rate=payload.ipi_rate,
+        custos_operacao={r['operacao']: float(r['custo_hora']) for r in rows},
+        usar_nesting_2d=False,
+        **({'reserva_tecnica_pct': reserva_pct} if reserva_pct > 0 else {}),
+    )
     return calculate_review([service._item_create_to_dict(i, payload.taxa_comissao) for i in payload.itens], config,
                             payload.modo_cobranca_nesting or 'individual', payload.layout_revisao)
 
@@ -144,6 +151,12 @@ async def atualizar_orcamento(
         )
 
 
+@router.get("/{orcamento_id}/plano-reserva")
+def plano_reserva(orcamento_id: str, current_user: dict = Depends(get_current_user)):
+    from app.estoque.reservas import consultar_plano
+    return consultar_plano(orcamento_id, current_user["id"])
+
+
 @router.patch("/{orcamento_id}/status", response_model=OrcamentoResponse)
 async def atualizar_status(
     orcamento_id: str,
@@ -152,7 +165,9 @@ async def atualizar_status(
 ):
     """Atualiza apenas o status de um orçamento (ex: aprovado, reprovado)."""
     try:
-        return await service.update_status(orcamento_id, payload.status.value, current_user["id"])
+        return await service.update_status(orcamento_id, payload.status.value, current_user["id"], prazo_op=payload.prazo_op, plano_estoque=payload.plano_estoque)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -325,6 +340,9 @@ async def exportar_relatorio_html(
             custos_op = {}
 
         from app.pdf.generator import fmt_br, fmt_dim
+        from app.pdf.tempos import montar_resumo_tempos_fabricacao
+
+        resumo_tempos = montar_resumo_tempos_fabricacao(orc)
 
         html_rendered = template.render(
             orcamento=orc,
@@ -332,6 +350,7 @@ async def exportar_relatorio_html(
             configs_globais=configs_globais,
             custos_op=custos_op,
             logo_default_b64=logo_default_b64,
+            resumo_tempos=resumo_tempos,
             fmt=fmt_br,
             fmt_dim=fmt_dim,
         )

@@ -126,6 +126,60 @@
             color: #475569;
             margin-top: 2px;
         }
+
+        .page-break {
+            page-break-before: always;
+            break-before: page;
+        }
+
+        .times-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 14px;
+        }
+        .times-table th {
+            background-color: #ffffff !important;
+            color: #000000 !important;
+            border-top: 1.5px solid #000000;
+            border-bottom: 1.5px solid #000000;
+            border-left: 0.5px solid #94a3b8;
+            border-right: 0.5px solid #94a3b8;
+            font-size: 7pt;
+            font-weight: bold;
+            padding: 5px 4px;
+            text-align: center;
+        }
+        .times-table th.text-left { text-align: left; }
+        .times-table td {
+            padding: 5px 4px;
+            border: 0.5px solid #cbd5e1;
+            font-size: 7pt;
+            color: #000000;
+            vertical-align: middle;
+        }
+        .times-table td.text-center { text-align: center; }
+        .times-table td.text-right { text-align: right; }
+        .times-table tr.times-total-row td {
+            font-weight: bold;
+            border-top: 1.5px solid #000000;
+            border-bottom: 1.5px solid #000000;
+            background-color: #f8fafc !important;
+            padding: 7px 4px;
+        }
+        .time-sub {
+            display: block;
+            font-size: 6pt;
+            color: #475569;
+            font-weight: normal;
+        }
+        .times-summary-box {
+            border: 1px solid #000000;
+            padding: 8px 10px;
+            font-size: 8pt;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
     </style>
 </head>
 <body>
@@ -192,11 +246,21 @@
                     <strong style="color: #0f172a;">{{ item.descricao }}</strong>
                     <br>
                     <span style="font-size: 7pt; color: #475569;">
+                        {%- if item.source_metadata and item.source_metadata.get('resumo_materia_prima') -%}
+                        {{ item.source_metadata.get('resumo_materia_prima') }}
+                        {%- else -%}
                         {{ item.material }} {{ ("%.2f"|format(item.espessura))|replace('.00', '')|replace('.', ',') }}mm
+                        {%- endif -%}
                     </span>
                     <div class="process-list">
+                        {%- if item.source_metadata and item.source_metadata.get('componentes_mp') -%}
+                        {%- for cmp in item.source_metadata.get('componentes_mp') -%}
+                        • MP: {{ cmp.especificacao }} — {{ cmp.consumo_bruto }} (R$ {{ fmt(cmp.custo_lote) }}{% if cmp.fonte_preco %} · {{ cmp.fonte_preco }}{% endif %})<br>
+                        {%- endfor -%}
+                        {%- endif -%}
                         {%- if item.tempo_corte_laser and item.tempo_corte_laser > 0 %}
-                        {%- set custo_laser = (item.tempo_corte_laser / 60) * custos_op.get('CORTE LASER', 0) %}
+                        {%- set ch_laser = item.source_metadata.get('custo_hora_laser') if (item.source_metadata and item.source_metadata.get('custo_hora_laser')) else custos_op.get('CORTE LASER', 0) %}
+                        {%- set custo_laser = (item.tempo_corte_laser / 60) * ch_laser %}
                         Laser: {{ fmt(item.tempo_corte_laser) }}min (R$ {{ fmt(custo_laser) }})<br>
                         {%- endif -%}
                         {%- for op in item.operacoes %}{%- if op.tempo_min and op.tempo_min > 0 %}
@@ -211,6 +275,15 @@
                         {%- elif item.preco_pintura_kg and item.preco_pintura_kg > 0 %}
                         {%- set custo_pint = item.peso_total * item.preco_pintura_kg %}
                         Pintura / Trat. Superf.: R$ {{ fmt(item.preco_pintura_kg) }}/kg (R$ {{ fmt(custo_pint) }})<br>
+                        {%- endif -%}
+                        {%- if item.source_metadata and item.source_metadata.get('custo_extra_descricao') %}
+                        Consumíveis / Extras: {{ item.source_metadata.get('custo_extra_descricao') }}<br>
+                        {%- endif -%}
+                        {%- if item.source_metadata and item.source_metadata.get('reserva_tecnica_pct') %}
+                        Reserva técnica aplicada: {{ fmt(item.source_metadata.get('reserva_tecnica_pct') * 100) }}%<br>
+                        {%- endif -%}
+                        {%- if item.source_metadata and item.source_metadata.get('impostos_pct_override') is not none %}
+                        Impostos s/ faturamento: {{ fmt(item.source_metadata.get('impostos_pct_override') * 100) }}%<br>
                         {%- endif -%}
                     </div>
                 </td>
@@ -238,6 +311,88 @@
             </tr>
         </tbody>
     </table>
+
+    {% if resumo_tempos %}
+    <div class="page-break"></div>
+
+    <table class="header-table">
+        <tr>
+            <td style="width: 50%;">
+                <div style="font-size: 12pt; font-weight: bold;">FF CALDEIRARIA LTDA</div>
+            </td>
+            <td style="width: 50%;">
+                <div class="doc-title">Tempos de Fabricação - N° {{ orcamento.numero }}</div>
+                <div style="text-align: right; font-size: 8pt; color: #475569; margin-top: 4px;">
+                    Cliente: <strong>{{ orcamento.cliente.nome }}</strong> | Data: {{ datetime.now().strftime('%d/%m/%Y %H:%M') }}
+                </div>
+            </td>
+        </tr>
+    </table>
+
+    <div class="header-divider"></div>
+
+    <div class="section-header">Página 2 — Tempos Estimados de Fabricação (Unitário e Total do Lote em Minutos)</div>
+
+    <table class="times-table">
+        <thead>
+            <tr>
+                <th style="width: 4%;">Item</th>
+                <th class="text-left" style="width: 11%;">Código</th>
+                <th class="text-left">Descrição</th>
+                <th style="width: 5%;">Qtd</th>
+                {% for proc in resumo_tempos.colunas %}
+                <th>{{ proc }}<br><span style="font-weight: normal; font-size: 6pt;">Un. / Total (min)</span></th>
+                {% endfor %}
+                <th style="width: 11%;">Total Item<br><span style="font-weight: normal; font-size: 6pt;">Un. / Total (min)</span></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for linha in resumo_tempos.linhas %}
+            <tr>
+                <td class="text-center">{{ linha.indice }}</td>
+                <td>{{ linha.codigo }}</td>
+                <td>{{ linha.descricao }}</td>
+                <td class="text-center">{{ linha.quantidade }}</td>
+                {% for proc in resumo_tempos.colunas %}
+                {% set cell = linha.tempos.get(proc) %}
+                <td class="text-right">
+                    {% if cell %}
+                    <strong>{{ fmt(cell.total_min) }}</strong>
+                    <span class="time-sub">Un: {{ fmt(cell.unitario_min) }} min</span>
+                    {% else %}
+                    —
+                    {% endif %}
+                </td>
+                {% endfor %}
+                <td class="text-right">
+                    <strong>{{ fmt(linha.total_lote_min) }} min</strong>
+                    <span class="time-sub">Un: {{ fmt(linha.total_unitario_min) }} min</span>
+                </td>
+            </tr>
+            {% endfor %}
+            <tr class="times-total-row">
+                <td colspan="3" class="text-right">TOTAIS POR PROCESSO:</td>
+                <td class="text-center">{{ resumo_tempos.total_quantidade }}</td>
+                {% for proc in resumo_tempos.colunas %}
+                {% set tot = resumo_tempos.totais_por_processo.get(proc) %}
+                <td class="text-right">
+                    {{ fmt(tot.total_min) }} min
+                    <span class="time-sub">{{ tot.horas_fmt }}</span>
+                </td>
+                {% endfor %}
+                <td class="text-right">
+                    {{ fmt(resumo_tempos.tempo_geral_min) }} min
+                    <span class="time-sub">{{ resumo_tempos.tempo_geral_fmt }}</span>
+                </td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="times-summary-box">
+        <span><strong>TEMPO GERAL DE FABRICAÇÃO DO ORÇAMENTO:</strong></span>
+        <span><strong>{{ fmt(resumo_tempos.tempo_geral_min) }} min</strong> ({{ resumo_tempos.tempo_geral_fmt }})</span>
+    </div>
+    {% endif %}
 
 </body>
 </html>

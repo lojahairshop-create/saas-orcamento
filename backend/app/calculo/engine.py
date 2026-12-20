@@ -4,6 +4,7 @@ para calcular itens e orçamentos completos.
 """
 
 from typing import Dict, List, Tuple, Any, Optional
+import math
 
 from app.calculo.formulas import (
     calcular_area,
@@ -138,7 +139,7 @@ class CalculoEngine:
         }
         material_key = aliases.get(material_key, material_key)
 
-        material_params = source.get(material_key, {})
+        material_params = source.get(material_key, source.get(material.upper().strip(), {}))
         if not material_params:
             return (0.0, 0.0)
 
@@ -227,7 +228,22 @@ class CalculoEngine:
         densidade = self.get_densidade(material)
         chapa_arranjada = bool(item_data.get("chapa_arranjada", False))
 
-        if chapa_arranjada:
+        area_contorno = item_data.get("area_liquida_mm2")
+        if area_contorno is not None:
+            # Apenas serviços internos de revisão geométrica ou planificação
+            # conferida fornecem área líquida e rateio de custo. Outros fluxos não mudam.
+            area_contorno=float(area_contorno)
+            densidade=float(item_data.get("densidade_contorno", 0))
+            custo_confirmado=item_data.get("custo_mp_override")
+            if (chapa_arranjada or custo_confirmado is None
+                or not math.isfinite(float(custo_confirmado)) or float(custo_confirmado)<0
+                or not math.isfinite(area_contorno) or not 0<area_contorno<=largura*comprimento+1e-6
+                or not math.isfinite(densidade) or densidade<=0):
+                raise ValueError("Geometria ou custo do contorno não conferido.")
+            area = area_contorno / 1_000_000
+            peso_unitario = area * espessura * densidade
+            peso_total = quantidade * peso_unitario
+        elif chapa_arranjada:
             largura_calc = chapa_l
             comprimento_calc = comprimento + 20.0
             area = (largura_calc / 1000.0) * (comprimento_calc / 1000.0)
@@ -239,19 +255,25 @@ class CalculoEngine:
             pad = max(espessura, 5.0)
             peso_total = quantidade * (espessura * (largura + pad) * (comprimento + pad) * densidade / 1000000.0)
 
-        peso_chapa = calcular_peso_chapa(chapa_l, chapa_c, espessura)
+        if area_contorno is not None:
+            peso_chapa = chapa_l*chapa_c*espessura*densidade/1_000_000
+            # O arranjo real é compartilhado: não inventar capacidade, sobra
+            # ou chapas por item a partir do retângulo envolvente.
+            pecas_por_chapa = qtd_chapas = sobra = retalho = None
+        else:
+            peso_chapa = calcular_peso_chapa(chapa_l, chapa_c, espessura)
 
-        # 4. Peças por chapa (duas orientações com gap=espessura e margem de 5mm na chapa)
-        pecas_por_chapa = calcular_pecas_por_chapa(
-            chapa_l, chapa_c, largura, comprimento, espessura
-        )
+            # 4. Peças por chapa (duas orientações com gap=espessura e margem de 5mm)
+            pecas_por_chapa = calcular_pecas_por_chapa(
+                chapa_l, chapa_c, largura, comprimento, espessura
+            )
 
-        # 5. Qtd chapas
-        qtd_chapas = calcular_qtd_chapas(quantidade, pecas_por_chapa)
+            # 5. Qtd chapas
+            qtd_chapas = calcular_qtd_chapas(quantidade, pecas_por_chapa)
 
-        # 6. Sobra & retalho
-        sobra = calcular_sobra(pecas_por_chapa, qtd_chapas, quantidade)
-        retalho = calcular_retalho(sobra, peso_unitario)
+            # 6. Sobra & retalho
+            sobra = calcular_sobra(pecas_por_chapa, qtd_chapas, quantidade)
+            retalho = calcular_retalho(sobra, peso_unitario)
 
         beneficiamento = bool(item_data.get("beneficiamento", False))
 
@@ -269,11 +291,14 @@ class CalculoEngine:
         custos_hora: Dict[str, float] = {}
         custos_op_config = config.get("custos_operacao", {})
 
-        # Adicionar corte laser como primeira operação (se houver perimetro)
+        # Adicionar corte laser como primeira operação (se houver perimetro ou tempo_corte)
         if tempo_corte_laser > 0:
             tempos_min["CORTE LASER"] = tempo_corte_laser
-            custos_hora["CORTE LASER"] = custos_op_config.get(
-                "CORTE LASER", self.CUSTO_HORA_DEFAULT
+            custo_laser_override = item_data.get("custo_hora_laser_override")
+            custos_hora["CORTE LASER"] = (
+                float(custo_laser_override)
+                if custo_laser_override is not None
+                else custos_op_config.get("CORTE LASER", self.CUSTO_HORA_DEFAULT)
             )
 
         # Demais operações informadas (multiplica todas por quantidade, inclusive SET-UP)
@@ -302,7 +327,12 @@ class CalculoEngine:
 
         total_fabricacao = calcular_total_fabricacao(tempos_min, custos_hora) + custo_pintura
         custo_extra = float(item_data.get("custo_extra", 0.0))
-        custo_basico = calcular_custo_basico(total_fabricacao, custo_mp) + (custo_extra * quantidade)
+        custo_direto = calcular_custo_basico(total_fabricacao, custo_mp) + (custo_extra * quantidade)
+        reserva_tecnica_pct = float(config.get("reserva_tecnica_pct", 0.0) or 0.0)
+        if not math.isfinite(reserva_tecnica_pct) or reserva_tecnica_pct < 0 or reserva_tecnica_pct > 0.5:
+            raise ValueError("Reserva técnica deve estar entre 0% e 50%.")
+        reserva_tecnica = custo_direto * reserva_tecnica_pct if reserva_tecnica_pct > 0 else 0.0
+        custo_basico = custo_direto + reserva_tecnica
 
         # 10. Valor de venda sem impostos
         valor_venda_sem_imp = calcular_valor_venda_sem_imp(custo_basico, margem_lucro)
@@ -312,8 +342,17 @@ class CalculoEngine:
         tipo_venda = config.get("tipo_venda", "pecas")
         ipi_rate = float(config.get("ipi_rate", 0.05))
 
-        tax_cfg = get_tax_config(estado, tipo_venda, ipi_rate, valor_venda_sem_imp)
-        total_impostos = tax_cfg.total_impostos
+        impostos_pct_override = item_data.get("impostos_pct_override", config.get("impostos_pct_override"))
+        if impostos_pct_override is not None:
+            total_impostos = float(impostos_pct_override)
+            if not math.isfinite(total_impostos) or not (0.0 <= total_impostos < 0.95):
+                raise ValueError("Alíquota de impostos inválida.")
+            tax_cfg = get_tax_config(estado, tipo_venda, 0.0, valor_venda_sem_imp)
+            ipi_efetivo = 0.0
+        else:
+            tax_cfg = get_tax_config(estado, tipo_venda, ipi_rate, valor_venda_sem_imp)
+            total_impostos = tax_cfg.total_impostos
+            ipi_efetivo = tax_cfg.ipi
 
         # 12. Preço unitário com impostos (POR UNIDADE)
         valor_final = float(item_data.get("valor_final", 0.0))
@@ -329,9 +368,19 @@ class CalculoEngine:
             preco_total = preco_unitario_com_imp * quantidade
 
         # 14. Impostos individuais
-        impostos = calcular_impostos_individuais(
-            preco_total, tax_cfg.icms, tax_cfg.ipi, tax_cfg.pis, tax_cfg.cofins
-        )
+        if impostos_pct_override is not None:
+            tributos_embutidos = preco_total - valor_venda_sem_imp
+            impostos = {
+                "icms": tributos_embutidos,
+                "ipi": 0.0,
+                "pis": 0.0,
+                "cofins": 0.0,
+                "total_tributos": tributos_embutidos,
+            }
+        else:
+            impostos = calcular_impostos_individuais(
+                preco_total, tax_cfg.icms, ipi_efetivo, tax_cfg.pis, tax_cfg.cofins
+            )
 
         # 15. Total NF
         total_nf = calcular_total_nf(preco_total, impostos["ipi"])
@@ -365,6 +414,7 @@ class CalculoEngine:
             "peso_total": peso_total,
             "custo_mp": custo_mp,
             "total_fabricacao": total_fabricacao,
+            "reserva_tecnica": reserva_tecnica,
             "custo_basico": custo_basico,
             # Preço
             "valor_venda_sem_imp": valor_venda_sem_imp,
@@ -522,6 +572,8 @@ class CalculoEngine:
         total_peso = 0.0
         total_custo_mp = 0.0
         total_fabricacao = 0.0
+        total_custo_extra = 0.0
+        total_reserva_tecnica = 0.0
 
         for i, item_data in enumerate(items):
             # Injeta o custo override se esse item participou do nesting e alocou alguma peça
@@ -538,6 +590,8 @@ class CalculoEngine:
             total_peso += resultado["peso_total"]
             total_custo_mp += resultado["custo_mp"]
             total_fabricacao += resultado["total_fabricacao"]
+            total_custo_extra += resultado["custo_extra"] * int(item_data.get("quantidade", 1))
+            total_reserva_tecnica += resultado.get("reserva_tecnica", 0.0)
 
         return {
             "items_calculados": items_calculados,
@@ -550,4 +604,6 @@ class CalculoEngine:
             "total_peso": total_peso,
             "total_custo_mp": total_custo_mp,
             "total_fabricacao": total_fabricacao,
+            "total_custo_extra": total_custo_extra,
+            "total_reserva_tecnica": total_reserva_tecnica,
         }

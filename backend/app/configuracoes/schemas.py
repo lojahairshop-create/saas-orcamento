@@ -4,6 +4,7 @@ Schemas Pydantic para o módulo de configurações administrativas.
 
 from pydantic import BaseModel, Field
 from typing import Optional, List
+from app.calculo.planificacao import CondicaoDobra
 
 
 # ---------------------------------------------------------------------------
@@ -101,8 +102,8 @@ class ParametroLaserResponse(ParametroLaserBase):
 # ---------------------------------------------------------------------------
 
 class CustoOperacaoBase(BaseModel):
-    operacao: str = Field(..., description="Nome da operação (ex: CORTE LASER, DOBRA)")
-    custo_hora: float = Field(..., description="Custo por hora em R$")
+    operacao: str = Field(..., min_length=1, max_length=100, description="Nome da operação (ex: CORTE LASER, DOBRA)")
+    custo_hora: float = Field(..., gt=0, le=100000, description="Custo por hora em R$")
 
 
 class CustoOperacaoResponse(CustoOperacaoBase):
@@ -127,3 +128,18 @@ class MedidaChapaResponse(MedidaChapaBase):
 
     class Config:
         from_attributes = True
+
+
+# ---------------------------------------------------------------------------
+# Parâmetros Calibrados de Dobra (reutiliza CondicaoDobra do motor)
+# ---------------------------------------------------------------------------
+
+class ParametroDobraCreate(CondicaoDobra):
+    """Payload autenticado para criação/atualização de condição calibrada de dobra."""
+
+
+class ParametroDobraResponse(CondicaoDobra):
+    """Registro persistido de condição calibrada de dobra."""
+    id: str
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None

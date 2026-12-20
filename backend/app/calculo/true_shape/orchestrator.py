@@ -19,7 +19,10 @@ def _run_strategy_b_worker_pipe(
     sheet_h: float, 
     clearance: float, 
     soft_budget: float,
-    result_queue: multiprocessing.Queue
+    result_queue: multiprocessing.Queue,
+    rotations=None,
+    formatos=None,
+    candidatos_estoque=None,
 ):
     """
     Worker function to be run in a separate process via multiprocessing.Process.
@@ -29,7 +32,14 @@ def _run_strategy_b_worker_pipe(
         parts = [CanonicalPartGeometry(**p) for p in parts_data]
         start = time.time()
         
-        rotations = [0.0]
+        if candidatos_estoque is not None:
+            from app.calculo.true_shape.strategy_b import otimizar_estoque
+            result_queue.put({"multi": otimizar_estoque(parts,candidatos_estoque,clearance,rotations,soft_budget)})
+            return
+        if formatos is not None:
+            from app.calculo.true_shape.strategy_b import otimizar_formatos
+            result_queue.put({"multi": otimizar_formatos(parts,formatos,clearance,rotations,soft_budget)})
+            return
         strategy = StrategyBNfp(sheet_w, sheet_h, clearance=clearance)
         
         placements = strategy.execute(parts, rotations=rotations, timeout_budget=soft_budget)
@@ -167,8 +177,10 @@ class TrueShapeOrchestrator:
             outer = new_outer
             holes = new_holes
             
-        bounds = (0.0, 0.0, w, h)
-        area = w * h
+        from shapely.geometry import Polygon
+        actual = Polygon(outer, holes)
+        bounds = actual.bounds
+        area = actual.area
         
         return CanonicalPartGeometry(
             id=pid,
@@ -185,11 +197,17 @@ class TrueShapeOrchestrator:
         cls, 
         pecas: List[Dict[str, Any]], 
         chapa_dim: Tuple[float, float],
-        margem_corte: float = 5.0
-    ) -> NestingResult:
+        margem_corte: float = 5.0,
+        rotations=None,
+        canonical_parts=None,
+        formatos=None,
+        candidatos_estoque=None,
+    ):
         """
         Executes True Shape Nesting with ProcessPoolExecutor isolation and Hard Timeout.
         """
+        if formatos is not None and candidatos_estoque is not None:
+            raise ValueError("Escolha comparação por formatos ou estoque.")
         start = time.time()
         
         # Flatten pieces by quantity
@@ -201,7 +219,8 @@ class TrueShapeOrchestrator:
                 cp["id"] = f"{p.get('id', 'peca')}_{i}"
                 pecas_individuais.append(cp)
                 
-        canonical_parts = [cls._create_canonical_part(p) for p in pecas_individuais]
+        if canonical_parts is None:
+            canonical_parts = [cls._create_canonical_part(p) for p in pecas_individuais]
         parts_data = [p.dict() for p in canonical_parts]
         sheet_w, sheet_h = chapa_dim
         
@@ -209,6 +228,7 @@ class TrueShapeOrchestrator:
         placements_data = []
         validation_data = None
         error_msg = None
+        multi_result = None
         
         # Check capacity
         acquired = _concurrency_semaphore.acquire(blocking=False)
@@ -219,13 +239,16 @@ class TrueShapeOrchestrator:
             try:
                 import multiprocessing
                 import queue
-                import psutil
+                try:
+                    import psutil
+                except ImportError:
+                    psutil = None
                 
                 q = multiprocessing.Queue()
                 
                 process = multiprocessing.Process(
                     target=_run_strategy_b_worker_pipe,
-                    args=(parts_data, sheet_w, sheet_h, margem_corte, TRUE_SHAPE_SOFT_BUDGET_SECONDS, q)
+                    args=(parts_data, sheet_w, sheet_h, margem_corte, TRUE_SHAPE_SOFT_BUDGET_SECONDS, q, rotations, formatos, candidatos_estoque)
                 )
                 process.start()
                 child_pid = process.pid
@@ -233,11 +256,13 @@ class TrueShapeOrchestrator:
                 
                 try:
                     result = q.get(timeout=TRUE_SHAPE_HARD_TIMEOUT_SECONDS)
-                    process.join()
+                    process.join(timeout=1.0)
                     
                     if "error" in result:
                         error_msg = result["error"]
                         print(f"DEBUG WORKER ERROR: {error_msg}")
+                    elif "multi" in result:
+                        multi_result = result["multi"]
                     else:
                         placements_data = result["placements"]
                         validation_data = result["validation"]
@@ -257,9 +282,11 @@ class TrueShapeOrchestrator:
                     if process.is_alive():
                         print(f"DEBUG: Process {child_pid} resisted terminate. Killing...")
                         try:
-                            # In Windows process.kill() is same as terminate(), but we can use psutil to enforce
-                            p = psutil.Process(child_pid)
-                            p.kill()
+                            if psutil is not None:
+                                p = psutil.Process(child_pid)
+                                p.kill()
+                            else:
+                                process.kill()
                         except Exception:
                             process.kill()
                         process.join(timeout=1.0)
@@ -269,6 +296,11 @@ class TrueShapeOrchestrator:
                 
         duration_ms = (time.time() - start) * 1000
         
+        if formatos is not None or candidatos_estoque is not None:
+            if error_msg or multi_result is None:
+                raise RuntimeError('Não foi possível concluir a comparação geométrica.')
+            return multi_result
+
         # Evaluate result and return
         if error_msg:
             return NestingResult(

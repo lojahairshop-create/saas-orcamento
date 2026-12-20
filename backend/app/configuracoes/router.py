@@ -2,11 +2,17 @@
 Rotas para CRUD de tabelas de configurações administrativas (Impostos, Materiais, Parâmetros Laser, Custos/Hora).
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from typing import List, Optional
+from uuid import UUID
 
 from app.auth.dependencies import get_current_user
+from app.calculo.planificacao import decimal_exato_dobra
 from app.database import get_supabase_service_client
+from app.configuracoes.dobras_store import (
+    ParametroDobraDuplicadoError,
+    ParametrosDobraStore,
+)
 from app.configuracoes.schemas import (
     ConfigGlobaisResponse,
     ConfigGlobaisBase,
@@ -16,6 +22,8 @@ from app.configuracoes.schemas import (
     MaterialBase,
     ParametroLaserResponse,
     ParametroLaserBase,
+    ParametroDobraCreate,
+    ParametroDobraResponse,
     CustoOperacaoResponse,
     CustoOperacaoBase,
     MedidaChapaResponse,
@@ -230,12 +238,64 @@ async def deletar_parametro_laser(
 # Custos por Hora (Operações)
 # ---------------------------------------------------------------------------
 
+OPERACOES_PROTEGIDAS = {"CORTE LASER", "SET-UP"}
+
+PRESET_FF_CALDEIRARIA: List[tuple[str, float]] = [
+    ("CORTE LASER", 350.00),
+    ("SERRA", 120.00),
+    ("DOBRA", 100.00),
+    ("USINAGEM INTERNA", 180.00),
+    ("SOLDA TIG", 180.00),
+    ("SOLDA MIG/MAG", 180.00),
+    ("ACABAMENTO", 120.00),
+    ("PREPARAÇÃO E INSPEÇÃO", 100.00),
+    ("SET-UP", 100.00),
+    ("CALANDRAGEM", 140.00),
+    ("CALDEIRARIA", 140.00),
+    ("MONTAGEM", 120.00),
+    ("EMBALAGEM", 100.00),
+    ("SERVIÇOS TERCEIRIZADOS", 120.00),
+]
+
+
+def _normalizar_operacao(nome: str) -> str:
+    limpo = " ".join(str(nome or "").strip().upper().split())
+    if not limpo:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Informe o nome da operação.",
+        )
+    return limpo
+
+
 @router.get("/custos-operacao", response_model=List[CustoOperacaoResponse])
 async def listar_custos_operacao(current_user: dict = Depends(get_current_user)):
     """Lista o valor/hora cobrado para cada tipo de operação de fabricação."""
     supabase = get_supabase_service_client()
     result = supabase.table("custos_operacao").select("*").order("operacao").execute()
     return result.data
+
+
+@router.post("/custos-operacao", response_model=CustoOperacaoResponse, status_code=status.HTTP_201_CREATED)
+async def criar_custo_operacao(
+    payload: CustoOperacaoBase,
+    current_user: dict = Depends(get_current_user),
+):
+    """Cadastra uma nova operação de fabricação e seu custo/hora."""
+    operacao = _normalizar_operacao(payload.operacao)
+    supabase = get_supabase_service_client()
+    existentes = supabase.table("custos_operacao").select("id, operacao").execute().data or []
+    if any(str(r.get("operacao", "")).strip().upper() == operacao for r in existentes):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"A operação '{operacao}' já está cadastrada.",
+        )
+    result = (
+        supabase.table("custos_operacao")
+        .insert({"operacao": operacao, "custo_hora": round(float(payload.custo_hora), 2)})
+        .execute()
+    )
+    return result.data[0]
 
 
 @router.put("/custos-operacao/{custo_id}", response_model=CustoOperacaoResponse)
@@ -245,10 +305,11 @@ async def atualizar_custo_operacao(
     current_user: dict = Depends(get_current_user),
 ):
     """Atualiza o custo/hora de uma operação específica."""
+    operacao = _normalizar_operacao(payload.operacao)
     supabase = get_supabase_service_client()
     result = (
         supabase.table("custos_operacao")
-        .update(payload.model_dump())
+        .update({"operacao": operacao, "custo_hora": round(float(payload.custo_hora), 2)})
         .eq("id", custo_id)
         .execute()
     )
@@ -258,6 +319,45 @@ async def atualizar_custo_operacao(
             detail="Operação não encontrada.",
         )
     return result.data[0]
+
+
+@router.delete("/custos-operacao/{custo_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def deletar_custo_operacao(
+    custo_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Remove uma operação personalizada do cadastro de custos/hora."""
+    supabase = get_supabase_service_client()
+    atual = supabase.table("custos_operacao").select("id, operacao").eq("id", custo_id).limit(1).execute().data or []
+    if not atual:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Operação não encontrada.",
+        )
+    nome = str(atual[0].get("operacao", "")).strip().upper()
+    if nome in OPERACOES_PROTEGIDAS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"A operação '{nome}' é obrigatória para o motor de cálculo e não pode ser excluída.",
+        )
+    supabase.table("custos_operacao").delete().eq("id", custo_id).execute()
+    return None
+
+
+@router.post("/custos-operacao/preset-ff-caldeiraria", response_model=List[CustoOperacaoResponse])
+async def aplicar_preset_ff_caldeiraria(current_user: dict = Depends(get_current_user)):
+    """Aplica a tabela de referência FF Caldeiraria (cadastra operações faltantes e atualiza custo/hora)."""
+    supabase = get_supabase_service_client()
+    existentes = supabase.table("custos_operacao").select("id, operacao").execute().data or []
+    por_nome = {str(r.get("operacao", "")).strip().upper(): r["id"] for r in existentes}
+    for operacao, custo_hora in PRESET_FF_CALDEIRARIA:
+        custo_id = por_nome.get(operacao)
+        if custo_id:
+            supabase.table("custos_operacao").update({"custo_hora": custo_hora}).eq("id", custo_id).execute()
+        else:
+            supabase.table("custos_operacao").insert({"operacao": operacao, "custo_hora": custo_hora}).execute()
+    result = supabase.table("custos_operacao").select("*").order("operacao").execute()
+    return result.data
 
 
 # ---------------------------------------------------------------------------
@@ -295,5 +395,120 @@ async def deletar_medida_chapa(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Medida de chapa não encontrada.",
+        )
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Parâmetros Calibrados de Dobra (isolados por usuário/tenant)
+# ---------------------------------------------------------------------------
+
+def obter_dobras_store(user_id: str) -> ParametrosDobraStore:
+    return ParametrosDobraStore(user_id)
+
+
+@router.get("/parametros-dobra", response_model=List[ParametroDobraResponse])
+def listar_parametros_dobra(
+    material: Optional[str] = Query(default=None, max_length=120),
+    espessura_mm: Optional[float] = Query(default=None, ge=0.0001, le=100),
+    current_user: dict = Depends(get_current_user),
+):
+    """Lista todos os parâmetros calibrados de dobra cadastrados pelo usuário autenticado."""
+    if espessura_mm is not None:
+        try:
+            decimal_exato_dobra(espessura_mm, "espessura_mm")
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from None
+    try:
+        return obter_dobras_store(current_user["id"]).listar(
+            material=material,
+            espessura_mm=espessura_mm,
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Parâmetros de dobra temporariamente indisponíveis.",
+        ) from None
+
+
+@router.post(
+    "/parametros-dobra",
+    response_model=ParametroDobraResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def criar_parametro_dobra(
+    payload: ParametroDobraCreate,
+    current_user: dict = Depends(get_current_user),
+):
+    """Cadastra uma nova condição calibrada de dobra para o usuário autenticado."""
+    try:
+        return obter_dobras_store(current_user["id"]).criar(payload)
+    except ParametroDobraDuplicadoError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from None
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Não foi possível salvar o parâmetro de dobra.",
+        ) from None
+
+
+@router.put("/parametros-dobra/{param_id}", response_model=ParametroDobraResponse)
+def atualizar_parametro_dobra(
+    param_id: UUID,
+    payload: ParametroDobraCreate,
+    current_user: dict = Depends(get_current_user),
+):
+    """Atualiza uma condição calibrada de dobra pertencente ao usuário autenticado."""
+    try:
+        atualizado = obter_dobras_store(current_user["id"]).atualizar(str(param_id), payload)
+    except ParametroDobraDuplicadoError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from None
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Não foi possível atualizar o parâmetro de dobra.",
+        ) from None
+    if atualizado is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Parâmetro de dobra não encontrado.",
+        )
+    return atualizado
+
+
+@router.delete("/parametros-dobra/{param_id}", status_code=status.HTTP_204_NO_CONTENT)
+def deletar_parametro_dobra(
+    param_id: UUID,
+    current_user: dict = Depends(get_current_user),
+):
+    """Remove uma condição calibrada de dobra pertencente ao usuário autenticado."""
+    try:
+        removido = obter_dobras_store(current_user["id"]).deletar(str(param_id))
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Não foi possível remover o parâmetro de dobra.",
+        ) from None
+    if not removido:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Parâmetro de dobra não encontrado.",
         )
     return None

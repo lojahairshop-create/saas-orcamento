@@ -26,6 +26,7 @@ export interface CanonicalNestingPlacement {
   polygon?: {
     id?: string;
     points: number[];
+    holes?: number[][];
     closed: boolean;
   };
   material?: string;

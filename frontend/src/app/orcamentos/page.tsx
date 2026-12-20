@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { api } from "@/lib/api";
+import { producaoHabilitada } from "@/lib/producao";
+import PrazoOP from "@/components/orcamento/PrazoOP";
 import {
   Search,
   Plus,
@@ -17,6 +19,8 @@ import {
   FileDown,
   RefreshCw,
   FolderOpen,
+  Check,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -26,6 +30,11 @@ export default function OrcamentosListPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [decidindoId, setDecidindoId] = useState<string | null>(null);
+  const decisaoLock = useRef(false);
+  const [prazoAlvo,setPrazoAlvo] = useState<{id:string;numero:string}|null>(null);
+  const [decisaoMsg, setDecisaoMsg] = useState("");
+  const [decisaoErro, setDecisaoErro] = useState(false);
 
   // Paginação
   const [page, setPage] = useState(1);
@@ -70,6 +79,21 @@ export default function OrcamentosListPage() {
   useEffect(() => {
     loadOrcamentos();
   }, [statusFilter, page, debouncedSearchTerm]);
+
+  const decidir = async (id: string, status: "aprovado" | "reprovado", prazo?: string, plano?: import("@/lib/reservaProducao").PlanoReserva) => {
+    if (decisaoLock.current) return;
+    decisaoLock.current = true; setDecidindoId(id); setDecisaoMsg(""); setDecisaoErro(false);
+    try {
+      const atual = await api.updateStatus(id, status, prazo, plano);
+      setPrazoAlvo(null);
+      setDecisaoMsg("Orçamento " + atual.numero + " " + atual.status + ". Consulte a ordem na área Produção quando aprovado.");
+    } catch (e) {
+      setDecisaoErro(true);
+      setDecisaoMsg(e instanceof Error ? e.message : "Não foi possível confirmar a decisão.");
+    } finally {
+      await loadOrcamentos(); decisaoLock.current = false; setDecidindoId(null);
+    }
+  };
 
   const handleDelete = async (id: string) => {
     if (!window.confirm("Deseja realmente excluir este orçamento? Esta ação não pode ser desfeita.")) {
@@ -163,6 +187,8 @@ export default function OrcamentosListPage() {
           </div>
         </Card>
 
+        {prazoAlvo && <PrazoOP id={prazoAlvo.id} key={prazoAlvo.id} numero={prazoAlvo.numero} busy={!!decidindoId} onCancel={()=>setPrazoAlvo(null)} onConfirm={(prazo,plano)=>decidir(prazoAlvo.id,"aprovado",prazo,plano)}/>}
+        {decisaoMsg && <p role="status" className={decisaoErro?"text-sm text-red-700":"text-sm text-teal-800"}>{decisaoMsg}</p>}
         {/* List Content */}
         <Card>
           {loading ? (
@@ -182,7 +208,11 @@ export default function OrcamentosListPage() {
                     <TableCell>
                       <Badge status={orc.status} />
                     </TableCell>
-                    <TableCell className="flex items-center gap-2">
+                    <TableCell className="flex flex-wrap items-center gap-2">
+                      {producaoHabilitada && ["rascunho","pendente"].includes(orc.status) && <>
+                        <Button size="sm" variant="ghost" title="Aprovar e gerar ordem de produção" disabled={!!decidindoId} onClick={()=>setPrazoAlvo({id:orc.id,numero:orc.numero})} className="text-teal-700"><Check className="h-4 w-4"/> Aprovar</Button>
+                        <Button size="sm" variant="ghost" title="Reprovar sem gerar ordem" disabled={!!decidindoId} onClick={()=>decidir(orc.id,"reprovado")} className="text-red-700"><X className="h-4 w-4"/> Reprovar</Button>
+                      </>}
                       <Link href={`/orcamentos/${orc.id}`}>
                         <Button size="sm" variant="ghost" className="p-2" title="Visualizar">
                           <Eye className="h-4 w-4 text-slate-600 hover:text-slate-800" />
