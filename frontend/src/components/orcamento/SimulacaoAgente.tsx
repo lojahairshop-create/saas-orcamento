@@ -18,12 +18,12 @@ export type ItemSimulacaoAgente={conferencia_divergencias?:ConferenciaDivergenci
 type Material={id:string;nome:string;tipo:string;preco_kg:number;densidade:number};
 type Chapa={id:string;descricao:string;largura:number;comprimento:number};
 type Catalogo={materiais:Material[];chapas:Chapa[];custos:{operacao:string;custo_hora:number}[]};
-type Linha={quantidade:number;material_id:string;chapa_id:string;perimetro:string;entradas:string;setup:string;cliente:boolean;ops:Op[]};
+type Linha={quantidade:number;material_id:string;chapa_id:string;perimetro:string;entradas:string;setup:string;custoExtra:string;custoExtraDesc:string;cliente:boolean;ops:Op[]};
 export type CenarioEconomicoInput={indice:number;cenario_id?:string;nome?:string;politica?:string;chapa_id:string|null;formato:[number,number];chapas:ChapaComercialPayload[]};
 type CenarioEconomicoResultado={cenario_id?:string;chapa_id:string;nome?:string|null;politica?:string|null;formato:[number,number];formatos_utilizados?:[number,number][];completo:boolean;quantidade_chapas:number;chapas_estoque_inteiras?:number;chapas_estoque_retalhos?:number;chapas_compra_nova?:number;chapas_cliente?:number;area_comprada_mm2:number;area_bruta_total_mm2?:number;area_estoque_mm2?:number;area_compra_nova_mm2?:number;area_credito_retalho_mm2:number;area_cobrada_mm2:number;aproveitamento_liquido_percentual:number;retalhos_aproveitaveis_count:number;custo_aquisicao_mp:number;custo_mp_estoque_reposicao?:number;custo_mp_compra_nova?:number;desembolso_compra_bruto?:number;custo_fabricacao?:number;total_nf:number;melhor_economico:boolean;melhor_area_bruta:boolean;melhor_aproveitamento?:boolean;diferenca_vs_melhor_nf:number};
 type ComparacaoEconomica={melhor_indice_economico:number;melhor_indice_area_bruta:number;melhor_indice_aproveitamento?:number;divergencia_menor_area_bruta:boolean;divergencia_maior_aproveitamento?:boolean;economia_vs_menor_area_bruta_nf:number;economia_vs_menor_area_bruta_mp:number;economia_vs_maior_aproveitamento_nf?:number;economia_vs_maior_aproveitamento_mp?:number;cenarios:CenarioEconomicoResultado[];criterio:string;reserva_realizada?:boolean;otimo_global_garantido?:boolean};
 export type ArranjoComercial={indice:number;completo:boolean;chapa_id:string|null;formato:[number,number];gap:number;rotacoes:number[]|null;modoEstoque?:boolean;politica?:string;nomeCenario?:string;materialIdTravado?:string;espessuraTravada?:number;itens:{id:string;outer:[number,number][];holes:[number,number][][];area_liquida_mm2:number;perimetro?:number;num_entradas?:number;cotas_confirmadas?:ContornoCotasPayload}[];chapas:ChapaComercialPayload[]};
-type Resultado={completo:boolean;liberado_para_rascunho?:boolean;reserva_realizada?:boolean;estoque_revalidado?:boolean;total_peso?:number;total_peso_fisico_kg?:number;total_peso_cobrado_kg?:number;custo_mp_estoque_reposicao?:number;custo_mp_chapa_estoque_reposicao?:number;custo_mp_retalho_reposicao?:number;custo_mp_compra_nova?:number;desembolso_compra_bruto?:number;consumo_estoque_previsto?:{estoque_id:string;tipo_registro:string;dimensao:[number,number];quantidade:number;disponivel_na_consulta:number}[];items_calculados?:{pesos?:PesosConferidos;peso_total:number;custo_mp:number;total_fabricacao:number;tempo_corte_laser:number;total_nf:number}[];fingerprint?:string;total_custo_mp?:number;total_fabricacao?:number;total_preco?:number;total_tributos?:number;total_comissao?:number;total_nf?:number;bins_utilizados?:{origem?:string;tipo_registro?:string;dimensao?:[number,number];analise_cobranca?:{decisao:string;percentual_cobrado:number;custo_mp_chapa:number;motivo:string}}[]};
+type Resultado={completo:boolean;liberado_para_rascunho?:boolean;reserva_realizada?:boolean;estoque_revalidado?:boolean;total_peso?:number;total_peso_fisico_kg?:number;total_peso_cobrado_kg?:number;custo_mp_estoque_reposicao?:number;custo_mp_chapa_estoque_reposicao?:number;custo_mp_retalho_reposicao?:number;custo_mp_compra_nova?:number;desembolso_compra_bruto?:number;consumo_estoque_previsto?:{estoque_id:string;tipo_registro:string;dimensao:[number,number];quantidade:number;disponivel_na_consulta:number}[];items_calculados?:{pesos?:PesosConferidos;peso_total:number;custo_mp:number;total_fabricacao:number;custo_extra?:number;reserva_tecnica?:number;tempo_corte_laser:number;total_nf:number}[];fingerprint?:string;total_custo_mp?:number;total_fabricacao?:number;total_custo_extra?:number;total_reserva_tecnica?:number;total_preco?:number;total_tributos?:number;total_comissao?:number;total_nf?:number;bins_utilizados?:{origem?:string;tipo_registro?:string;dimensao?:[number,number];analise_cobranca?:{decisao:string;percentual_cobrado:number;custo_mp_chapa:number;motivo:string}}[]};
 const base=process.env.NEXT_PUBLIC_API_URL||"http://localhost:8000";
 const norm=(s:string)=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toUpperCase();
 const candidatos=(i:ItemSimulacaoAgente,c:Catalogo)=>c.materiais.filter(m=>[norm(m.tipo),norm(m.nome+" "+m.tipo)].includes(norm(i.desenho?.material||"")));
@@ -46,7 +46,7 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
   const [estado,setEstado]=useState("SP");
   const [materialLote,setMaterialLote]=useState(""),[espessuraLote,setEspessuraLote]=useState("");
   const [clienteLote,setClienteLote]=useState(false);
-  const [margem,setMargem]=useState(""),[ipi,setIpi]=useState(""),[comissao,setComissao]=useState("");
+  const [margem,setMargem]=useState(""),[ipi,setIpi]=useState(""),[comissao,setComissao]=useState(""),[reservaTecnica,setReservaTecnica]=useState("0");
   const [confirmacao,setConfirmacao]=useState<string|null>(null);
   const [busy,setBusy]=useState(false),[erro,setErro]=useState("");
   const [previa,setPrevia]=useState<RespostaContextual<{resultado:Resultado;payload:unknown}>|null>(null);
@@ -57,7 +57,7 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
   const editarDadosRascunho=(patch:Partial<DadosRascunho>)=>setDadosRascunho(d=>({...d,...patch}));
   // A chave da comparação deliberadamente não inclui o cenário visual selecionado.
   const {previa:chavePrevia,comparacao:chaveComparacao}=contextosPrecificacao(
-    [itens,linhas,estado,materialLote,espessuraLote,clienteLote,margem,ipi,comissao,cat],
+    [itens,linhas,estado,materialLote,espessuraLote,clienteLote,margem,ipi,comissao,reservaTecnica,cat],
     arranjo,cenariosEconomicos,
   );
   const confirmado=confirmacao===chavePrevia;
@@ -84,7 +84,7 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
     req<Catalogo>("catalogo").then(c=>{
       if(!ativo)return;
       setCat(c);
-      setLinhas(itens.map(i=>{const ms=candidatos(i,c),corte=cortePlanificadoConfirmado(i.blank,i.revisao_planificacao?.comercial);return {quantidade:i.quantidade??0,material_id:ms.length===1?ms[0].id:"",chapa_id:"",perimetro:corte?.perimetro??"",entradas:corte?.entradas??"",setup:"",cliente:false,ops:(i.desenho?.roteiro||[]).filter(s=>!separado(s.nome)).map(s=>({nome:nomeOp(s.nome),tempo:s.tempo_min!=null&&s.tempo_min>0?String(s.tempo_min):"",base:s.base||"",sugestao:s}))}}));
+      setLinhas(itens.map(i=>{const ms=candidatos(i,c),corte=cortePlanificadoConfirmado(i.blank,i.revisao_planificacao?.comercial);return {quantidade:i.quantidade??0,material_id:ms.length===1?ms[0].id:"",chapa_id:"",perimetro:corte?.perimetro??"",entradas:corte?.entradas??"",setup:"",custoExtra:"0",custoExtraDesc:"",cliente:false,ops:(i.desenho?.roteiro||[]).filter(s=>!separado(s.nome)).map(s=>({nome:nomeOp(s.nome),tempo:s.tempo_min!=null&&s.tempo_min>0?String(s.tempo_min):"",base:s.base||"",sugestao:s}))}}));
     }).catch(e=>{if(ativo)setErro(e.message)});
     return()=>{ativo=false};
   },[itens]);
@@ -99,7 +99,9 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
   function invalidar(){setConfirmacao(null);setPrevia(null);setComparacao(null)}
   const fonteCompativel=!arranjo||itens.every(i=>(!i.desenho?.material||!!materialSelecionado&&candidatos(i,cat!).some(m=>String(m.id)===materialLote))&&(i.desenho?.espessura_mm==null||Number(espessuraLote)===i.desenho.espessura_mm));
   const loteValido=!arranjo||fonteCompativel&&arranjo.completo&&!!materialSelecionado&&!!chapaSelecionada&&(!usaEstoqueNoArranjo||!clienteLote)&&espessuraLote.trim()!==""&&Number.isFinite(Number(espessuraLote))&&Number(espessuraLote)>0&&Number(espessuraLote)<=100;
-  const valido=loteValido&&itens.every(i=>(!i.revisao_planificacao?.comercial?.recortes_completos||!!cortePlanificadoConfirmado(i.blank,i.revisao_planificacao.comercial))&&i.blank?.status==="conferir"&&Number(i.blank.largura_mm)>0&&Number(i.blank.comprimento_mm)>0)&&!!cat&&linhas.length===itens.length&&itens.length>0&&confirmado&&[margem,ipi,comissao].every(v=>v.trim()!==""&&Number.isFinite(Number(v))&&Number(v)>=0)&&linhas.reduce((s,l)=>s+l.quantidade,0)<=500&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0&&l.quantidade<=500&&(!!arranjo||(l.material_id&&l.chapa_id&&l.perimetro.trim()!==""&&Number(l.perimetro)>0&&l.entradas.trim()!==""&&Number.isInteger(Number(l.entradas))&&Number(l.entradas)>0))&&l.setup.trim()!==""&&Number(l.setup)>=0&&l.ops.every(op=>nomesCatalogo.includes(op.nome)&&op.tempo.trim()!==""&&Number.isFinite(Number(op.tempo))&&Number(op.tempo)>0&&!!op.base)&&new Set(l.ops.map(op=>op.nome)).size===l.ops.length);
+  const reservaNum=reservaTecnica.trim()===""?0:Number(reservaTecnica);
+  const reservaValida=Number.isFinite(reservaNum)&&reservaNum>=0&&reservaNum<=50;
+  const valido=loteValido&&reservaValida&&itens.every(i=>(!i.revisao_planificacao?.comercial?.recortes_completos||!!cortePlanificadoConfirmado(i.blank,i.revisao_planificacao.comercial))&&i.blank?.status==="conferir"&&Number(i.blank.largura_mm)>0&&Number(i.blank.comprimento_mm)>0)&&!!cat&&linhas.length===itens.length&&itens.length>0&&confirmado&&[margem,ipi,comissao].every(v=>v.trim()!==""&&Number.isFinite(Number(v))&&Number(v)>=0)&&linhas.reduce((s,l)=>s+l.quantidade,0)<=500&&linhas.every(l=>{const extra=l.custoExtra.trim()===""?0:Number(l.custoExtra);return Number.isInteger(l.quantidade)&&l.quantidade>0&&l.quantidade<=500&&Number.isFinite(extra)&&extra>=0&&(!!arranjo||(l.material_id&&l.chapa_id&&l.perimetro.trim()!==""&&Number(l.perimetro)>0&&l.entradas.trim()!==""&&Number.isInteger(Number(l.entradas))&&Number(l.entradas)>0))&&l.setup.trim()!==""&&Number(l.setup)>=0&&l.ops.every(op=>nomesCatalogo.includes(op.nome)&&op.tempo.trim()!==""&&Number.isFinite(Number(op.tempo))&&Number(op.tempo)>0&&!!op.base)&&new Set(l.ops.map(op=>op.nome)).size===l.ops.length});
   const numOuNull=(s:string)=>s.trim()!==""&&Number.isFinite(Number(s))?Number(s):null;
   const contextoChat:ContextoChat={margem_pct:numOuNull(margem),linhas:itens.map((i,j)=>({codigo:i.codigo,quantidade:linhas[j]?.quantidade??i.quantidade??0,material:i.desenho?.material||"",espessura:i.desenho?.espessura_mm??null,cliente:linhas[j]?.cliente??false,setup:numOuNull(linhas[j]?.setup??""),operacoes:(linhas[j]?.ops||[]).map(o=>({nome:o.nome,tempo:numOuNull(o.tempo),base:o.base||null}))}))};
   function aplicarChat(propostas:PropostaChat[]){
@@ -119,12 +121,16 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
   }
   function montarPayload(){
     // Uma única montagem para simulação e comparação: não divergir custos/quantidades.
-    const comum={estado,margem:Number(margem)/100,ipi:Number(ipi)/100,comissao:Number(comissao)/100};
+    const comum={estado,margem:Number(margem)/100,ipi:Number(ipi)/100,comissao:Number(comissao)/100,reserva_tecnica_pct:reservaNum/100};
     const pecas=itens.map((i,j)=>{
       const l=linhas[j],d=i.desenho!;
+      const extraLote=l.custoExtra.trim()===""?0:Number(l.custoExtra);
       const basePeca={codigo:i.codigo,descricao:arranjo?(d.descricao||i.codigo).slice(0,250):d.descricao||i.codigo,revisao:d.revisao??null,arquivo:arranjo?i.arquivo?.slice(0,180)??null:i.arquivo??null,
         quantidade:l.quantidade,setup_lote_min:Number(l.setup),desenho_conferido:true,
-        operacoes:l.ops.map(op=>({nome:op.nome,tempo_min:Number(op.tempo),base:op.base})),preco_chapa_conferido:true};
+        operacoes:l.ops.map(op=>({nome:op.nome,tempo_min:Number(op.tempo),base:op.base})),
+        custo_extra_lote:extraLote,
+        custo_extra_descricao:extraLote>0&&l.custoExtraDesc.trim()?l.custoExtraDesc.trim():null,
+        preco_chapa_conferido:true};
       if(arranjo){
         const g=arranjo.itens.find(p=>p.id===i.codigo)!;
         return {...basePeca,material_desenho:d.material||materialSelecionado!.nome+" "+materialSelecionado!.tipo,
@@ -211,6 +217,8 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
           {!ms.length&&<p className="text-xs text-amber-800">Nenhuma correspondência exata no cadastro de materiais.</p>}
           </>}
           {(arranjo?([["setup","Preparação do lote (min)"]] as const):([["perimetro","Perímetro total por peça (mm)"],["entradas","Entradas laser por peça"],["setup","Preparação do lote (min)"]] as const)).map(([k,label])=><label key={k} className="text-xs">{label}<input className={field} type="number" min={k==="setup"?0:1} step={k==="entradas"?1:"any"} readOnly={!!corte&&k!=="setup"} value={l[k]} onChange={e=>editar(j,{[k]:e.target.value})}/></label>)}
+          <label className="text-xs">Consumíveis / Terceirizados do lote (R$)<input className={field} type="number" min="0" step="0.01" placeholder="0,00" value={l.custoExtra} onChange={e=>editar(j,{custoExtra:e.target.value})}/></label>
+          {Number(l.custoExtra)>0&&<label className="text-xs sm:col-span-2">Descrição dos consumíveis / terceirizados (opcional)<input className={field} type="text" maxLength={200} placeholder="Ex: Gás argônio, disco flap, zincagem, embalagem" value={l.custoExtraDesc} onChange={e=>editar(j,{custoExtraDesc:e.target.value})}/></label>}
           {!arranjo&&corte&&<p className="text-xs text-teal-800 sm:col-span-2">Perímetro e entradas importados da planificação conferida. Para alterar, revise a planificação. Peso líquido calculado; ocupação continua retangular (posições de recortes não validadas).</p>}
           {!arranjo&&i.revisao_planificacao?.comercial?.recortes_completos&&!corte&&<p className="text-xs text-amber-800 sm:col-span-2">Métricas da planificação fora dos limites comerciais; revise antes de simular.</p>}
         </div>
@@ -229,9 +237,9 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
           </div>)}
         </div>{!arranjo&&<label className="flex gap-2 text-xs"><input type="checkbox" checked={l.cliente} onChange={e=>editar(j,{cliente:e.target.checked})}/>Material fornecido pelo cliente</label>}
       </article>})}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         <label className="text-xs">UF<select className={field} value={estado} onChange={e=>{setEstado(e.target.value);invalidar()}}>{["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"].map(v=><option key={v}>{v}</option>)}</select></label>
-        {([{label:"Margem sobre custo (%)",v:margem,set:setMargem},{label:"IPI (%)",v:ipi,set:setIpi},{label:"Comissão (%)",v:comissao,set:setComissao}]).map(x=><label key={x.label} className="text-xs">{x.label}<input type="number" min="0" step="0.1" className={field} value={x.v} onChange={e=>{x.set(e.target.value);invalidar()}}/></label>)}
+        {([{label:"Margem sobre custo (%)",v:margem,set:setMargem},{label:"Reserva técnica (%)",v:reservaTecnica,set:setReservaTecnica},{label:"IPI (%)",v:ipi,set:setIpi},{label:"Comissão (%)",v:comissao,set:setComissao}]).map(x=><label key={x.label} className="text-xs">{x.label}<input type="number" min="0" max={x.label.includes("Reserva")?50:undefined} step="0.1" className={field} value={x.v} onChange={e=>{x.set(e.target.value);invalidar()}}/></label>)}
       </div>
       <p className="text-xs text-slate-500">A prévia aplica a fórmula comercial, impostos e parâmetros vigentes cadastrados no sistema.</p>
       <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmado} disabled={!!arranjo&&!arranjo.completo} onChange={e=>{setConfirmacao(e.target.checked?chavePrevia:null);setPrevia(null);if(!e.target.checked)setComparacao(null)}}/>Conferi as quantidades comerciais, desenhos, dimensões do blank planificado, perímetros, roteiro, tempos (por peça ou lote) e preço de chapa. Confirmo que não faltam processos nem custos nesta prévia.</label>
@@ -250,7 +258,7 @@ export default function SimulacaoAgente({itens,arranjo,cenariosEconomicos,onSele
     {resultado&&(!resultado.completo?<p className="text-sm text-amber-800">Arranjo incompleto. Confira dimensões e formatos de chapa; não há preço final.</p>:<div className="border-t pt-4 space-y-2 text-sm">
       <p>Matéria-prima: {brl(resultado.total_custo_mp??0)}</p>
       {arranjo?.modoEstoque&&<p className="text-xs text-slate-600">Reposição estoque próprio: {brl(resultado.custo_mp_estoque_reposicao??0)} (retalhos: {brl(resultado.custo_mp_retalho_reposicao??0)} · chapas inteiras: {brl(resultado.custo_mp_chapa_estoque_reposicao??0)}) · Chapas novas: {brl(resultado.custo_mp_compra_nova??0)} · Compra bruta estimada: {brl(resultado.desembolso_compra_bruto??0)} (não somar ao custo de MP).</p>}
-      <p>Fabricação: {brl(resultado.total_fabricacao??0)}</p><p>Venda estimada: {brl(resultado.total_preco??0)}</p>{resultado.total_tributos!=null&&<p className="text-xs text-slate-600">Tributos: {brl(resultado.total_tributos)} · Comissão: {brl(resultado.total_comissao??0)}</p>}<p className="text-xl font-semibold">Total NF estimado: {brl(resultado.total_nf??0)}</p>
+      <p>Fabricação: {brl(resultado.total_fabricacao??0)}</p>{(resultado.total_custo_extra??0)>0&&<p>Consumíveis / Terceirizados: {brl(resultado.total_custo_extra??0)}</p>}{(resultado.total_reserva_tecnica??0)>0&&<p>Reserva técnica ({reservaNum}%): {brl(resultado.total_reserva_tecnica??0)}</p>}<p>Venda estimada: {brl(resultado.total_preco??0)}</p>{resultado.total_tributos!=null&&<p className="text-xs text-slate-600">Tributos: {brl(resultado.total_tributos)} · Comissão: {brl(resultado.total_comissao??0)}</p>}<p className="text-xl font-semibold">Total NF estimado: {brl(resultado.total_nf??0)}</p>
       {resultado.total_peso_fisico_kg!=null&&resultado.total_peso_cobrado_kg!=null&&<div className="rounded-lg bg-slate-50 p-2 text-sm">
         <p>Peso físico estimado das peças: <strong>{resultado.total_peso_fisico_kg.toFixed(3)} kg</strong></p>
         <p>Peso equivalente de cobrança: <strong>{resultado.total_peso_cobrado_kg.toFixed(3)} kg</strong></p>

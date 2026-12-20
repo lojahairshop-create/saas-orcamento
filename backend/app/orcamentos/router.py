@@ -333,6 +333,9 @@ async def exportar_relatorio_html(
             custos_op = {}
 
         from app.pdf.generator import fmt_br, fmt_dim
+        from app.pdf.tempos import montar_resumo_tempos_fabricacao
+
+        resumo_tempos = montar_resumo_tempos_fabricacao(orc)
 
         html_rendered = template.render(
             orcamento=orc,
@@ -340,6 +343,7 @@ async def exportar_relatorio_html(
             configs_globais=configs_globais,
             custos_op=custos_op,
             logo_default_b64=logo_default_b64,
+            resumo_tempos=resumo_tempos,
             fmt=fmt_br,
             fmt_dim=fmt_dim,
         )

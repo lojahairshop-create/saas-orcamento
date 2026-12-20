@@ -102,8 +102,8 @@ class ParametroLaserResponse(ParametroLaserBase):
 # ---------------------------------------------------------------------------
 
 class CustoOperacaoBase(BaseModel):
-    operacao: str = Field(..., description="Nome da operação (ex: CORTE LASER, DOBRA)")
-    custo_hora: float = Field(..., description="Custo por hora em R$")
+    operacao: str = Field(..., min_length=1, max_length=100, description="Nome da operação (ex: CORTE LASER, DOBRA)")
+    custo_hora: float = Field(..., gt=0, le=100000, description="Custo por hora em R$")
 
 
 class CustoOperacaoResponse(CustoOperacaoBase):

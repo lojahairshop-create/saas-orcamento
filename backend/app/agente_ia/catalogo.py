@@ -55,6 +55,8 @@ class DadosComerciaisPeca(Estrito):
     material_cliente: bool = False
     desenho_conferido: Literal[True]
     operacoes: list[OperacaoConferida] = Field(default_factory=list, max_length=30)
+    custo_extra_lote: float = Field(default=0.0, ge=0, le=1_000_000)
+    custo_extra_descricao: str | None = Field(default=None, max_length=200)
     preco_chapa_conferido: Literal[True]
 
 
@@ -111,6 +113,7 @@ class DadosSimulacao(Estrito):
     margem: float = Field(ge=0, le=2)
     ipi: float = Field(ge=0, le=.5)
     comissao: float = Field(ge=0, le=.5)
+    reserva_tecnica_pct: float = Field(default=0.0, ge=0, le=0.5)
 
 
 class Simulacao(DadosSimulacao):
@@ -214,7 +217,11 @@ def preparar(pedido, catalogo, engine, *, geometrias=None, resolver_planificacao
             espessura=p.espessura,largura=largura,comprimento=comprimento,perimetro=perimetro,num_entradas=entradas,
             quantidade=p.quantidade,chapa_l=w,chapa_c=h,preco_kg=preco,margem_lucro=pedido.margem,taxa_comissao=pedido.comissao,
             beneficiamento=p.material_cliente,origem_material='cliente' if p.material_cliente else 'chapa_inteira',operacoes=ops,
-            source_metadata=dict(codigo=p.codigo,revisao=p.revisao,arquivo=p.arquivo,origem='agente_ia',conferencia='operador')))
+            **({'custo_extra': p.custo_extra_lote / p.quantidade} if p.custo_extra_lote > 0 else {}),
+            source_metadata=dict(codigo=p.codigo,revisao=p.revisao,arquivo=p.arquivo,origem='agente_ia',conferencia='operador',
+                                 **({'custo_extra_lote': p.custo_extra_lote} if p.custo_extra_lote > 0 else {}),
+                                 **({'custo_extra_descricao': p.custo_extra_descricao.strip()} if p.custo_extra_lote > 0 and p.custo_extra_descricao and p.custo_extra_descricao.strip() else {}),
+                                 **({'reserva_tecnica_pct': pedido.reserva_tecnica_pct} if pedido.reserva_tecnica_pct > 0 else {}))))
         if not contorno and p.conferencia_divergencias is not None:
             items[-1]['source_metadata']['conferencia_divergencias'] = p.conferencia_divergencias.model_dump()
         if contorno:
@@ -237,8 +244,10 @@ def preparar(pedido, catalogo, engine, *, geometrias=None, resolver_planificacao
             area_fisica, p.espessura, p.quantidade, densidade, densidade_motor, metodo_area)
         fontes.append(dict(codigo=p.codigo,material_id=p.material_id,chapa_id=p.chapa_id,preco_kg=preco,densidade=densidade,
                            densidade_fisica_kg_dm3=densidade,coeficiente_comercial_kg_dm3=densidade_motor,
-                           parametro_laser_id=laser_p['id'],custo_hora_laser=custos['CORTE LASER'],setup_lote_min=p.setup_lote_min,operacoes=fontes_ops))
-    cfg=dict(estado=pedido.estado,tipo_venda='pecas',ipi_rate=pedido.ipi,usar_nesting_2d=False,parametros_laser=params,custos_operacao=custos,pesos_separados=True)
+                           parametro_laser_id=laser_p['id'],custo_hora_laser=custos['CORTE LASER'],setup_lote_min=p.setup_lote_min,operacoes=fontes_ops,
+                           **({'custo_extra_lote': p.custo_extra_lote} if p.custo_extra_lote > 0 else {})))
+    cfg=dict(estado=pedido.estado,tipo_venda='pecas',ipi_rate=pedido.ipi,usar_nesting_2d=False,parametros_laser=params,custos_operacao=custos,pesos_separados=True,
+             **({'reserva_tecnica_pct': pedido.reserva_tecnica_pct} if pedido.reserva_tecnica_pct > 0 else {}))
     return items,cfg,fontes
 
 
@@ -276,6 +285,7 @@ def comparar_formatos_retangulares(pedido: ComparacaoFormatosRetangular, catalog
             margem=pedido.margem,
             ipi=pedido.ipi,
             comissao=pedido.comissao,
+            reserva_tecnica_pct=pedido.reserva_tecnica_pct,
             itens=itens_fmt,
         )
         r = simular(sim_req, catalogo, resolver_planificacao=resolver_planificacao)

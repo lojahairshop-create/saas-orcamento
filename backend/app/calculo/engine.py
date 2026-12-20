@@ -324,7 +324,12 @@ class CalculoEngine:
 
         total_fabricacao = calcular_total_fabricacao(tempos_min, custos_hora) + custo_pintura
         custo_extra = float(item_data.get("custo_extra", 0.0))
-        custo_basico = calcular_custo_basico(total_fabricacao, custo_mp) + (custo_extra * quantidade)
+        custo_direto = calcular_custo_basico(total_fabricacao, custo_mp) + (custo_extra * quantidade)
+        reserva_tecnica_pct = float(config.get("reserva_tecnica_pct", 0.0) or 0.0)
+        if not math.isfinite(reserva_tecnica_pct) or reserva_tecnica_pct < 0 or reserva_tecnica_pct > 0.5:
+            raise ValueError("Reserva técnica deve estar entre 0% e 50%.")
+        reserva_tecnica = custo_direto * reserva_tecnica_pct if reserva_tecnica_pct > 0 else 0.0
+        custo_basico = custo_direto + reserva_tecnica
 
         # 10. Valor de venda sem impostos
         valor_venda_sem_imp = calcular_valor_venda_sem_imp(custo_basico, margem_lucro)
@@ -387,6 +392,7 @@ class CalculoEngine:
             "peso_total": peso_total,
             "custo_mp": custo_mp,
             "total_fabricacao": total_fabricacao,
+            "reserva_tecnica": reserva_tecnica,
             "custo_basico": custo_basico,
             # Preço
             "valor_venda_sem_imp": valor_venda_sem_imp,
@@ -544,6 +550,8 @@ class CalculoEngine:
         total_peso = 0.0
         total_custo_mp = 0.0
         total_fabricacao = 0.0
+        total_custo_extra = 0.0
+        total_reserva_tecnica = 0.0
 
         for i, item_data in enumerate(items):
             # Injeta o custo override se esse item participou do nesting e alocou alguma peça
@@ -560,6 +568,8 @@ class CalculoEngine:
             total_peso += resultado["peso_total"]
             total_custo_mp += resultado["custo_mp"]
             total_fabricacao += resultado["total_fabricacao"]
+            total_custo_extra += resultado["custo_extra"] * int(item_data.get("quantidade", 1))
+            total_reserva_tecnica += resultado.get("reserva_tecnica", 0.0)
 
         return {
             "items_calculados": items_calculados,
@@ -572,4 +582,6 @@ class CalculoEngine:
             "total_peso": total_peso,
             "total_custo_mp": total_custo_mp,
             "total_fabricacao": total_fabricacao,
+            "total_custo_extra": total_custo_extra,
+            "total_reserva_tecnica": total_reserva_tecnica,
         }

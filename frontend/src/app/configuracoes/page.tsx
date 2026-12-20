@@ -97,6 +97,10 @@ export default function ConfiguracoesPage() {
 
   // Tab 4: Custos Operação
   const [custosOperacao, setCustosOperacao] = useState<CustoOperacao[]>([]);
+  const [novaOperacaoForm, setNovaOperacaoForm] = useState({ operacao: "", custo_hora: "120" });
+  const [custosBusy, setCustosBusy] = useState(false);
+  const [custosError, setCustosError] = useState<string | null>(null);
+  const [custosSuccess, setCustosSuccess] = useState<string | null>(null);
 
   // Tab 6: Parâmetros Calibrados de Dobra
   const [parametrosDobra, setParametrosDobra] = useState<ParametroDobra[]>([]);
@@ -285,10 +289,89 @@ export default function ConfiguracoesPage() {
 
   // Custo Operação CRUD
   const handleUpdateCustoHora = async (id: string, operacao: string, custo_hora: number) => {
+    setCustosError(null);
+    setCustosSuccess(null);
+    if (!Number.isFinite(custo_hora) || custo_hora <= 0) {
+      setCustosError("Informe um custo/hora maior que zero.");
+      return;
+    }
     try {
-      await api.updateCustoOperacao(id, { operacao, custo_hora });
-    } catch (err) {
-      console.error(err);
+      const updated = await api.updateCustoOperacao(id, { operacao, custo_hora });
+      setCustosOperacao((prev) => prev.map((item) => (item.id === id ? updated : item)));
+      setCustosSuccess(`Custo/hora de ${updated.operacao} atualizado para R$ ${updated.custo_hora.toFixed(2)}.`);
+    } catch (err: any) {
+      setCustosError(err?.message || "Erro ao atualizar custo/hora.");
+    }
+  };
+
+  const handleCreateCustoOperacao = async () => {
+    setCustosError(null);
+    setCustosSuccess(null);
+    const operacao = novaOperacaoForm.operacao.trim().toUpperCase();
+    const custo_hora = parseFloat(novaOperacaoForm.custo_hora);
+    if (!operacao) {
+      setCustosError("Informe o nome da operação (ex: SERRA, SOLDA TIG, ACABAMENTO).");
+      return;
+    }
+    if (!Number.isFinite(custo_hora) || custo_hora <= 0) {
+      setCustosError("Informe um custo/hora válido maior que zero.");
+      return;
+    }
+    setCustosBusy(true);
+    try {
+      const created = await api.createCustoOperacao({ operacao, custo_hora });
+      setNovaOperacaoForm({ operacao: "", custo_hora: "120" });
+      const list = await api.getCustosOperacao();
+      setCustosOperacao(list || []);
+      setCustosSuccess(`Operação ${created.operacao} cadastrada (R$ ${created.custo_hora.toFixed(2)}/h).`);
+    } catch (err: any) {
+      setCustosError(err?.message || "Erro ao cadastrar operação.");
+    } finally {
+      setCustosBusy(false);
+    }
+  };
+
+  const handleDeleteCustoOperacao = async (op: CustoOperacao) => {
+    if (!window.confirm(`Excluir a operação "${op.operacao}"?`)) return;
+    setCustosError(null);
+    setCustosSuccess(null);
+    setCustosBusy(true);
+    try {
+      await api.deleteCustoOperacao(op.id);
+      setCustosOperacao((prev) => prev.filter((item) => item.id !== op.id));
+      setCustosSuccess(`Operação ${op.operacao} removida.`);
+    } catch (err: any) {
+      setCustosError(err?.message || "Erro ao excluir operação.");
+    } finally {
+      setCustosBusy(false);
+    }
+  };
+
+  const handleAplicarPresetFF = async () => {
+    const ok = window.confirm(
+      "Aplicar tabela referência FF Caldeiraria?\n\n" +
+        "• Corte Laser: R$ 350,00/h\n" +
+        "• Serra: R$ 120,00/h\n" +
+        "• Dobra: R$ 100,00/h\n" +
+        "• Usinagem Interna: R$ 180,00/h\n" +
+        "• Solda TIG / MIG-MAG: R$ 180,00/h\n" +
+        "• Acabamento: R$ 120,00/h\n" +
+        "• Preparação e Inspeção / Set-up: R$ 100,00/h\n" +
+        "• Calandragem / Caldeiraria / Montagem / Embalagem / Terceirizados\n\n" +
+        "Operações faltantes serão cadastradas e as existentes na tabela terão seu valor/hora atualizado."
+    );
+    if (!ok) return;
+    setCustosError(null);
+    setCustosSuccess(null);
+    setCustosBusy(true);
+    try {
+      const list = await api.aplicarPresetFFCaldeiraria();
+      setCustosOperacao(list || []);
+      setCustosSuccess("Tabela de referência FF Caldeiraria aplicada com sucesso.");
+    } catch (err: any) {
+      setCustosError(err?.message || "Erro ao aplicar tabela FF Caldeiraria.");
+    } finally {
+      setCustosBusy(false);
     }
   };
 
@@ -995,29 +1078,125 @@ export default function ConfiguracoesPage() {
 
         {/* Tab 5: Custos/Hora */}
         {activeTab === "custos" && !loading && (
-          <Card header="Custo / Hora Cobrado por Operação de Fabricação">
-            <Table headers={["Operação de Fabricação", "Custo por Hora (R$)"]}>
-              {custosOperacao.map((op) => (
-                <TableRow key={op.id}>
-                  <TableCell className="font-semibold text-slate-800">{op.operacao}</TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <span className="text-slate-500 font-bold">R$</span>
-                      <input
-                        type="number"
-                        step="0.01"
-                        className="bg-transparent border-b border-gray-200 focus:border-blue-500 w-24 px-1 focus:outline-none font-semibold text-slate-700"
-                        defaultValue={op.custo_hora}
-                        onBlur={(e) =>
-                          handleUpdateCustoHora(op.id, op.operacao, parseFloat(e.target.value) || 10.0)
-                        }
-                      />
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </Table>
-          </Card>
+          <div className="flex flex-col gap-6">
+            {custosError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+                {custosError}
+              </div>
+            )}
+            {custosSuccess && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-700 flex items-center gap-2">
+                <CheckCircle className="h-4 w-4 shrink-0" />
+                <span>{custosSuccess}</span>
+              </div>
+            )}
+
+            <Card header="Cadastrar Nova Operação de Fabricação">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+                <div className="md:col-span-2">
+                  <Input
+                    label="Nome da Operação"
+                    list="operacoes-ff-sugestoes"
+                    placeholder="Ex: SERRA, SOLDA TIG, ACABAMENTO, EMBALAGEM..."
+                    value={novaOperacaoForm.operacao}
+                    onChange={(e) => setNovaOperacaoForm({ ...novaOperacaoForm, operacao: e.target.value })}
+                  />
+                  <datalist id="operacoes-ff-sugestoes">
+                    <option value="SERRA" />
+                    <option value="SOLDA TIG" />
+                    <option value="SOLDA MIG/MAG" />
+                    <option value="CALANDRAGEM" />
+                    <option value="ACABAMENTO" />
+                    <option value="PREPARAÇÃO E INSPEÇÃO" />
+                    <option value="POLIMENTO E ESCOVAMENTO" />
+                    <option value="DECAPAGEM E PASSIVAÇÃO" />
+                    <option value="JATEAMENTO" />
+                    <option value="PINTURA" />
+                    <option value="GALVANIZAÇÃO" />
+                    <option value="EMBALAGEM" />
+                    <option value="SERVIÇOS TERCEIRIZADOS" />
+                  </datalist>
+                </div>
+                <Input
+                  label="Custo por Hora (R$)"
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  value={novaOperacaoForm.custo_hora}
+                  onChange={(e) => setNovaOperacaoForm({ ...novaOperacaoForm, custo_hora: e.target.value })}
+                />
+                <Button
+                  onClick={handleCreateCustoOperacao}
+                  loading={custosBusy}
+                  className="flex items-center justify-center gap-1.5 h-10"
+                >
+                  <Plus className="h-4 w-4" /> Adicionar Operação
+                </Button>
+              </div>
+            </Card>
+
+            <Card
+              header={
+                <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                  <span>Custo / Hora Cobrado por Operação de Fabricação</span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={handleAplicarPresetFF}
+                    loading={custosBusy}
+                    className="text-xs"
+                  >
+                    Aplicar Tabela Referência FF Caldeiraria
+                  </Button>
+                </div>
+              }
+            >
+              <Table headers={["Operação de Fabricação", "Custo por Hora (R$)", "Ações"]}>
+                {custosOperacao.map((op) => {
+                  const protegida = op.operacao === "CORTE LASER" || op.operacao === "SET-UP";
+                  return (
+                    <TableRow key={`${op.id}-${op.custo_hora}`}>
+                      <TableCell className="font-semibold text-slate-800">{op.operacao}</TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <span className="text-slate-500 font-bold">R$</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            className="bg-transparent border-b border-gray-200 focus:border-blue-500 w-24 px-1 focus:outline-none font-semibold text-slate-700"
+                            defaultValue={op.custo_hora}
+                            onBlur={(e) => {
+                              const parsed = parseFloat(e.target.value);
+                              if (Number.isFinite(parsed) && parsed > 0 && parsed !== op.custo_hora) {
+                                handleUpdateCustoHora(op.id, op.operacao, parsed);
+                              }
+                            }}
+                          />
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        {protegida ? (
+                          <span className="text-[11px] text-slate-400">Obrigatória</span>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={custosBusy}
+                            onClick={() => handleDeleteCustoOperacao(op)}
+                            className="p-1.5 text-red-400 hover:bg-red-950/20"
+                            title="Excluir Operação"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </Table>
+            </Card>
+          </div>
         )}
 
         {/* Tab 5: Empresa */}

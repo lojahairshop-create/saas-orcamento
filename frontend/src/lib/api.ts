@@ -390,6 +390,15 @@ class ApiClient {
     return this.handleResponse<CustoOperacao[]>(res);
   }
 
+  async createCustoOperacao(data: { operacao: string; custo_hora: number }): Promise<CustoOperacao> {
+    const res = await fetch(`${API_BASE_URL}/configuracoes/custos-operacao`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    });
+    return this.handleResponse<CustoOperacao>(res);
+  }
+
   async updateCustoOperacao(id: string, data: any): Promise<CustoOperacao> {
     const res = await fetch(`${API_BASE_URL}/configuracoes/custos-operacao/${id}`, {
       method: "PUT",
@@ -397,6 +406,22 @@ class ApiClient {
       body: JSON.stringify(data),
     });
     return this.handleResponse<CustoOperacao>(res);
+  }
+
+  async deleteCustoOperacao(id: string): Promise<void> {
+    const res = await fetch(`${API_BASE_URL}/configuracoes/custos-operacao/${id}`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    return this.handleResponse<void>(res);
+  }
+
+  async aplicarPresetFFCaldeiraria(): Promise<CustoOperacao[]> {
+    const res = await fetch(`${API_BASE_URL}/configuracoes/custos-operacao/preset-ff-caldeiraria`, {
+      method: "POST",
+      headers: this.getHeaders(),
+    });
+    return this.handleResponse<CustoOperacao[]>(res);
   }
 
   async getMedidasChapas(): Promise<MedidaChapa[]> {
