@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef, useCallback } from "react";
 import AppLayout from "@/components/layout/AppLayout";
 import KPICard from "@/components/dashboard/KPICard";
 import FaturamentoChart from "@/components/dashboard/FaturamentoChart";
@@ -10,6 +10,9 @@ import { Table, TableRow, TableCell } from "@/components/ui/Table";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { api } from "@/lib/api";
+import { producao, producaoHabilitada } from "@/lib/producao";
+import type { PlanoReserva } from "@/lib/reservaProducao";
+import PrazoOP from "@/components/orcamento/PrazoOP";
 import { DashboardResumo } from "@/types";
 import {
   TrendingUp,
@@ -18,6 +21,8 @@ import {
   AlertOctagon,
   ArrowRight,
   ClipboardList,
+  Check,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -25,23 +30,75 @@ export default function DashboardPage() {
   const [data, setData] = useState<DashboardResumo | null>(null);
   const [recentOrcamentos, setRecentOrcamentos] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [decidindoId, setDecidindoId] = useState<string | null>(null);
+  const decisaoLock = useRef(false);
+  const [prazoAlvo, setPrazoAlvo] = useState<{ id: string; numero: string } | null>(null);
+  const [decisaoMsg, setDecisaoMsg] = useState("");
+  const [decisaoErro, setDecisaoErro] = useState(false);
+  const [opGerada, setOpGerada] = useState<{ id: string; numero: string } | null>(null);
+
+  const loadDashboardData = useCallback(async () => {
+    try {
+      const [resumo, list] = await Promise.all([
+        api.getDashboardResumo(),
+        api.getOrcamentos(undefined, 1, 5),
+      ]);
+      setData(resumo);
+      setRecentOrcamentos(list.items || []);
+    } catch (err) {
+      console.error("Erro ao carregar dados do dashboard:", err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    async function loadDashboardData() {
-      try {
-        const resumo = await api.getDashboardResumo();
-        setData(resumo);
-        
-        const list = await api.getOrcamentos(undefined, 1, 5);
-        setRecentOrcamentos(list.items || []);
-      } catch (err) {
-        console.error("Erro ao carregar dados do dashboard:", err);
-      } finally {
-        setLoading(false);
-      }
-    }
     loadDashboardData();
-  }, []);
+  }, [loadDashboardData]);
+
+  const decidir = async (
+    id: string,
+    status: "aprovado" | "reprovado",
+    prazo?: string,
+    plano?: PlanoReserva
+  ) => {
+    if (decisaoLock.current) return;
+    decisaoLock.current = true;
+    setDecidindoId(id);
+    setDecisaoMsg("");
+    setDecisaoErro(false);
+    setOpGerada(null);
+    try {
+      const atual = await api.updateStatus(id, status, prazo, plano);
+      setPrazoAlvo(null);
+      if (status === "aprovado" && producaoHabilitada) {
+        try {
+          const ordem = await producao.porOrcamento(atual.id);
+          if (ordem) {
+            setOpGerada({ id: ordem.id, numero: ordem.numero });
+            setDecisaoMsg(`Orçamento ${atual.numero} aprovado e ordem ${ordem.numero} gerada automaticamente.`);
+          } else {
+            setDecisaoMsg(`Orçamento ${atual.numero} aprovado. Consulte a ordem na área Produção.`);
+          }
+        } catch {
+          setDecisaoMsg(`Orçamento ${atual.numero} aprovado. Consulte a ordem na área Produção.`);
+        }
+      } else {
+        setDecisaoMsg(
+          status === "aprovado"
+            ? `Orçamento ${atual.numero} aprovado.`
+            : `Orçamento ${atual.numero} reprovado.`
+        );
+      }
+    } catch (e) {
+      setDecisaoErro(true);
+      setDecisaoMsg(e instanceof Error ? e.message : "Não foi possível atualizar o status do orçamento.");
+    } finally {
+      await loadDashboardData();
+      decisaoLock.current = false;
+      setDecidindoId(null);
+    }
+  };
 
   const formatCurrency = (val: number) => {
     return val.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -128,6 +185,17 @@ export default function DashboardPage() {
           </Card>
         </div>
 
+        {prazoAlvo && (
+          <PrazoOP
+            id={prazoAlvo.id}
+            key={prazoAlvo.id}
+            numero={prazoAlvo.numero}
+            busy={!!decidindoId}
+            onCancel={() => setPrazoAlvo(null)}
+            onConfirm={(prazo, plano) => decidir(prazoAlvo.id, "aprovado", prazo, plano)}
+          />
+        )}
+
         {/* Recent Quotations Table */}
         <Card
           header={
@@ -139,6 +207,27 @@ export default function DashboardPage() {
             </div>
           }
         >
+          {decisaoMsg && (
+            <div
+              role="status"
+              className={`mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
+                decisaoErro
+                  ? "border-red-200 bg-red-50 text-red-700"
+                  : "border-emerald-200 bg-emerald-50 text-emerald-800"
+              }`}
+            >
+              <span>{decisaoMsg}</span>
+              {opGerada && (
+                <Link
+                  href={`/producao/${opGerada.id}`}
+                  className="inline-flex items-center gap-1 font-semibold text-teal-700 underline hover:text-teal-900"
+                >
+                  Abrir {opGerada.numero} <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              )}
+            </div>
+          )}
+
           {recentOrcamentos.length > 0 ? (
             <Table headers={["Nº Orçamento", "Cliente", "Data de Criação", "Valor Total", "Status", "Ações"]}>
               {recentOrcamentos.map((orc) => (
@@ -151,11 +240,48 @@ export default function DashboardPage() {
                     <Badge status={orc.status} />
                   </TableCell>
                   <TableCell>
-                    <Link href={`/orcamentos/${orc.id}`}>
-                      <Button size="sm" variant="ghost" className="text-xs">
-                        Detalhes
-                      </Button>
-                    </Link>
+                    <div className="flex items-center gap-1.5">
+                      {["rascunho", "pendente"].includes(orc.status) && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={!!decidindoId}
+                            loading={decidindoId === orc.id && !prazoAlvo}
+                            title={
+                              producaoHabilitada
+                                ? "Aprovar orçamento e gerar OP automaticamente"
+                                : "Aprovar orçamento"
+                            }
+                            onClick={() =>
+                              producaoHabilitada
+                                ? setPrazoAlvo({ id: orc.id, numero: orc.numero })
+                                : decidir(orc.id, "aprovado")
+                            }
+                            className="text-xs !text-emerald-700 hover:!bg-emerald-50 px-2"
+                          >
+                            <Check className="h-3.5 w-3.5 mr-1" />
+                            Aprovar
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={!!decidindoId}
+                            title="Reprovar orçamento sem gerar OP"
+                            onClick={() => decidir(orc.id, "reprovado")}
+                            className="text-xs !text-red-600 hover:!bg-red-50 px-2"
+                          >
+                            <X className="h-3.5 w-3.5 mr-1" />
+                            Reprovar
+                          </Button>
+                        </>
+                      )}
+                      <Link href={`/orcamentos/${orc.id}`}>
+                        <Button size="sm" variant="ghost" className="text-xs px-2">
+                          Detalhes
+                        </Button>
+                      </Link>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
