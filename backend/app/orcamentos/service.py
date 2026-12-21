@@ -177,6 +177,11 @@ def _item_create_to_dict(item, taxa_comissao: float) -> dict:
     d["taxa_comissao"] = taxa_comissao
     meta = d.get("source_metadata")
     if isinstance(meta, dict) and meta.get("modo_calculo") == "chat_ff_caldeiraria":
+        # Consumo bruto, consumíveis e setup rateado pertencem ao lote original.
+        # Alterações de quantidade precisam passar novamente pelo chat orçamentista.
+        qtd_calibrada = meta.get("quantidade_calibracao_ff")
+        if qtd_calibrada is not None and qtd_calibrada != d.get("quantidade", 1):
+            raise HTTPException(422, "Quantidade alterada: recalcule matéria-prima, setup e consumíveis no Chat Orçamentista FF.")
         if meta.get("custo_mp_lote_ff") is not None:
             d["custo_mp_override"] = float(meta["custo_mp_lote_ff"])
         if meta.get("impostos_pct_override") is not None:
