@@ -36,6 +36,10 @@ type ProcessoMem = {
   custo_hora: number;
   custo_lote: number;
   justificativa: string;
+  preparacao_lote_min?: number | null;
+  execucao_unitaria_min?: number | null;
+  origem_tempo?: "estimativa_tecnica" | "medicao_informada";
+  referencia_tempo?: string;
 };
 
 type ItemMemoria = {
@@ -52,6 +56,7 @@ type ItemMemoria = {
   processos: ProcessoMem[];
   custo_mp_lote: number;
   custo_processos_lote: number;
+  tempo_total_fabricacao_min?: number;
   demais_custos_lote: number;
   demais_custos_detalhe: string;
   custo_direto_lote: number;
@@ -762,7 +767,7 @@ export default function ChatOrcamentistaFF() {
                               {it.processos.length > 0 && (
                                 <div>
                                   <strong className="text-slate-700">
-                                    Processos e Tempos ({brl(it.custo_processos_lote)}):
+                                    Processos e Tempos ({it.tempo_total_fabricacao_min ?? it.processos.reduce((soma, p) => soma + p.tempo_total_min, 0)} min no lote · {brl(it.custo_processos_lote)}):
                                   </strong>
                                   <ul className="list-disc pl-5 text-slate-600 space-y-0.5 mt-0.5">
                                     {it.processos.map((p, pi) => (
@@ -770,6 +775,15 @@ export default function ChatOrcamentistaFF() {
                                         <strong>{p.processo}:</strong> {p.tempo_unitario_min} min/un. ({p.tempo_total_min}{" "}
                                         min total) × {brl(p.custo_hora)}/h = <strong>{brl(p.custo_lote)}</strong>{" "}
                                         {p.justificativa ? `— ${p.justificativa}` : ""}
+                                        <span className="block text-[11px] text-slate-500">
+                                          {p.preparacao_lote_min != null && p.execucao_unitaria_min != null
+                                            ? `Preparação fixa: ${p.preparacao_lote_min} min · Execução: ${p.execucao_unitaria_min} min/un. · `
+                                            : "Tempo médio informado (sem decomposição) · "}
+                                          {p.origem_tempo === "medicao_informada"
+                                            ? "Medição informada pelo operador"
+                                            : "Estimativa técnica"}
+                                          {p.referencia_tempo ? ` — ${p.referencia_tempo}` : ""}
+                                        </span>
                                       </li>
                                     ))}
                                   </ul>

@@ -11,7 +11,7 @@ from pathlib import Path, PurePath
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 PROMPT_MESTRE_FF_CALDEIRARIA = """# ORÇAMENTO INDUSTRIAL – FF CALDEIRARIA
@@ -133,9 +133,21 @@ Diferencie claramente informações extraídas dos desenhos, valores pesquisados
 - Não generalizar os custos de matéria-prima.
 - Não cobrar duas vezes um componente pertencente a um conjunto.
 - Não considerar apenas a massa líquida para determinar o custo de aquisição.
-- Não multiplicar novamente tempos que já contemplam as quantidades (informe sempre o tempo unitário em minutos por unidade do item).
+- Não multiplicar novamente tempos que já contemplam as quantidades; informe preparação fixa por lote, execução unitária e tempo médio por unidade em minutos.
 - Informar divergências técnicas encontradas."""
 
+
+# Referência aprovada para estimativa, não é cronometragem de fábrica.
+# Integra-se ao prompt efetivo, inclusive aos prompts personalizados já salvos.
+POLITICA_TEMPOS_FF = """
+## Calibração de produtividade FF Caldeiraria
+- Separe, por processo, preparação fixa do lote (preparacao_lote_min) e execução efetiva por unidade (execucao_unitaria_min); use 0 quando não aplicável. Para N peças, tempo total = preparação fixa + execução unitária × N; média por peça = total/N. Não dilua duas vezes nem multiplique novamente o setup. Preencha ambas as parcelas para novos orçamentos. Tempo unitário médio de compatibilidade também deve refletir esse cálculo.
+- Estime apenas operações comprovadamente necessárias; inclua posicionamento, regulagem, corte, ajuste, rebarbação/chanfro dos pinos, montagem, solda, acabamento das faces, identificação, inspeção e proteção/embalagem quando exigidos. Separe atividades de preparação/programação geral das regulagens específicas da máquina, sem contar a mesma atividade duas vezes. Consolide cada operação de mesmo nome em uma única linha; se houver processos distintos, nomeie-os separadamente, com evidência e critério.
+- Para lote unitário ou primeira fabricação, considere tempos conservadores de preparação, fixação, controle e acabamento. Para séries, reduza apenas os tempos de execução quando houver justificativa técnica; a preparação fixa ocorre uma só vez. Não aplique multiplicador genérico a todas as peças. Dê preferência à medição real fornecida pelo operador para máquina, material, geometria e processo comparáveis. Sem medição, classifique como estimativa_tecnica; use medicao_informada apenas com duração e referência fornecidas pelo operador, nunca inventadas.
+- Referência comparativa (não medição): caso anonimizado de placa guia pequena em inox 304, 4 mm, bisel e dois pinos roscados, solda TIG, escovada/polida, lote de 1 conjunto. Cenário conservador inicial: preparação/programação 12 min; laser 4; serra 5; fresamento do bisel 18; furação/ajuste 6; acabamento dos pinos 4; montagem 6; TIG 7; acabamento da placa 20; marcação 3; inspeção 8; embalagem 3. Soma = 96 min. O cenário de 72 min é uma alternativa eficiente, não uma medição; só use tempos menores se a preparação, máquina, acabamento e produtividade permitirem, com justificativa. Esta referência não se aplica automaticamente a outros desenhos nem fixa preço de insumos; confirme revisão, características, quantidade e condições de produção.
+- Detalhe consumíveis por operação e quantidade (gás, vareta, abrasivos, ferramentas, embalagem) evitando duplicar itens já embutidos no custo/hora. Na falta de cadastro específico, montagem R$ 120/h e marcação/embalagem R$ 100/h são referências provisórias; custos cadastrados e instruções explícitas do operador prevalecem.
+- Mostre a origem, o cálculo e as premissas de cada tempo; se houver incerteza relevante, indique na memória e explique como validar, sem apresentar tempo estimado como cronometrado. Quando a quantidade mudar, reavalie consumo bruto, compras mínimas, consumíveis e preparação fixa; não apenas multiplique o orçamento anterior. Os totais calculados pelo backend prevalecem sobre qualquer valor narrado pelo modelo.
+"""
 
 MAX_ANEXOS_CHAT = 30
 MAX_BYTES_CHAT = 35 * 1024 * 1024
@@ -160,12 +172,49 @@ class ComponenteMPChat(BaseModel):
     custo_lote_reais: float = Field(description="Custo total em R$ deste componente para TODO o lote do item (já considerando a quantidade total do item)")
 
 
+def _normalizar_nome_processo(nome: str) -> str:
+    limpo = " ".join(nome.strip().upper().split())
+    return {
+        "CORTE A LASER": "CORTE LASER", "LASER": "CORTE LASER",
+        "SETUP": "SET-UP", "USINAGEM": "USINAGEM INTERNA",
+        "SOLDAGEM TIG": "SOLDA TIG", "SOLDAGEM MIG/MAG": "SOLDA MIG/MAG",
+    }.get(limpo, limpo)
+
+
 class ProcessoItemChat(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    processo: str = Field(description="Nome do processo em maiúsculas (ex: CORTE LASER, SERRA, DOBRA, CALANDRAGEM, USINAGEM, SOLDAGEM TIG, SOLDAGEM MIG/MAG, MONTAGEM, ACABAMENTO, PINTURA, GALVANIZAÇÃO, PREPARAÇÃO E INSPEÇÃO, EMBALAGEM, SERVIÇOS TERCEIRIZADOS)")
-    tempo_unitario_min: float = Field(description="Tempo estimado em MINUTOS POR 1 UNIDADE do item (já diluindo setup/ganho de série; o sistema multiplicará pela quantidade do item)")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    processo: str = Field(description="Nome único do processo, em maiúsculas, ex: CORTE LASER, FRESAMENTO DO BISEL, SOLDA TIG")
+    tempo_unitario_min: float = Field(description="Média por unidade incluindo preparação rateada; compatibilidade com respostas anteriores. Quando as parcelas forem informadas, o servidor recalcula.")
     custo_hora_reais: float = Field(description="Custo/hora em R$ utilizado para este processo")
     justificativa: str = Field(description="Critério técnico resumido da estimativa de tempo")
+    preparacao_lote_min: Optional[float] = Field(default=None, description="Preparação fixa deste processo em minutos para todo o lote, sem duplicar preparação geral. Zero se não houver.")
+    execucao_unitaria_min: Optional[float] = Field(default=None, description="Execução em minutos por unidade, excluindo preparação fixa. Zero se for apenas preparação de lote.")
+    origem_tempo: Literal["estimativa_tecnica", "medicao_informada"] = Field(default="estimativa_tecnica", description="Medição informada somente quando o operador forneceu uma cronometragem; caso contrário, estimativa técnica.")
+    referencia_tempo: str = Field(default="", description="Evidência do critério de tempo, ou descrição da medição informada pelo operador.")
+
+    @model_validator(mode="after")
+    def conferir_tempos(self):
+        if not _normalizar_nome_processo(self.processo):
+            raise ValueError("Nome do processo obrigatório.")
+        if self.tempo_unitario_min < 0 or self.custo_hora_reais < 0:
+            raise ValueError("Tempo e custo/hora não podem ser negativos.")
+        parcelas = (self.preparacao_lote_min, self.execucao_unitaria_min)
+        if (parcelas[0] is None) != (parcelas[1] is None):
+            raise ValueError("Informe ambas as parcelas de tempo ou nenhuma (compatibilidade).")
+        if parcelas[0] is not None and (min(parcelas) < 0 or sum(parcelas) <= 0):
+            raise ValueError("Parcelas de tempo devem ser não negativas e total positivo.")
+        if self.origem_tempo == "medicao_informada" and not self.referencia_tempo.strip():
+            raise ValueError("Uma medição informada exige referência do operador.")
+        return self
+
+    def tempos_para_lote(self, quantidade: int) -> Tuple[float, float]:
+        """Média por unidade e total, sem multiplicar preparação fixa."""
+        if quantidade <= 0:
+            raise ValueError("Quantidade deve ser positiva.")
+        if self.preparacao_lote_min is None:
+            return self.tempo_unitario_min, self.tempo_unitario_min * quantidade
+        total = self.preparacao_lote_min + self.execucao_unitaria_min * quantidade
+        return total / quantidade, total
 
 
 class ItemOrcamentoChat(BaseModel):
@@ -183,6 +232,18 @@ class ItemOrcamentoChat(BaseModel):
     processos: List[ProcessoItemChat]
     demais_custos_lote_reais: float = Field(description="Consumíveis, gás, discos, ferramentas ou serviços terceirizados cobrados por valor fixo no lote inteiro deste item (R$)")
     demais_custos_detalhe: str = Field(description="Detalhamento dos demais custos do lote, ou '' se zero")
+
+    @model_validator(mode="after")
+    def conferir_processos_unicos(self):
+        if self.quantidade <= 0:
+            raise ValueError("Quantidade comercial deve ser positiva; confirme a lista do cliente.")
+        nomes = [_normalizar_nome_processo(p.processo) for p in self.processos]
+        if len(nomes) != len(set(nomes)):
+            raise ValueError("Consolide processos repetidos em uma única linha, sem dupla cobrança.")
+        # O estado enviado à próxima interação também contém a média recalculada.
+        for processo in self.processos:
+            processo.tempo_unitario_min = processo.tempos_para_lote(self.quantidade)[0]
+        return self
 
 
 class RespostaEstruturadaChatFF(BaseModel):
@@ -357,7 +418,7 @@ def _montar_contexto_sistema(
         "- NUNCA devolva dimensões ou custos vazios pedindo para o usuário medir o desenho quando as cotas/escalas/vistas estiverem nos PDFs ou imagens: leia todas as vistas, cortes, detalhes, tabelas de conjunto e carimbos e calcule todos os itens completos, exatamente como no ChatGPT.",
         "- Em conjuntos soldados, calcule todos os subcomponentes de matéria-prima em `componentes_mp` (sem cobrar duas vezes) e consolide todos os processos (corte, serra, dobra, usinagem, montagem/ponteamento, soldagem TIG/MIG, acabamento, inspeção, embalagem) no item do conjunto conforme a lista do cliente.",
         "- Em `descricao_limpa`, preencha EXCLUSIVAMENTE o nome/descrição limpa do item (ex: 'SUPORTE DO MOTOR' ou 'CONJUNTO BASE ESTRUTURAL'), sem colocar material, espessura, processos ou observações dentro desse campo.",
-        "- Em `processos`, informe SEMPRE `tempo_unitario_min` (minutos para 1 unidade do item, já considerando diluição de setup/ganho de produtividade no lote) — o backend multiplicará `tempo_unitario_min * quantidade` automaticamente.",
+        POLITICA_TEMPOS_FF.strip(),
     ]
 
     # Custos/hora customizados pelo usuário em /configuracoes (se houver valores != 10.0 padrão do seed legado)
@@ -624,7 +685,7 @@ def consolidar_calculo_ff(
     soma_venda = 0.0
 
     for idx, it in enumerate(extracao.itens, start=1):
-        qtd = max(1, int(round(it.quantidade or 1)))
+        qtd = it.quantidade
         codigo = (it.codigo or "").strip()
         titulo_comercial = _limpar_descricao_comercial(codigo, it.descricao_limpa)
 
@@ -645,22 +706,24 @@ def consolidar_calculo_ff(
                 "custo_lote": round(val_cmp, 2),
             })
 
-        # 2. Processos de Fabricação (tempo_unitario_min * qtd * custo_hora / 60)
+        # 2. Processos: setup fixo do lote + execução unitária × quantidade.
+        # O engine/PDF existentes recebem uma média unitária (rateio feito uma única vez).
         procs_out = []
         operacoes_item_engine = []
         tempo_corte_unit_laser = 0.0
         custo_hora_laser: Optional[float] = None
         custo_proc_lote = 0.0
+        tempo_total_lote = 0.0
 
         for p in it.processos:
-            nome_p = " ".join((p.processo or "").strip().upper().split())
-            t_unit = max(0.0, float(p.tempo_unitario_min or 0.0))
-            ch = max(0.0, float(p.custo_hora_reais or 0.0))
-            if not nome_p or t_unit <= 0 or not math.isfinite(t_unit) or not math.isfinite(ch):
+            nome_p = _normalizar_nome_processo(p.processo)
+            t_unit, t_lote = p.tempos_para_lote(qtd)
+            ch = float(p.custo_hora_reais)
+            if not nome_p or t_unit <= 0 or not math.isfinite(t_lote) or not math.isfinite(ch):
                 continue
-            t_lote = t_unit * qtd
             custo_p_lote = (t_lote / 60.0) * ch
             custo_proc_lote += custo_p_lote
+            tempo_total_lote += t_lote
             procs_out.append({
                 "processo": nome_p,
                 "tempo_unitario_min": round(t_unit, 2),
@@ -668,6 +731,10 @@ def consolidar_calculo_ff(
                 "custo_hora": round(ch, 2),
                 "custo_lote": round(custo_p_lote, 2),
                 "justificativa": (p.justificativa or "").strip(),
+                "preparacao_lote_min": p.preparacao_lote_min,
+                "execucao_unitaria_min": p.execucao_unitaria_min,
+                "origem_tempo": p.origem_tempo,
+                "referencia_tempo": p.referencia_tempo.strip(),
             })
             if nome_p in {"CORTE LASER", "CORTE A LASER", "LASER"} and tempo_corte_unit_laser == 0.0:
                 tempo_corte_unit_laser = t_unit
@@ -717,6 +784,7 @@ def consolidar_calculo_ff(
             "processos": procs_out,
             "custo_mp_lote": round(custo_mp_lote, 2),
             "custo_processos_lote": round(custo_proc_lote, 2),
+            "tempo_total_fabricacao_min": round(tempo_total_lote, 2),
             "demais_custos_lote": round(demais_lote, 2),
             "demais_custos_detalhe": (it.demais_custos_detalhe or "").strip(),
             "custo_direto_lote": round(custo_direto, 2),
@@ -768,6 +836,8 @@ def consolidar_calculo_ff(
                 **({"custo_hora_laser": custo_hora_laser} if custo_hora_laser is not None else {}),
                 "resumo_materia_prima": resumo_mp_str[:240],
                 "componentes_mp": comps_out,
+                "quantidade_calibracao_ff": qtd,
+                "tempos_fabricacao_ff": procs_out,
                 **({"custo_extra_descricao": it.demais_custos_detalhe.strip()[:200]} if demais_lote > 0 and it.demais_custos_detalhe.strip() else {}),
             },
         })
