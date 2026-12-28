@@ -4,6 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 import {
   LayoutDashboard,
   FilePlus2,
@@ -76,18 +77,8 @@ export const Sidebar: React.FC = () => {
   return (
     <aside className="w-60 bg-[#0B1120] text-slate-300 border-r border-slate-800/80 flex flex-col h-screen fixed left-0 top-0 z-30 select-none">
       {/* Brand Header */}
-      <div className="h-14 flex items-center gap-2.5 px-5 border-b border-slate-800/80">
-        <div className="h-7 w-7 rounded-md bg-teal-600 flex items-center justify-center text-white font-black text-xs tracking-tighter shrink-0">
-          MC
-        </div>
-        <div className="flex items-baseline gap-1.5 min-w-0">
-          <span className="text-[15px] font-bold text-white tracking-tight truncate">
-            MetalCut
-          </span>
-          <span className="rounded bg-teal-500/15 border border-teal-500/30 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-widest text-teal-300">
-            PRO
-          </span>
-        </div>
+      <div className="h-14 flex items-center px-5 border-b border-slate-800/80">
+        <BrandLogo size="sm" theme="dark" />
       </div>
 
       {/* Navigation */}

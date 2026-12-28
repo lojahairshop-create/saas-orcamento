@@ -1,0 +1,17 @@
+<svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="mc-plate" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14B8A6"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+    <linearGradient id="mc-beam" x1="8" y1="31" x2="32" y2="9" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#99F6E4" stop-opacity="0.25"/>
+      <stop offset="60%" stop-color="#5EEAD4"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+  </defs>
+  <path d="M9 3H31L37 9V31L31 37H9L3 31V9L9 3Z" fill="url(#mc-plate)"/>
+  <path d="M11 28.5V12.5H14.6L20 20.4L25.4 12.5H29V28.5H25.5V18.3L20 26L14.5 18.3V28.5H11Z" fill="#FFFFFF"/>
+  <path d="M9 31L31 9" stroke="url(#mc-beam)" stroke-width="1.8" stroke-linecap="round"/>
+  <circle cx="31" cy="9" r="2.3" fill="#FFFFFF"/>
+</svg>
