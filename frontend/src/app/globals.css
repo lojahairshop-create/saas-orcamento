@@ -19,7 +19,7 @@
   --color-border: #e2e8f0;
 }
 
-@layer utilities {
+@layer components {
   .glass-card {
     background: #ffffff;
     border-radius: 12px;
