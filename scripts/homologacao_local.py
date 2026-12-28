@@ -400,7 +400,7 @@ def run_session(work: Path, env: dict, cli: list[str], npm: str, node: str) -> N
         wait_http(FRONT_URL + "/login", ui)
         print(f"\nMetalCut Pro - HOMOLOGACAO: {FRONT_URL}/login\nE-mail: {EMAIL}\n"
               "Use a senha local que acabou de escolher. Ctrl+C encerra a sessao.\n"
-              "A IA externa permanece desabilitada; conferencia PDF local, DXF, arranjo e precificacao ativos.", flush=True)
+              f"Chat IA: {'disponivel' if chat_flag == 'true' else 'sem credencial configurada'}. Conferencia PDF local, DXF, arranjo e precificacao ativos.", flush=True)
         webbrowser.open(FRONT_URL + "/login")
         while all(p.poll() is None for p in processes):
             time.sleep(1)

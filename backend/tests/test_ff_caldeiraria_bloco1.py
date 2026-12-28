@@ -481,7 +481,7 @@ def test_configurar_provedor_local_seguranca_e_extracao_ia(monkeypatch, tmp_path
 
     async def _fake_extrair(modelo, chave, solicitacao, documentos, orientacoes_operador=None):
         assert modelo == "gpt-4o"
-        assert chave.startswith("sk-proj-")
+        assert chave == "sk-chave-sintetica-para-teste-sem-acesso"
         return Extracao(
             pedidos=[],
             pendencias=[],
