@@ -180,10 +180,10 @@ export default function OrdemPage() {
                 </table>
               </div>
 
-              <footer className="border-t border-slate-200 pt-3 text-xs text-slate-500 flex flex-wrap justify-between gap-2">
-                <span>
-                  Documento técnico de fabricação (sem valores comerciais). Conferir desenhos vigentes e tolerâncias antes da execução.
-                </span>
+              <footer className="border-t border-slate-200 pt-3 text-xs text-slate-700 leading-relaxed">
+                <p>
+                  <strong className="font-semibold text-slate-900">ATENÇÃO:</strong> Fabricar rigorosamente conforme o desenho técnico, atentando-se a todos os processos e indicações contidos nos desenhos. Não execute nenhuma etapa com dúvida — em caso de dúvida, pergunte antes de fabricar.
+                </p>
               </footer>
             </article>
 
