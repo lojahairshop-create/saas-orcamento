@@ -104,6 +104,7 @@ export interface Orcamento {
   tipo_venda: TipoVenda;
   ipi_rate: number;
   taxa_comissao: number;
+  reserva_tecnica_pct?: number;
   condicao_pagamento?: string;
   prazo_entrega?: string;
   frete?: string;

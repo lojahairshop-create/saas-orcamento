@@ -15,6 +15,7 @@ import NestingPreviewModal from "@/components/orcamento/NestingPreviewModal";
 import ChatOrcamentistaFF from "@/components/orcamento/ChatOrcamentistaFF";
 import { SimulacaoComparacaoResponse } from "@/types";
 import { api } from "@/lib/api";
+import { CONDICOES_GERAIS_PADRAO } from "@/lib/condicoesPadrao";
 import { producaoHabilitada } from "@/lib/producao";
 import { DXFResult, Material } from "@/types";
 import {
@@ -141,23 +142,8 @@ function NovoOrcamentoWizardContent() {
   const [condicaoPagamento, setCondicaoPagamento] = useState("28ddl");
   const [prazoEntrega, setPrazoEntrega] = useState("10 dias úteis");
   const [validade, setValidade] = useState(7);
-  const [observacoes, setObservacoes] = useState(`1. Tolerâncias Dimensionais e Processos
-• Corte Laser: Tolerância dimensional para peças cortadas a laser de ±0,2 mm em relação ao desenho nominal aprovado.
-• Dobra / Conformação: Tolerância dimensional de dobra de até 2,0 mm, devido ao efeito mola (springback) e variações intrínsecas de espessura das usinas siderúrgicas.
-• Chanfros e Solda: Preparação de juntas e montagens de caldeiraria seguem as tolerâncias padrão de fabricação industrial (normas ABNT/ISO aplicáveis).
-
-2. Arquivos, Projetos e Aprovação Técnica
-• Os orçamentos são elaborados com base nos arquivos (.DXF, .DWG, .STEP) ou desenhos fornecidos pelo cliente. A conferência e a validação das dimensões finais nos arquivos são de responsabilidade do contratante.
-• Eventuais alterações de projeto efetuadas após a aprovação da proposta e emissão da Ordem de Serviço sujeitam-se ao recalculo de custos e revisão de prazo de entrega.
-• Peças que exijam montagem, furações roscadas ou rebaixos específicos devem estar claramente indicadas no desenho técnico nominal.
-
-3. Matéria-Prima e Acabamento
-• As chapas e perfis utilizados seguem os padrões de usina. Marcas superficiais decorrentes de manuseio, laminação ou oxidação superficial leve são inerentes ao estado bruto do material e não configuram defeito de fabricação.
-• Proteção Antitravamento / Antiferrugem: Salvo indicação em contrário na proposta, os itens são fornecidos em estado bruto de fabricação (sem pintura, zincagem ou tratamento de superfície).
-
-4. Prazos de Entrega e Faturamento
-• O prazo de produção é contado em dias úteis a partir da aprovação comercial da proposta e do recebimento dos arquivos técnicos finais sem pendências.
-• Frete e Descarga: Modalidade FOB (coleta e descarga por conta e risco do cliente no nosso galpão), salvo se explicitado como CIF na proposta.`);
+  const [reservaTecnicaPct, setReservaTecnicaPct] = useState<number>(0);
+  const [observacoes, setObservacoes] = useState(CONDICOES_GERAIS_PADRAO);
   const [numeroOrcamento, setNumeroOrcamento] = useState("");
   const [frete, setFrete] = useState("FOB");
 
@@ -230,10 +216,32 @@ function NovoOrcamentoWizardContent() {
     setMargemGeralPct(safePct);
 
     const decimal = safePct / 100;
-    const updated = itens.map(it => ({
-      ...it,
-      margem_lucro: decimal,
-    }));
+    const updated = itens.map(it => {
+      if (it.ia_preservado && it.ia_snapshot && !(Number(it.valor_final || 0) > 0)) {
+        const impPct = Number(it.source_metadata?.impostos_pct_override ?? 0.32);
+        const divImp = Math.max(0.05, 1.0 - impPct);
+        const vendaSemImp = Number(it.ia_snapshot.custo_basico || 0) * (1.0 + decimal);
+        const precoTotal = vendaSemImp / divImp;
+        const qtd = Math.max(1, Number(it.quantidade || 1));
+        const precoUnit = precoTotal / qtd;
+        return {
+          ...it,
+          margem_lucro: decimal,
+          ia_snapshot: {
+            ...it.ia_snapshot,
+            valor_venda_sem_imp: vendaSemImp,
+            preco_unitario_com_imp: precoUnit,
+            preco_total: precoTotal,
+            total_tributos: precoTotal - vendaSemImp,
+            total_nf: precoTotal,
+          },
+        };
+      }
+      return {
+        ...it,
+        margem_lucro: decimal,
+      };
+    });
     setItens(updated);
     try {
       processarCalculoLocal(updated);
@@ -358,51 +366,134 @@ function NovoOrcamentoWizardContent() {
         setCondicaoPagamento(data.condicao_pagamento || "30 dias");
         setPrazoEntrega(data.prazo_entrega || "15 dias úteis");
         setValidade(data.validade ?? 30);
-        setObservacoes(data.observacoes || "");
+        setObservacoes(data.observacoes && data.observacoes.trim() ? data.observacoes : CONDICOES_GERAIS_PADRAO);
         setNumeroOrcamento(data.numero || "");
         setFrete(data.frete || "FOB");
         setUsarNesting2d(!!data.usar_nesting_2d);
 
-        // Mapear itens de volta
+        // Mapear itens de volta preservando integralmente valores, operações e metadados gerados pela IA
         const getTempo = (ops: any[], name: string) => {
           const op = ops.find(o => o.nome === name);
           return op ? op.tempo_min : 0.0;
         };
 
-        const mappedItens = data.itens.map((it: any) => ({
-          id: it.id || `item-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-          descricao: it.descricao || "",
-          num_desenho: "",
-          material: it.material || "AÇO CARBONO",
-          tipo_material: it.tipo_material || "",
-          espessura: it.espessura || 0,
-          largura: it.largura || 0,
-          comprimento: it.comprimento || 0,
-          perimetro: it.perimetro || 0,
-          num_entradas: it.num_entradas || 1,
-          quantidade: it.quantidade || 1,
-          chapa_l: it.chapa_l || 1200,
-          chapa_c: it.chapa_c || 2400,
-          preco_kg: it.preco_kg || 0,
-          margem_lucro: it.margem_lucro || 0.3,
-          origem_material: it.origem_material || "chapa_inteira",
-          vetor_svg: it.vetor_svg || null,
-          beneficiamento: !!it.beneficiamento,
-          chapa_arranjada: !!it.chapa_arranjada,
-          tempo_corte: it.tempo_corte || 0.0,
-          custo_extra: it.custo_extra || 0.0,
-          valor_pintura: it.valor_pintura ?? it.preco_pintura_kg ?? 0.0,
-          preco_pintura_kg: it.preco_pintura_kg ?? it.valor_pintura ?? 0.0,
-          valor_final: it.valor_final ?? 0.0,
-          tempo_setup: getTempo(it.operacoes || [], "SET-UP"),
-          tempo_dobra: getTempo(it.operacoes || [], "DOBRA"),
-          tempo_caldeiraria: getTempo(it.operacoes || [], "CALDEIRARIA"),
-          tempo_solda: getTempo(it.operacoes || [], "SOLDA"),
-          tempo_guilhotina: getTempo(it.operacoes || [], "GUILHOTINA"),
-          tempo_usinagem: getTempo(it.operacoes || [], "USINAGEM INTERNA"),
-          tempo_montagem: getTempo(it.operacoes || [], "MONTAGEM"),
-          observacoes: it.observacoes || ""
-        }));
+        let reservaDetectada = Number(data.reserva_tecnica_pct || 0);
+        const mappedItens = data.itens.map((it: any) => {
+          const opsOriginais = Array.isArray(it.operacoes) ? it.operacoes : [];
+          const metaOriginal = it.source_metadata && typeof it.source_metadata === "object" ? { ...it.source_metadata } : null;
+          const custoMpNum = Number(it.custo_mp || 0);
+          const totalFabNum = Number(it.total_fabricacao || 0);
+          const custoBasicoNum = Number(it.custo_basico || 0);
+          const custoExtraNum = Number(it.custo_extra || 0);
+          const qtdNum = Math.max(1, Number(it.quantidade || 1));
+          const vendaSemImpNum = Number(it.valor_venda_sem_imp || 0);
+          const precoUnitNum = Number(it.preco_unitario_com_imp || 0);
+          const precoTotalNum = Number(it.preco_total || 0);
+          const tributosNum = Number(it.total_tributos || 0);
+          const tempoLaserTotal = Number(it.tempo_corte_laser || 0);
+
+          const isItemIA =
+            metaOriginal?.modo_calculo === "chat_ff_caldeiraria" ||
+            (!it.beneficiamento && Number(it.preco_kg || 0) === 0 && custoMpNum > 0 && precoTotalNum > 0);
+
+          let metaEfetivo = metaOriginal;
+          if (isItemIA) {
+            const custoDireto = custoMpNum + totalFabNum + custoExtraNum * qtdNum;
+            const resPctItem =
+              metaOriginal?.reserva_tecnica_pct != null
+                ? Number(metaOriginal.reserva_tecnica_pct)
+                : custoDireto > 0 && custoBasicoNum > custoDireto + 0.01
+                ? Number(((custoBasicoNum - custoDireto) / custoDireto).toFixed(4))
+                : 0.05;
+            if (resPctItem > reservaDetectada) reservaDetectada = resPctItem;
+
+            const impPctItem =
+              metaOriginal?.impostos_pct_override != null
+                ? Number(metaOriginal.impostos_pct_override)
+                : precoTotalNum > 0 && vendaSemImpNum > 0
+                ? Number(((precoTotalNum - vendaSemImpNum) / precoTotalNum).toFixed(4))
+                : 0.32;
+
+            const opsCostSum = opsOriginais.reduce((acc: number, op: any) => {
+              const t = Number(op?.tempo_min || 0);
+              const ch = Number(op?.custo_hora ?? 0);
+              return acc + ((t * qtdNum) / 60.0) * ch;
+            }, 0);
+            const custoHoraLaserInf =
+              metaOriginal?.custo_hora_laser != null
+                ? Number(metaOriginal.custo_hora_laser)
+                : tempoLaserTotal > 0 && totalFabNum > opsCostSum + 0.01
+                ? Number((((totalFabNum - opsCostSum) * 60.0) / tempoLaserTotal).toFixed(2))
+                : undefined;
+
+            metaEfetivo = {
+              ...(metaOriginal || {}),
+              modo_calculo: "chat_ff_caldeiraria",
+              ocultar_detalhes_pdf_comercial: metaOriginal?.ocultar_detalhes_pdf_comercial ?? true,
+              custo_mp_lote_ff: metaOriginal?.custo_mp_lote_ff ?? custoMpNum,
+              reserva_tecnica_pct: resPctItem,
+              impostos_pct_override: impPctItem,
+              quantidade_calibracao_ff: metaOriginal?.quantidade_calibracao_ff ?? qtdNum,
+              ...(custoHoraLaserInf !== undefined ? { custo_hora_laser: custoHoraLaserInf } : {}),
+            };
+          }
+
+          return {
+            id: it.id || `item-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+            descricao: it.descricao || "",
+            num_desenho: "",
+            material: it.material || "AÇO CARBONO",
+            tipo_material: it.tipo_material || "",
+            espessura: it.espessura || 0,
+            largura: it.largura || 0,
+            comprimento: it.comprimento || 0,
+            perimetro: it.perimetro || 0,
+            num_entradas: it.num_entradas ?? (tempoLaserTotal > 0 ? 1 : 0),
+            quantidade: qtdNum,
+            chapa_l: it.chapa_l || 1200,
+            chapa_c: it.chapa_c || 2400,
+            preco_kg: it.preco_kg || 0,
+            margem_lucro: it.margem_lucro ?? 0.3,
+            origem_material: it.origem_material || "chapa_inteira",
+            vetor_svg: it.vetor_svg || null,
+            beneficiamento: !!it.beneficiamento,
+            chapa_arranjada: !!it.chapa_arranjada,
+            tempo_corte: it.tempo_corte || 0.0,
+            custo_extra: custoExtraNum,
+            valor_pintura: it.valor_pintura ?? it.preco_pintura_kg ?? 0.0,
+            preco_pintura_kg: it.preco_pintura_kg ?? it.valor_pintura ?? 0.0,
+            valor_final: it.valor_final ?? 0.0,
+            tempo_setup: getTempo(opsOriginais, "SET-UP"),
+            tempo_dobra: getTempo(opsOriginais, "DOBRA"),
+            tempo_caldeiraria: getTempo(opsOriginais, "CALDEIRARIA"),
+            tempo_solda: getTempo(opsOriginais, "SOLDA"),
+            tempo_guilhotina: getTempo(opsOriginais, "GUILHOTINA"),
+            tempo_usinagem: getTempo(opsOriginais, "USINAGEM INTERNA"),
+            tempo_montagem: getTempo(opsOriginais, "MONTAGEM"),
+            observacoes: it.observacoes || "",
+            source_metadata: metaEfetivo,
+            operacoes_originais: opsOriginais,
+            ia_preservado: isItemIA,
+            ia_snapshot: isItemIA
+              ? {
+                  custo_mp: custoMpNum,
+                  total_fabricacao: totalFabNum,
+                  custo_basico: custoBasicoNum,
+                  valor_venda_sem_imp: vendaSemImpNum,
+                  preco_unitario_com_imp: precoUnitNum,
+                  preco_total: precoTotalNum,
+                  total_tributos: tributosNum,
+                  peso_total: Number(it.peso_total || 0),
+                  total_nf: Number(it.total_nf || precoTotalNum),
+                }
+              : null,
+          };
+        });
+
+        setReservaTecnicaPct(reservaDetectada);
+        if (mappedItens.length > 0 && mappedItens[0].margem_lucro != null) {
+          setMargemGeralPct(Math.round(Number(mappedItens[0].margem_lucro) * 100));
+        }
 
         if (data.nesting_json?.[0]?.modo_cobranca) {
           loadedReview.current = {...data, bins_utilizados: data.nesting_json};
@@ -425,7 +516,59 @@ function NovoOrcamentoWizardContent() {
     }
 
     if (editingPecaId) {
-      setItens(itens.map(it => it.id === editingPecaId ? { ...novaPeca, id: editingPecaId } : it));
+      setItens(
+        itens.map((it) => {
+          if (it.id !== editingPecaId) return it;
+          if (it.ia_preservado && it.ia_snapshot) {
+            const precoOriginalArred = Number(it.ia_snapshot.preco_unitario_com_imp.toFixed(2));
+            const novoValorFinal = Number(novaPeca.valor_final || 0);
+            const qtdNova = Math.max(1, Number(novaPeca.quantidade || 1));
+            const mudouValorManual = novoValorFinal > 0 && Math.abs(novoValorFinal - precoOriginalArred) > 0.005;
+            const mudouQtd = qtdNova !== Number(it.quantidade || 1);
+
+            // Se o operador zerou valor_final e colocou preço/kg para recalcular manualmente, libera o modo IA
+            if (novoValorFinal <= 0 && Number(novaPeca.preco_kg || 0) > 0) {
+              return {
+                ...novaPeca,
+                id: editingPecaId,
+                ia_preservado: false,
+                ia_snapshot: null,
+                source_metadata: null,
+                operacoes_originais: null,
+              };
+            }
+
+            // Preserva custos/operações da IA; se editou preço unitário ou quantidade, aplica o novo preço unitário
+            const unitEfetivo = mudouValorManual ? novoValorFinal : it.ia_snapshot.preco_unitario_com_imp;
+            const totalEfetivo = unitEfetivo * qtdNova;
+            const impPct = Number(it.source_metadata?.impostos_pct_override ?? 0.32);
+            const vendaSemImpNova = totalEfetivo * (1.0 - impPct);
+            const valorFinalPersistir =
+              mudouValorManual || mudouQtd ? Number(unitEfetivo.toFixed(2)) : Number(it.valor_final || 0);
+
+            return {
+              ...it,
+              ...novaPeca,
+              id: editingPecaId,
+              valor_final: valorFinalPersistir,
+              source_metadata: it.source_metadata
+                ? { ...it.source_metadata, quantidade_calibracao_ff: qtdNova }
+                : null,
+              operacoes_originais: it.operacoes_originais,
+              ia_preservado: true,
+              ia_snapshot: {
+                ...it.ia_snapshot,
+                preco_unitario_com_imp: unitEfetivo,
+                preco_total: totalEfetivo,
+                valor_venda_sem_imp: mudouValorManual || mudouQtd ? vendaSemImpNova : it.ia_snapshot.valor_venda_sem_imp,
+                total_tributos: mudouValorManual || mudouQtd ? totalEfetivo - vendaSemImpNova : it.ia_snapshot.total_tributos,
+                total_nf: totalEfetivo,
+              },
+            };
+          }
+          return { ...novaPeca, id: editingPecaId };
+        })
+      );
       setEditingPecaId(null);
     } else {
       setItens([...itens, { ...novaPeca, id: Date.now().toString() + Math.random().toString(36).substr(2, 9) }]);
@@ -492,7 +635,12 @@ function NovoOrcamentoWizardContent() {
       custo_extra: item.custo_extra ?? 0,
       valor_pintura: item.valor_pintura ?? item.preco_pintura_kg ?? 0,
       preco_pintura_kg: item.preco_pintura_kg ?? item.valor_pintura ?? 0,
-      valor_final: item.valor_final ?? 0,
+      valor_final:
+        item.valor_final && item.valor_final > 0
+          ? item.valor_final
+          : item.ia_preservado && item.ia_snapshot
+          ? Number(item.ia_snapshot.preco_unitario_com_imp.toFixed(2))
+          : 0,
       tempo_setup: item.tempo_setup ?? 0,
       tempo_dobra: item.tempo_dobra ?? 0,
       tempo_caldeiraria: item.tempo_caldeiraria ?? 0,
@@ -686,8 +834,47 @@ function NovoOrcamentoWizardContent() {
     let totalCustoMp = 0.0;
     let totalFabricacao = 0.0;
     let totalPeso = 0.0;
+    let totalTributosAcum = 0.0;
 
     const itensCalculados = targetItens.map((item) => {
+      // Preserva integralmente os valores gerados pela IA enquanto o item não for recalculado manualmente
+      if (item.ia_preservado && item.ia_snapshot) {
+        const snap = item.ia_snapshot;
+        const qtd = Math.max(1, Number(item.quantidade || 1));
+        const valorFinal = Number(item.valor_final || 0);
+        const precoUnitComImp = valorFinal > 0 ? valorFinal : Number(snap.preco_unitario_com_imp || 0);
+        const precoTotalItem = precoUnitComImp * qtd;
+        const custoMp = Number(snap.custo_mp || 0);
+        const totalFab = Number(snap.total_fabricacao || 0);
+        const pesoTotal = Number(snap.peso_total || 0);
+        const impPct = Number(item.source_metadata?.impostos_pct_override ?? 0.32);
+        const vendaSemImp =
+          valorFinal > 0 ? precoTotalItem * (1.0 - impPct) : Number(snap.valor_venda_sem_imp || precoTotalItem * (1.0 - impPct));
+        const tributosItem = precoTotalItem - vendaSemImp;
+
+        totalPreco += precoTotalItem;
+        totalCustoMp += custoMp;
+        totalFabricacao += totalFab;
+        totalPeso += pesoTotal;
+        totalTributosAcum += tributosItem;
+
+        return {
+          ...item,
+          beneficiamento: !!item.beneficiamento,
+          chapa_arranjada: !!item.chapa_arranjada,
+          valor_final: valorFinal,
+          peso_total: pesoTotal,
+          custo_basico: Number(snap.custo_basico || 0),
+          valor_venda_sem_imp: vendaSemImp,
+          preco_unitario_com_imp: precoUnitComImp,
+          preco_total: precoTotalItem,
+          custo_mp: custoMp,
+          total_fabricacao: totalFab,
+          custo_extra: item.custo_extra || 0.0,
+          tempo_corte: item.tempo_corte || 0.0,
+        };
+      }
+
       const matNome = item.material || "AÇO CARBONO";
       // 1. Velocidade de avanço baseada em material e espessura do cadastro de parâmetros laser
       const { velocidade: avanco, peck } = obterParametrosLaser(matNome, item.espessura || 0);
@@ -770,6 +957,7 @@ function NovoOrcamentoWizardContent() {
       totalCustoMp += custoMp;
       totalFabricacao += totalFab;
       totalPeso += pesoTotal;
+      totalTributosAcum += precoTotalItem * totalImpostos;
 
       return {
         ...item,
@@ -777,6 +965,8 @@ function NovoOrcamentoWizardContent() {
         chapa_arranjada: chapaArranjada,
         valor_final: valorFinal,
         peso_total: pesoTotal,
+        custo_basico: custoBasico,
+        valor_venda_sem_imp: vendaSemImp,
         preco_unitario_com_imp: precoUnitComImp,
         preco_total: precoTotalItem,
         custo_mp: custoMp,
@@ -788,10 +978,10 @@ function NovoOrcamentoWizardContent() {
 
     const valorIpi = totalPreco * ipiRate;
     const totalNf = totalPreco + valorIpi;
-    const totalTributos = totalPreco * totalImpostos;
+    const totalTributos = totalTributosAcum;
     const totalComissao = (totalPreco * fatorCalculo) * taxaComissao;
 
-    setCalculado({
+    const resultadoLocal = {
       itens: itensCalculados,
       total_preco: totalPreco,
       total_custo_mp: totalCustoMp,
@@ -800,7 +990,9 @@ function NovoOrcamentoWizardContent() {
       total_tributos: totalTributos,
       total_nf: totalNf,
       total_comissao: totalComissao,
-    });
+    };
+    setCalculado(resultadoLocal);
+    return resultadoLocal;
   };
 
   useEffect(() => {
@@ -833,6 +1025,7 @@ function NovoOrcamentoWizardContent() {
     tipo_venda: tipoVenda, ipi_rate: ipiRate, taxa_comissao: taxaComissao,
     itens: itens.map(it => ({
           vetor_svg: it.vetor_svg || null,
+          source_metadata: it.source_metadata || null,
           descricao: it.descricao || "Peça sem descrição",
           material: it.material || "AÇO CARBONO",
           tipo_material: it.tipo_material || "",
@@ -840,12 +1033,12 @@ function NovoOrcamentoWizardContent() {
           largura: it.largura || 0,
           comprimento: it.comprimento || 0,
           perimetro: it.perimetro || 0,
-          num_entradas: it.num_entradas || 1,
+          num_entradas: it.num_entradas ?? (it.tempo_corte > 0 ? 1 : 0),
           quantidade: it.quantidade || 1,
           chapa_l: it.chapa_l || 1200,
           chapa_c: it.chapa_c || 2400,
           preco_kg: it.preco_kg || 0,
-          margem_lucro: it.margem_lucro || 0.30,
+          margem_lucro: it.margem_lucro ?? 0.30,
           origem_material: it.origem_material || "chapa_inteira",
           beneficiamento: !!it.beneficiamento,
           custo_extra: it.custo_extra || 0,
@@ -853,13 +1046,17 @@ function NovoOrcamentoWizardContent() {
           preco_pintura_kg: it.valor_pintura || it.preco_pintura_kg || 0,
           valor_pintura: it.valor_pintura || it.preco_pintura_kg || 0,
           valor_final: it.valor_final || 0,
-          operacoes: [
-            { nome: "DOBRA", tempo_min: it.tempo_dobra || 0 },
-            { nome: "SOLDA", tempo_min: it.tempo_solda || 0 },
-            { nome: "GUILHOTINA", tempo_min: it.tempo_guilhotina || 0 },
-            { nome: "USINAGEM INTERNA", tempo_min: it.tempo_usinagem || 0 },
-            { nome: "MONTAGEM", tempo_min: it.tempo_montagem || 0 },
-          ]
+          observacoes: it.observacoes || "",
+          operacoes:
+            it.ia_preservado && Array.isArray(it.operacoes_originais)
+              ? it.operacoes_originais
+              : [
+                  { nome: "DOBRA", tempo_min: it.tempo_dobra || 0 },
+                  { nome: "SOLDA", tempo_min: it.tempo_solda || 0 },
+                  { nome: "GUILHOTINA", tempo_min: it.tempo_guilhotina || 0 },
+                  { nome: "USINAGEM INTERNA", tempo_min: it.tempo_usinagem || 0 },
+                  { nome: "MONTAGEM", tempo_min: it.tempo_montagem || 0 },
+                ],
         }))
   });
 
@@ -889,6 +1086,7 @@ function NovoOrcamentoWizardContent() {
         tipo_venda: tipoVenda,
         ipi_rate: ipiRate,
         taxa_comissao: taxaComissao,
+        reserva_tecnica_pct: reservaTecnicaPct > 0 ? reservaTecnicaPct : undefined,
         condicao_pagamento: condicaoPagamento,
         prazo_entrega: prazoEntrega,
         frete,
@@ -1755,7 +1953,7 @@ function NovoOrcamentoWizardContent() {
                       "Qtd",
                       "Origem",
                       "Dimensões",
-                      "Perímetro",
+                      "Valor (Unit. / Total)",
                       "Ações"
                     ];
 
@@ -1772,11 +1970,20 @@ function NovoOrcamentoWizardContent() {
                                     prev.includes(item.id) ? prev.filter(id => id !== item.id) : [...prev, item.id]
                                   );
                                 }}
-                                className="rounded border-gray-200 bg-white border-gray-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                                className="rounded border-gray-200 bg-white border-gray-300 text-teal-700 focus:ring-teal-600 cursor-pointer"
                               />
                             </TableCell>
                             <TableCell className="font-bold">{idx + 1}</TableCell>
-                            <TableCell>{item.descricao}</TableCell>
+                            <TableCell>
+                              <div className="flex flex-col">
+                                <span className="font-medium text-slate-900">{item.descricao}</span>
+                                {item.ia_preservado && (
+                                  <span className="text-[10px] font-semibold text-teal-700">
+                                    Valor calculado pela IA preservado
+                                  </span>
+                                )}
+                              </div>
+                            </TableCell>
                             <TableCell>
                               <div className="flex flex-col gap-0.5">
                                 <span>{item.material} {item.espessura}mm</span>
@@ -1803,7 +2010,24 @@ function NovoOrcamentoWizardContent() {
                               </span>
                             </TableCell>
                             <TableCell>{item.largura} x {item.comprimento} mm</TableCell>
-                            <TableCell>{item.perimetro} mm</TableCell>
+                            <TableCell className="tabular-nums">
+                              {item.ia_preservado && item.ia_snapshot ? (
+                                <div className="flex flex-col">
+                                  <span className="font-semibold text-slate-900">
+                                    {formatCurrency(item.valor_final > 0 ? item.valor_final : item.ia_snapshot.preco_unitario_com_imp)}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500">
+                                    Total: {formatCurrency((item.valor_final > 0 ? item.valor_final : item.ia_snapshot.preco_unitario_com_imp) * (item.quantidade || 1))}
+                                  </span>
+                                </div>
+                              ) : item.valor_final > 0 ? (
+                                <span className="font-semibold text-slate-900">
+                                  {formatCurrency(item.valor_final)}
+                                </span>
+                              ) : (
+                                <span className="text-xs text-slate-400">Calculado na revisão</span>
+                              )}
+                            </TableCell>
                             <TableCell>
                               <div className="flex gap-2">
                                 <Button
@@ -1888,8 +2112,10 @@ function NovoOrcamentoWizardContent() {
                         </div>
                       </TableCell>
                       <TableCell>{formatCurrency(item.total_fabricacao)}</TableCell>
-                      <TableCell>{formatCurrency(item.preco_unitario_com_imp * (1 - 0.2393) * item.quantidade)}</TableCell>
-                      <TableCell className="font-bold text-slate-800">{formatCurrency(item.preco_total)}</TableCell>
+                      <TableCell className="tabular-nums">
+                        {formatCurrency(item.valor_venda_sem_imp ?? item.preco_unitario_com_imp * (1 - 0.2393) * item.quantidade)}
+                      </TableCell>
+                      <TableCell className="font-bold text-slate-800 tabular-nums">{formatCurrency(item.preco_total)}</TableCell>
                     </TableRow>
                   ))}
                 </Table>
@@ -1924,15 +2150,24 @@ function NovoOrcamentoWizardContent() {
                   />
                 </div>
                 <div className="mt-4">
-                  <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                    Condições Gerais de Fornecimento
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Condições Gerais de Fornecimento
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setObservacoes(CONDICOES_GERAIS_PADRAO)}
+                      className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                    >
+                      Restaurar texto padrão
+                    </button>
+                  </div>
                   <textarea
-                    rows={5}
-                    placeholder="Tolerância de corte: 0,2mm +/-\nTolerância de dobra: 1,5mm +/-\nHorário de retirada de materiais: 07h às 12h | 13h às 17h..."
+                    rows={10}
+                    placeholder="Condições gerais de fornecimento..."
                     value={observacoes}
                     onChange={e => setObservacoes(e.target.value)}
-                    className="w-full bg-white border border-gray-300 rounded-xl px-3 py-2.5 text-xs text-slate-800 focus:border-teal-500 focus:outline-none resize-y leading-relaxed"
+                    className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2.5 text-xs text-slate-800 focus:border-teal-600 focus:outline-none resize-y leading-relaxed"
                   />
                 </div>
               </Card>

@@ -338,6 +338,8 @@
 
         {% if orcamento.observacoes and orcamento.observacoes.strip() %}
         <div class="observacoes-text">{{ orcamento.observacoes }}</div>
+        {% elif condicoes_padrao %}
+        <div class="observacoes-text">{{ condicoes_padrao }}</div>
         {% endif %}
         
         <table class="terms-details-table">

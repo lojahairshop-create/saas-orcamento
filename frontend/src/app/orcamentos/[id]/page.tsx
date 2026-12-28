@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { Table, TableRow, TableCell } from "@/components/ui/Table";
 import { Badge } from "@/components/ui/Badge";
 import { api } from "@/lib/api";
+import { CONDICOES_GERAIS_PADRAO } from "@/lib/condicoesPadrao";
 import { producao, producaoHabilitada, type Ordem } from "@/lib/producao";
 import { reservaHabilitada } from "@/lib/reservaProducao";
 import PrazoOP from "@/components/orcamento/PrazoOP";
@@ -41,6 +42,9 @@ export default function OrcamentoDetailPage() {
   const statusLock = React.useRef(false);
   const [pedirPrazo,setPedirPrazo] = useState(false);
   const [exibirProcessos, setExibirProcessos] = useState(true);
+  const [editandoCondicoes, setEditandoCondicoes] = useState(false);
+  const [condicoesTexto, setCondicoesTexto] = useState(CONDICOES_GERAIS_PADRAO);
+  const [salvandoCondicoes, setSalvandoCondicoes] = useState(false);
   const [activeTab, setActiveTab] = useState<"resumo" | "nesting">("resumo");
   const [nestingResults, setNestingResults] = useState<any[]>([]);
   const [nestingLoading, setNestingLoading] = useState(false);
@@ -49,6 +53,9 @@ export default function OrcamentoDetailPage() {
     try {
       const data = await api.getOrcamento(orcamentoId);
       setOrcamento(data);
+      setCondicoesTexto(
+        data.observacoes && data.observacoes.trim() ? data.observacoes : CONDICOES_GERAIS_PADRAO
+      );
     } catch (err) {
       console.error("Erro ao carregar orçamento:", err);
       alert("Orçamento não encontrado ou acesso negado.");
@@ -373,11 +380,85 @@ export default function OrcamentoDetailPage() {
             {/* Financial Summary */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               <div className="md:col-span-2 flex flex-col gap-6">
-                {orcamento.observacoes && (
-                  <Card header="Condições Gerais de Fornecimento">
-                    <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-wrap">{orcamento.observacoes}</p>
-                  </Card>
-                )}
+                <Card
+                  header={
+                    <div className="flex items-center justify-between w-full gap-2">
+                      <span>Condições Gerais de Fornecimento</span>
+                      {orcamento.status !== OrcamentoStatus.APROVADO && !editandoCondicoes && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setCondicoesTexto(
+                              orcamento.observacoes && orcamento.observacoes.trim()
+                                ? orcamento.observacoes
+                                : CONDICOES_GERAIS_PADRAO
+                            );
+                            setEditandoCondicoes(true);
+                          }}
+                        >
+                          <Edit className="h-3.5 w-3.5 mr-1" /> Editar Condições
+                        </Button>
+                      )}
+                    </div>
+                  }
+                >
+                  {editandoCondicoes ? (
+                    <div className="space-y-3">
+                      <textarea
+                        rows={11}
+                        value={condicoesTexto}
+                        onChange={(e) => setCondicoesTexto(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white p-3 text-xs text-slate-800 leading-relaxed focus:border-teal-600 focus:outline-none"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setCondicoesTexto(CONDICOES_GERAIS_PADRAO)}
+                          className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
+                        >
+                          Restaurar texto padrão
+                        </button>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={salvandoCondicoes}
+                            onClick={() => setEditandoCondicoes(false)}
+                          >
+                            Cancelar
+                          </Button>
+                          <Button
+                            size="sm"
+                            loading={salvandoCondicoes}
+                            onClick={async () => {
+                              setSalvandoCondicoes(true);
+                              try {
+                                const atualizado = await api.updateOrcamento(orcamento.id, {
+                                  observacoes: condicoesTexto,
+                                });
+                                setOrcamento(atualizado);
+                                setEditandoCondicoes(false);
+                              } catch (err) {
+                                alert(err instanceof Error ? err.message : "Erro ao salvar condições gerais.");
+                              } finally {
+                                setSalvandoCondicoes(false);
+                              }
+                            }}
+                          >
+                            Salvar Condições
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-wrap">
+                      {orcamento.observacoes && orcamento.observacoes.trim()
+                        ? orcamento.observacoes
+                        : CONDICOES_GERAIS_PADRAO}
+                    </p>
+                  )}
+                </Card>
               </div>
 
               <Card

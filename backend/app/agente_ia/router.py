@@ -259,6 +259,8 @@ async def chat_orcamentista_ff(
                 try:
                     atual_db = await orc_service.get_orcamento(oid, user["id"])
                     if atual_db and str(atual_db.status) in ("rascunho", "StatusOrcamento.RASCUNHO"):
+                        if atual_db.observacoes and atual_db.observacoes.strip():
+                            orc_payload["observacoes"] = atual_db.observacoes
                         orc_obj = await orc_service.update_orcamento(
                             oid,
                             OrcamentoUpdate(**orc_payload),

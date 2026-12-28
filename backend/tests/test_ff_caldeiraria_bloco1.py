@@ -984,3 +984,78 @@ async def test_paridade_total_chat_create_get_pdf_memoria_e_tempos(monkeypatch):
     assert "32,00% s/ venda" in html_rel
     assert fmt_br(lido.total_preco) in html_rel
     assert fmt_br(memoria["totais"]["reserva_tecnica"]) in html_rel
+
+    # 5. Condições Gerais de Fornecimento padrão vêm preenchidas automaticamente nos orçamentos da IA
+    assert "1. Tolerâncias Dimensionais e Processos" in orc_payload["observacoes"]
+    assert "4. Prazos de Entrega e Faturamento" in orc_payload["observacoes"]
+
+    # 6. Editar orçamento (update_orcamento) preservando itens da IA não perde nenhum centavo;
+    #    alterar apenas o valor_final de 1 item mantém os demais itens da IA intactos.
+    from app.orcamentos.schemas import OrcamentoUpdate
+
+    class _FakeUpdateTable(_FakeTable):
+        def __init__(self, name: str):
+            super().__init__(name)
+            self._update_data = None
+            self._is_delete = False
+
+        def update(self, data):
+            self._update_data = data
+            return self
+
+        def delete(self):
+            self._is_delete = True
+            return self
+
+        def execute(self):
+            if self._is_delete:
+                store[self.name] = [
+                    r for r in store.get(self.name, [])
+                    if not all(r.get(col) == val for col, val in self._filters)
+                ]
+                return SimpleNamespace(data=[])
+            if self._update_data is not None:
+                updated = []
+                for r in store.get(self.name, []):
+                    if all(r.get(col) == val for col, val in self._filters):
+                        r.update(self._update_data)
+                        updated.append(r)
+                return SimpleNamespace(data=updated)
+            return super().execute()
+
+    class _FakeDBUpdate:
+        def table(self, name: str):
+            return _FakeUpdateTable(name)
+
+    monkeypatch.setattr(orc_service, "get_supabase_service_client", lambda: _FakeDBUpdate())
+
+    # 6a. Re-salvar orçamento da IA alterando apenas observações/cliente (sem alterar itens)
+    edit_sem_mudar_preco = await orc_service.update_orcamento(
+        criado.id,
+        OrcamentoUpdate(
+            cliente={"nome": "CAVANNA EDITADO", "estado": "SP"},
+            observacoes="Condição personalizada pelo operador.",
+            itens=orc_payload["itens"],
+            tipo_venda="pecas",
+            ipi_rate=0.0,
+            taxa_comissao=0.0,
+        ),
+        "user-123",
+    )
+    assert edit_sem_mudar_preco.cliente.nome == "CAVANNA EDITADO"
+    assert edit_sem_mudar_preco.observacoes == "Condição personalizada pelo operador."
+    assert edit_sem_mudar_preco.total_preco == pytest.approx(criado.total_preco, abs=0.02)
+    assert edit_sem_mudar_preco.total_custo_mp == pytest.approx(criado.total_custo_mp, abs=0.02)
+    assert edit_sem_mudar_preco.total_fabricacao == pytest.approx(criado.total_fabricacao, abs=0.02)
+
+    # 6b. Alterar manualmente apenas o valor_final unitário do Item 1 -> Item 2 permanece idêntico!
+    itens_editados = [dict(it) for it in orc_payload["itens"]]
+    itens_editados[0]["valor_final"] = 500.0
+    edit_um_item = await orc_service.update_orcamento(
+        criado.id,
+        OrcamentoUpdate(itens=itens_editados, ipi_rate=0.0, taxa_comissao=0.0),
+        "user-123",
+    )
+    assert edit_um_item.itens[0].preco_unitario_com_imp == pytest.approx(500.0)
+    assert edit_um_item.itens[0].preco_total == pytest.approx(1000.0)  # 2 un * 500
+    assert edit_um_item.itens[1].preco_total == pytest.approx(criado.itens[1].preco_total, abs=0.02)

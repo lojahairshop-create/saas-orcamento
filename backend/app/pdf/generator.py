@@ -91,6 +91,8 @@ class PDFGenerator:
             print(f"Erro ao carregar configuracoes gerais para o PDF: {err}")
             configs_globais = None
 
+        from app.agente_ia.chat_orcamentista import CONDICOES_GERAIS_FORNECIMENTO_PADRAO
+
         # Renderizar HTML com dados
         html_rendered = template.render(
             orcamento=orcamento_response,
@@ -98,6 +100,7 @@ class PDFGenerator:
             datetime=datetime,
             configs_globais=configs_globais,
             logo_default_b64=logo_default_b64,
+            condicoes_padrao=CONDICOES_GERAIS_FORNECIMENTO_PADRAO,
             fmt=fmt_br,
             fmt_dim=fmt_dim,
         )

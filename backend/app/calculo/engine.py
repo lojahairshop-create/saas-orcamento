@@ -330,7 +330,7 @@ class CalculoEngine:
         total_fabricacao = calcular_total_fabricacao(tempos_min, custos_hora) + custo_pintura
         custo_extra = float(item_data.get("custo_extra", 0.0))
         custo_direto = calcular_custo_basico(total_fabricacao, custo_mp) + (custo_extra * quantidade)
-        reserva_tecnica_pct = float(config.get("reserva_tecnica_pct", 0.0) or 0.0)
+        reserva_tecnica_pct = float(item_data.get("reserva_tecnica_pct", config.get("reserva_tecnica_pct", 0.0)) or 0.0)
         if not math.isfinite(reserva_tecnica_pct) or reserva_tecnica_pct < 0 or reserva_tecnica_pct > 0.5:
             raise ValueError("Reserva técnica deve estar entre 0% e 50%.")
         reserva_tecnica = custo_direto * reserva_tecnica_pct if reserva_tecnica_pct > 0 else 0.0
