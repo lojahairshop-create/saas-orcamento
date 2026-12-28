@@ -536,7 +536,7 @@ def _extrair_texto_output_responses(data: dict) -> str:
 
 def _eh_modelo_raciocinio(modelo: str) -> bool:
     m = (modelo or "").strip().lower()
-    return m.startswith(("gpt-5", "o3", "o4"))
+    return m.startswith(("gpt-6", "gpt-5", "o3", "o4"))
 
 
 def _montar_payload_responses_chat(
@@ -546,6 +546,7 @@ def _montar_payload_responses_chat(
     conteudo_usuario: List[Dict[str, Any]],
     text_fmt: Optional[Dict[str, Any]] = None,
     web_tool_type: Optional[str] = None,
+    incluir_reasoning: bool = True,
 ) -> Dict[str, Any]:
     raciocinio = _eh_modelo_raciocinio(modelo)
     payload: Dict[str, Any] = {
@@ -555,7 +556,7 @@ def _montar_payload_responses_chat(
         "input": [{"role": "user", "content": conteudo_usuario}],
         "max_output_tokens": 16000 if raciocinio else 12000,
     }
-    if raciocinio:
+    if raciocinio and incluir_reasoning:
         payload["reasoning"] = {"effort": "medium"}
     if web_tool_type:
         payload["tools"] = [
@@ -659,13 +660,14 @@ async def executar_chat_openai(
                 raw_txt = _extrair_texto_output_responses(resp_b.json())
                 return RespostaEstruturadaChatFF.model_validate_json(raw_txt), usou_web
 
-            # Tentativa 3: Caso o modelo/conta não aceite busca web junto com PDFs, roda Vision + JSON direto
+            # Tentativa 3: Caso o modelo/conta não aceite busca web ou reasoning junto com PDFs, roda Vision + JSON direto
             payload_sem_web = _montar_payload_responses_chat(
                 modelo=modelo,
                 instrucoes_sistema=instrucoes_sistema,
                 conteudo_usuario=conteudo_usuario,
                 text_fmt=text_fmt,
                 web_tool_type=None,
+                incluir_reasoning=False,
             )
             resp_c = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload_sem_web)
             resp_c.raise_for_status()

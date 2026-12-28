@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   Cpu,
+  RefreshCw,
 } from "lucide-react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -41,28 +42,68 @@ type StatusIA = {
 
 const MODELOS_FALLBACK: ModeloInfo[] = [
   {
-    id: "gpt-5",
-    nome: "GPT-5 (Recomendado · Melhor Equilíbrio)",
+    id: "gpt-6.2-sol",
+    nome: "GPT-6.2 Sol (Recomendado · Equilíbrio Atual)",
     tier: "recomendado",
-    custo_input_1m_usd: 1.25,
+    custo_input_1m_usd: 2.0,
     custo_output_1m_usd: 10.0,
-    resumo: "50% mais barato na leitura de PDFs/imagens que o 4o, com raciocínio muito superior.",
+    resumo: "20% mais barato na entrada que o 4o e mesmo preço na saída, com inteligência de geração 6.2.",
+  },
+  {
+    id: "gpt-6.1-sol",
+    nome: "GPT-6.1 Sol (Equilibrado · Geração 6.1)",
+    tier: "recomendado",
+    custo_input_1m_usd: 2.0,
+    custo_output_1m_usd: 10.0,
+    resumo: "Alta precisão em desenhos técnicos e regras comerciais, mais barato na entrada que o 4o.",
+  },
+  {
+    id: "gpt-6.1-terra",
+    nome: "GPT-6.1 Terra (Rápido e Econômico)",
+    tier: "economico",
+    custo_input_1m_usd: 1.0,
+    custo_output_1m_usd: 5.0,
+    resumo: "Metade do custo do 4o, ideal para alto volume de cotações com geração 6.1.",
+  },
+  {
+    id: "gpt-6.3-astra",
+    nome: "GPT-6.3 Astra (Flagship · Máxima Precisão)",
+    tier: "premium",
+    custo_input_1m_usd: 8.0,
+    custo_output_1m_usd: 40.0,
+    resumo: "Topo de linha absoluto para conjuntos soldados muito complexos (~3,5x o custo do 4o).",
+  },
+  {
+    id: "gpt-6.2-astra",
+    nome: "GPT-6.2 Astra (Alta Precisão · Geração 6.2)",
+    tier: "premium",
+    custo_input_1m_usd: 8.0,
+    custo_output_1m_usd: 40.0,
+    resumo: "Raciocínio avançado de geração 6.2 para projetos críticos (~3,5x o custo do 4o).",
+  },
+  {
+    id: "gpt-6-luna",
+    nome: "GPT-6 Luna (Ultra Econômico)",
+    tier: "economico",
+    custo_input_1m_usd: 0.1,
+    custo_output_1m_usd: 0.5,
+    resumo: "Custo mínimo da geração 6 para listas simples e alto volume.",
   },
   {
     id: "gpt-5.4",
-    nome: "GPT-5.4 (Máxima Precisão · Flagship)",
-    tier: "premium",
+    nome: "GPT-5.4 (Avançado · Geração 5.4)",
+    tier: "avancado",
     custo_input_1m_usd: 2.5,
     custo_output_1m_usd: 15.0,
-    resumo: "Modelo mais avançado da OpenAI para conjuntos soldados complexos e leitura técnica pesada.",
+    resumo: "Excelente alternativa caso a geração 6 ainda não esteja liberada na sua conta OpenAI.",
   },
   {
     id: "gpt-5.4-mini",
-    nome: "GPT-5.4 Mini (Rápido e Econômico)",
+    nome: "GPT-5.4 Mini (Econômico · Geração 5.4)",
     tier: "economico",
     custo_input_1m_usd: 0.75,
     custo_output_1m_usd: 4.5,
-    resumo: "Cerca de 60% mais barato que o 4o, ótimo para orçamentos ágeis do dia a dia.",
+    resumo: "Cerca de 60% mais barato que o 4o, rápido para o dia a dia.",
   },
   {
     id: "gpt-5.2",
@@ -70,55 +111,31 @@ const MODELOS_FALLBACK: ModeloInfo[] = [
     tier: "avancado",
     custo_input_1m_usd: 1.75,
     custo_output_1m_usd: 14.0,
-    resumo: "30% mais barato na entrada que o 4o, excelente em análise técnica e pesquisa web.",
+    resumo: "30% mais barato na entrada que o 4o, forte em análise técnica.",
   },
   {
-    id: "gpt-5-mini",
-    nome: "GPT-5 Mini (Ultra Econômico)",
-    tier: "economico",
-    custo_input_1m_usd: 0.25,
-    custo_output_1m_usd: 2.0,
-    resumo: "Até 5x–10x mais barato que o 4o para peças simples e listas grandes.",
+    id: "gpt-5",
+    nome: "GPT-5 (Equilibrado · Geração 5)",
+    tier: "padrao",
+    custo_input_1m_usd: 1.25,
+    custo_output_1m_usd: 10.0,
+    resumo: "50% mais barato na leitura de PDFs/imagens que o 4o.",
   },
   {
     id: "gpt-4.1",
-    nome: "GPT-4.1 (Alta Fidelidade a Regras)",
+    nome: "GPT-4.1 (Rápido · Sem Reasoning Longo)",
     tier: "padrao",
     custo_input_1m_usd: 2.0,
     custo_output_1m_usd: 8.0,
-    resumo: "20% mais barato que o 4o, rápido e segue prompts longos à risca.",
-  },
-  {
-    id: "gpt-4.1-mini",
-    nome: "GPT-4.1 Mini (Econômico Sem Reasoning)",
-    tier: "economico",
-    custo_input_1m_usd: 0.7,
-    custo_output_1m_usd: 2.8,
-    resumo: "Baixo custo e resposta rápida mantendo boa leitura visual.",
-  },
-  {
-    id: "o4-mini",
-    nome: "o4-mini (Raciocínio Compacto)",
-    tier: "padrao",
-    custo_input_1m_usd: 1.1,
-    custo_output_1m_usd: 4.4,
-    resumo: "Focado em raciocínio lógico e matemático com custo controlado.",
+    resumo: "20% mais barato que o 4o e segue prompts longos com alta fidelidade.",
   },
   {
     id: "gpt-4o",
-    nome: "GPT-4o (Geração Anterior)",
+    nome: "GPT-4o (Legado)",
     tier: "legado",
     custo_input_1m_usd: 2.5,
     custo_output_1m_usd: 10.0,
-    resumo: "Modelo anterior mantido apenas para compatibilidade.",
-  },
-  {
-    id: "gpt-4o-mini",
-    nome: "GPT-4o Mini (Legado Econômico)",
-    tier: "legado",
-    custo_input_1m_usd: 0.15,
-    custo_output_1m_usd: 0.6,
-    resumo: "Opção legada de menor custo.",
+    resumo: "Geração anterior mantida apenas para compatibilidade.",
   },
 ];
 
@@ -128,7 +145,11 @@ export default function ConfiguracaoIATab() {
 
   // Credencial protegida (write-only — nunca exibimos nenhum caractere da chave)
   const [novaChave, setNovaChave] = useState("");
-  const [modelo, setModelo] = useState("gpt-5");
+  const [modelo, setModelo] = useState("gpt-6.2-sol");
+  const [modeloCustom, setModeloCustom] = useState("");
+  const [usarCustom, setUsarCustom] = useState(false);
+  const [modelosConta, setModelosConta] = useState<string[]>([]);
+  const [sincronizando, setSincronizando] = useState(false);
   const [salvandoCred, setSalvandoCred] = useState(false);
   const [msgCred, setMsgCred] = useState<{ ok: boolean; texto: string } | null>(null);
 
@@ -149,7 +170,17 @@ export default function ConfiguracaoIATab() {
       if (stRes.ok) {
         const st: StatusIA = await stRes.json();
         setStatus(st);
-        if (st.modelo) setModelo(st.modelo);
+        const lista = st.modelos_disponiveis?.length ? st.modelos_disponiveis : MODELOS_FALLBACK;
+        if (st.modelo) {
+          const existeCatalogo = lista.some((m) => m.id === st.modelo);
+          if (existeCatalogo) {
+            setModelo(st.modelo);
+            setUsarCustom(false);
+          } else {
+            setModeloCustom(st.modelo);
+            setUsarCustom(true);
+          }
+        }
       }
       if (pmRes.ok) {
         const pm = await pmRes.json();
@@ -166,12 +197,35 @@ export default function ConfiguracaoIATab() {
     carregar().catch(() => {});
   }, []);
 
-  const modelosDisponiveis =
+  const modelosCatalogo =
     status?.modelos_disponiveis && status.modelos_disponiveis.length > 0
       ? status.modelos_disponiveis
       : MODELOS_FALLBACK;
 
-  const modeloSelecionadoInfo = modelosDisponiveis.find((m) => m.id === modelo) || modelosDisponiveis[0];
+  const extrasConta = modelosConta.filter((id) => !modelosCatalogo.some((m) => m.id === id));
+  const modeloEfetivo = usarCustom ? modeloCustom.trim() : modelo;
+  const modeloSelecionadoInfo = modelosCatalogo.find((m) => m.id === modeloEfetivo) || null;
+
+  async function sincronizarModelosConta() {
+    if (sincronizando) return;
+    setSincronizando(true);
+    setMsgCred(null);
+    try {
+      const res = await api.fetchAuth(`${API_BASE}/agente-ia/modelos-conta`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Não foi possível consultar sua conta OpenAI.");
+      const lista: string[] = Array.isArray(data.modelos) ? data.modelos : [];
+      setModelosConta(lista);
+      setMsgCred({
+        ok: true,
+        texto: `${lista.length} modelo(s) ativo(s) encontrados na sua conta OpenAI. Modelos liberados estão marcados com ✓ no seletor.`,
+      });
+    } catch (err) {
+      setMsgCred({ ok: false, texto: err instanceof Error ? err.message : "Erro ao consultar modelos da conta." });
+    } finally {
+      setSincronizando(false);
+    }
+  }
 
   async function salvarCredencial() {
     if (salvandoCred) return;
@@ -179,10 +233,14 @@ export default function ConfiguracaoIATab() {
       setMsgCred({ ok: false, texto: "Informe uma chave de API válida para ativar o provedor." });
       return;
     }
+    if (!modeloEfetivo) {
+      setMsgCred({ ok: false, texto: "Selecione ou informe o ID do modelo OpenAI." });
+      return;
+    }
     setSalvandoCred(true);
     setMsgCred(null);
     try {
-      const payload: Record<string, string> = { modelo };
+      const payload: Record<string, string> = { modelo: modeloEfetivo };
       if (novaChave.trim()) {
         payload.api_key = novaChave.trim();
       }
@@ -199,7 +257,7 @@ export default function ConfiguracaoIATab() {
           ? {
               ...prev,
               openai_configurada: Boolean(data.openai_configurada),
-              modelo: data.modelo || modelo,
+              modelo: data.modelo || modeloEfetivo,
               origem_credencial: data.origem || prev.origem_credencial,
             }
           : prev
@@ -207,8 +265,8 @@ export default function ConfiguracaoIATab() {
       setMsgCred({
         ok: true,
         texto: payload.api_key
-          ? `Credencial protegida no servidor local e modelo ${data.modelo || modelo} ativado.`
-          : `Modelo atualizado para ${data.modelo || modelo} mantendo sua credencial protegida.`,
+          ? `Credencial protegida no servidor local e modelo ${data.modelo || modeloEfetivo} ativado.`
+          : `Modelo atualizado para ${data.modelo || modeloEfetivo} mantendo sua credencial protegida.`,
       });
     } catch (err) {
       setMsgCred({ ok: false, texto: err instanceof Error ? err.message : "Erro ao salvar credencial." });
@@ -287,7 +345,7 @@ export default function ConfiguracaoIATab() {
             {status?.openai_configurada ? (
               <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                Conectado · Credencial Protegida ({status.origem_credencial === "env" ? "Servidor" : "Cofre Local"})
+                Conectado · {status.modelo} ({status.origem_credencial === "env" ? "Servidor" : "Cofre Local"})
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900">
@@ -299,17 +357,31 @@ export default function ConfiguracaoIATab() {
         }
       >
         <div className="space-y-4">
-          <p className="text-xs text-slate-600 leading-relaxed">
-            A chave da API nunca é enviada ao navegador nem gravada no repositório Git. Todas as chamadas à OpenAI
-            acontecem exclusivamente no backend autenticado. Você pode trocar de modelo a qualquer momento sem redigitar a chave.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-slate-600 leading-relaxed max-w-3xl">
+              A chave da API nunca é enviada ao navegador nem gravada no repositório Git. Você pode alternar entre modelos
+              GPT-6.3, GPT-6.2, GPT-6.1, GPT-5 e GPT-4.1 a qualquer momento sem redigitar a chave.
+            </p>
+            {status?.openai_configurada && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                loading={sincronizando}
+                onClick={sincronizarModelosConta}
+              >
+                <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+                Sincronizar modelos da minha conta
+              </Button>
+            )}
+          </div>
 
           {status?.permite_configurar_local ? (
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3.5">
               <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                <label className="md:col-span-5 text-xs font-semibold text-slate-700">
+                <label className="md:col-span-4 text-xs font-semibold text-slate-700">
                   {status.openai_configurada
-                    ? "Substituir chave OpenAI (opcional — somente escrita)"
+                    ? "Substituir chave OpenAI (opcional)"
                     : "Nova chave OpenAI (somente escrita)"}
                   <input
                     type="password"
@@ -325,18 +397,43 @@ export default function ConfiguracaoIATab() {
                   />
                 </label>
 
-                <label className="md:col-span-4 text-xs font-semibold text-slate-700">
+                <label className="md:col-span-5 text-xs font-semibold text-slate-700">
                   Modelo OpenAI
                   <select
-                    value={modelo}
-                    onChange={(e) => setModelo(e.target.value)}
+                    value={usarCustom ? "__custom__" : modelo}
+                    onChange={(e) => {
+                      if (e.target.value === "__custom__") {
+                        setUsarCustom(true);
+                      } else {
+                        setUsarCustom(false);
+                        setModelo(e.target.value);
+                      }
+                    }}
                     className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
                   >
-                    {modelosDisponiveis.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.nome}
-                      </option>
-                    ))}
+                    <optgroup label="Catálogo Recomendado (GPT-6 / GPT-5 / GPT-4.1)">
+                      {modelosCatalogo.map((m) => {
+                        const ativoNaConta = modelosConta.includes(m.id);
+                        return (
+                          <option key={m.id} value={m.id}>
+                            {ativoNaConta ? "✓ " : ""}
+                            {m.nome}
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                    {extrasConta.length > 0 && (
+                      <optgroup label="Outros modelos liberados na sua conta OpenAI">
+                        {extrasConta.map((id) => (
+                          <option key={id} value={id}>
+                            ✓ {id}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label="Avançado">
+                      <option value="__custom__">Outro modelo (digitar ID exato da OpenAI)...</option>
+                    </optgroup>
                   </select>
                 </label>
 
@@ -364,6 +461,19 @@ export default function ConfiguracaoIATab() {
                   )}
                 </div>
               </div>
+
+              {usarCustom && (
+                <label className="block text-xs font-semibold text-slate-700">
+                  ID exato do modelo na API OpenAI
+                  <input
+                    type="text"
+                    value={modeloCustom}
+                    onChange={(e) => setModeloCustom(e.target.value)}
+                    placeholder="Ex: gpt-6.2-sol, gpt-6.1-sol, gpt-6.3-astra..."
+                    className="mt-1.5 block w-full max-w-md rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono text-slate-900 focus:border-teal-600 focus:outline-none"
+                  />
+                </label>
+              )}
 
               {modeloSelecionadoInfo && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-xs">

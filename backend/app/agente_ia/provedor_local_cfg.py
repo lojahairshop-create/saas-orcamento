@@ -4,37 +4,79 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Optional, Tuple
 from urllib.parse import urlparse
 
 
-MODELO_PADRAO = "gpt-5"
+MODELO_PADRAO = "gpt-6.2-sol"
+_MODELO_REGEX = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{1,79}$")
 
 CATALOGO_MODELOS_OPENAI = [
     {
-        "id": "gpt-5",
-        "nome": "GPT-5 (Recomendado · Melhor Equilíbrio)",
+        "id": "gpt-6.2-sol",
+        "nome": "GPT-6.2 Sol (Recomendado · Equilíbrio Atual)",
         "tier": "recomendado",
-        "custo_input_1m_usd": 1.25,
+        "custo_input_1m_usd": 2.00,
         "custo_output_1m_usd": 10.00,
-        "resumo": "50% mais barato na leitura de PDFs/imagens que o 4o, com raciocínio muito superior.",
+        "resumo": "20% mais barato na entrada que o 4o e mesmo preço na saída, com inteligência de geração 6.2.",
+    },
+    {
+        "id": "gpt-6.1-sol",
+        "nome": "GPT-6.1 Sol (Equilibrado · Geração 6.1)",
+        "tier": "recomendado",
+        "custo_input_1m_usd": 2.00,
+        "custo_output_1m_usd": 10.00,
+        "resumo": "Alta precisão em desenhos técnicos e regras comerciais, mais barato na entrada que o 4o.",
+    },
+    {
+        "id": "gpt-6.1-terra",
+        "nome": "GPT-6.1 Terra (Rápido e Econômico)",
+        "tier": "economico",
+        "custo_input_1m_usd": 1.00,
+        "custo_output_1m_usd": 5.00,
+        "resumo": "Metade do custo do 4o, ideal para alto volume de cotações com geração 6.1.",
+    },
+    {
+        "id": "gpt-6.3-astra",
+        "nome": "GPT-6.3 Astra (Flagship · Máxima Precisão)",
+        "tier": "premium",
+        "custo_input_1m_usd": 8.00,
+        "custo_output_1m_usd": 40.00,
+        "resumo": "Topo de linha absoluto para conjuntos soldados muito complexos (~3,5x o custo do 4o).",
+    },
+    {
+        "id": "gpt-6.2-astra",
+        "nome": "GPT-6.2 Astra (Alta Precisão · Geração 6.2)",
+        "tier": "premium",
+        "custo_input_1m_usd": 8.00,
+        "custo_output_1m_usd": 40.00,
+        "resumo": "Raciocínio avançado de geração 6.2 para projetos críticos (~3,5x o custo do 4o).",
+    },
+    {
+        "id": "gpt-6-luna",
+        "nome": "GPT-6 Luna (Ultra Econômico)",
+        "tier": "economico",
+        "custo_input_1m_usd": 0.10,
+        "custo_output_1m_usd": 0.50,
+        "resumo": "Custo mínimo da geração 6 para listas simples e alto volume.",
     },
     {
         "id": "gpt-5.4",
-        "nome": "GPT-5.4 (Máxima Precisão · Flagship)",
-        "tier": "premium",
+        "nome": "GPT-5.4 (Avançado · Geração 5.4)",
+        "tier": "avancado",
         "custo_input_1m_usd": 2.50,
         "custo_output_1m_usd": 15.00,
-        "resumo": "Modelo mais avançado da OpenAI para conjuntos soldados complexos e leitura técnica pesada.",
+        "resumo": "Excelente alternativa caso a geração 6 ainda não esteja liberada na sua conta OpenAI.",
     },
     {
         "id": "gpt-5.4-mini",
-        "nome": "GPT-5.4 Mini (Rápido e Econômico)",
+        "nome": "GPT-5.4 Mini (Econômico · Geração 5.4)",
         "tier": "economico",
         "custo_input_1m_usd": 0.75,
         "custo_output_1m_usd": 4.50,
-        "resumo": "Cerca de 60% mais barato que o 4o, ótimo para orçamentos ágeis do dia a dia.",
+        "resumo": "Cerca de 60% mais barato que o 4o, rápido para o dia a dia.",
     },
     {
         "id": "gpt-5.2",
@@ -42,7 +84,15 @@ CATALOGO_MODELOS_OPENAI = [
         "tier": "avancado",
         "custo_input_1m_usd": 1.75,
         "custo_output_1m_usd": 14.00,
-        "resumo": "30% mais barato na entrada que o 4o, excelente em análise técnica e pesquisa web.",
+        "resumo": "30% mais barato na entrada que o 4o, forte em análise técnica.",
+    },
+    {
+        "id": "gpt-5",
+        "nome": "GPT-5 (Equilibrado · Geração 5)",
+        "tier": "padrao",
+        "custo_input_1m_usd": 1.25,
+        "custo_output_1m_usd": 10.00,
+        "resumo": "50% mais barato na leitura de PDFs/imagens que o 4o.",
     },
     {
         "id": "gpt-5-mini",
@@ -50,23 +100,23 @@ CATALOGO_MODELOS_OPENAI = [
         "tier": "economico",
         "custo_input_1m_usd": 0.25,
         "custo_output_1m_usd": 2.00,
-        "resumo": "Até 5x–10x mais barato que o 4o para peças simples e listas grandes.",
+        "resumo": "Até 5x–10x mais barato que o 4o.",
     },
     {
         "id": "gpt-4.1",
-        "nome": "GPT-4.1 (Alta Fidelidade a Regras)",
+        "nome": "GPT-4.1 (Rápido · Sem Reasoning Longo)",
         "tier": "padrao",
         "custo_input_1m_usd": 2.00,
         "custo_output_1m_usd": 8.00,
-        "resumo": "20% mais barato que o 4o, rápido (sem raciocínio longo) e segue prompts longos à risca.",
+        "resumo": "20% mais barato que o 4o e segue prompts longos com alta fidelidade.",
     },
     {
         "id": "gpt-4.1-mini",
-        "nome": "GPT-4.1 Mini (Econômico Sem Reasoning)",
+        "nome": "GPT-4.1 Mini (Econômico)",
         "tier": "economico",
         "custo_input_1m_usd": 0.70,
         "custo_output_1m_usd": 2.80,
-        "resumo": "Baixo custo e resposta rápida mantendo boa leitura visual.",
+        "resumo": "Baixo custo e resposta rápida.",
     },
     {
         "id": "o4-mini",
@@ -74,15 +124,15 @@ CATALOGO_MODELOS_OPENAI = [
         "tier": "padrao",
         "custo_input_1m_usd": 1.10,
         "custo_output_1m_usd": 4.40,
-        "resumo": "Focado em raciocínio lógico e matemático com custo controlado.",
+        "resumo": "Raciocínio matemático/lógico com custo controlado.",
     },
     {
         "id": "gpt-4o",
-        "nome": "GPT-4o (Geração Anterior)",
+        "nome": "GPT-4o (Legado)",
         "tier": "legado",
         "custo_input_1m_usd": 2.50,
         "custo_output_1m_usd": 10.00,
-        "resumo": "Modelo anterior mantido apenas para compatibilidade.",
+        "resumo": "Geração anterior mantida apenas para compatibilidade.",
     },
     {
         "id": "gpt-4o-mini",
@@ -95,6 +145,15 @@ CATALOGO_MODELOS_OPENAI = [
 ]
 
 MODELOS_PERMITIDOS = {item["id"] for item in CATALOGO_MODELOS_OPENAI}
+
+
+def validar_modelo_openai(modelo: Optional[str]) -> str:
+    mod = (modelo or MODELO_PADRAO).strip()
+    if not mod:
+        return MODELO_PADRAO
+    if not _MODELO_REGEX.match(mod):
+        raise ValueError("Identificador de modelo OpenAI inválido.")
+    return mod
 
 
 def ambiente_local_homologacao() -> bool:
@@ -143,9 +202,7 @@ def obter_credencial_openai() -> Tuple[Optional[str], Optional[str], str]:
 def salvar_credencial_local(api_key: Optional[str] = None, modelo: str = MODELO_PADRAO) -> dict:
     if not ambiente_local_homologacao():
         raise PermissionError("Configuração local de chave só é permitida no ambiente local de homologação.")
-    mod = (modelo or MODELO_PADRAO).strip()
-    if mod not in MODELOS_PERMITIDOS:
-        mod = MODELO_PADRAO
+    mod = validar_modelo_openai(modelo)
 
     arq = _caminho_config_local()
     chave_atual = ""

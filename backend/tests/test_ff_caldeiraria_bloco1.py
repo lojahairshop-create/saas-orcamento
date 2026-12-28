@@ -541,23 +541,36 @@ def test_configurar_provedor_local_seguranca_e_extracao_ia(monkeypatch, tmp_path
 
         r_swap = client.post(
             "/agente-ia/configurar-provedor-local",
-            json={"modelo": "gpt-5.4"},
+            json={"modelo": "gpt-6.2-sol"},
         )
         assert r_swap.status_code == 200
-        assert r_swap.json()["modelo"] == "gpt-5.4"
+        assert r_swap.json()["modelo"] == "gpt-6.2-sol"
         assert r_swap.json()["chave_mascarada"] == "protegida"
         assert "abcd" not in r_swap.text
 
+        r_swap61 = client.post(
+            "/agente-ia/configurar-provedor-local",
+            json={"modelo": "gpt-6.1-sol"},
+        )
+        assert r_swap61.status_code == 200
+        assert r_swap61.json()["modelo"] == "gpt-6.1-sol"
+
+        r_bad_model = client.post(
+            "/agente-ia/configurar-provedor-local",
+            json={"modelo": "modelo invalido com espaco"},
+        )
+        assert r_bad_model.status_code == 422
+
         from app.agente_ia.chat_orcamentista import _montar_payload_responses_chat
-        p5 = _montar_payload_responses_chat(
-            modelo="gpt-5.4",
+        p6 = _montar_payload_responses_chat(
+            modelo="gpt-6.2-sol",
             instrucoes_sistema="sys",
             conteudo_usuario=[{"type": "input_text", "text": "oi"}],
             web_tool_type="web_search",
         )
-        assert p5["reasoning"] == {"effort": "medium"}
-        assert p5["max_output_tokens"] == 16000
-        assert p5["tools"][0]["type"] == "web_search"
+        assert p6["reasoning"] == {"effort": "medium"}
+        assert p6["max_output_tokens"] == 16000
+        assert p6["tools"][0]["type"] == "web_search"
 
         p4 = _montar_payload_responses_chat(
             modelo="gpt-4.1",

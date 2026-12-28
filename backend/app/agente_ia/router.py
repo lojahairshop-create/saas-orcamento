@@ -341,6 +341,47 @@ def remover_provedor_local_endpoint(user: dict = Depends(get_current_user)):
         raise HTTPException(403, str(exc)) from None
 
 
+@router.get('/modelos-conta')
+async def listar_modelos_conta_openai(user: dict = Depends(get_current_user)):
+    """Consulta os modelos efetivamente liberados na conta OpenAI configurada no servidor (sem expor a chave)."""
+    import httpx
+    if os.getenv('AGENTE_IA_HABILITADO', '').lower() != 'true':
+        raise HTTPException(503, 'Agente IA desabilitado.')
+    chave, modelo_atual, _ = obter_credencial_openai()
+    if not chave:
+        raise HTTPException(400, 'Provedor OpenAI ainda não configurado.')
+    excluidos = (
+        'audio', 'realtime', 'transcribe', 'tts', 'whisper', 'embedding',
+        'moderation', 'dall-e', 'image', 'search', 'sora', 'babbage', 'davinci',
+    )
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=10.0)) as client:
+            resp = await client.get(
+                'https://api.openai.com/v1/models',
+                headers={'Authorization': f'Bearer {chave}'},
+            )
+            if resp.status_code in (401, 403):
+                raise HTTPException(422, 'Credencial OpenAI inválida ou sem permissão.')
+            resp.raise_for_status()
+            dados = resp.json().get('data', [])
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(502, 'Não foi possível consultar os modelos disponíveis na OpenAI agora.') from None
+
+    ids = sorted(
+        {
+            str(m.get('id') or '').strip()
+            for m in dados
+            if isinstance(m, dict)
+            and str(m.get('id') or '').strip().lower().startswith(('gpt-6', 'gpt-5', 'gpt-4', 'o3', 'o4'))
+            and not any(tok in str(m.get('id') or '').lower() for tok in excluidos)
+        },
+        reverse=True,
+    )
+    return {'modelo_atual': modelo_atual, 'modelos': ids}
+
+
 @router.post('/extrair-orcamento-ia')
 async def extrair_orcamento_ia_endpoint(
     arquivos: list[UploadFile] = File(...),
