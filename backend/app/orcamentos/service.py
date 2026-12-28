@@ -439,7 +439,7 @@ async def create_orcamento(
             "observacoes": item_response.observacoes,
         }
 
-        if agente_contexto is not None:
+        if item_response.source_metadata is not None:
             item_db["source_metadata"] = item_response.source_metadata
         item_rows.append(item_db)
         items_responses.append(item_response)
@@ -599,7 +599,17 @@ async def get_orcamento(orcamento_id: str, user_id: str) -> OrcamentoResponse:
                 calc[tax] = float(item_db.get(f"{tax}_valor") or 0)
         else:
             meta_item = item_db.get("source_metadata") or {}
-            if isinstance(meta_item, dict) and meta_item.get("modo_calculo") == "chat_ff_caldeiraria":
+            eh_chat_salvo = isinstance(meta_item, dict) and meta_item.get("modo_calculo") == "chat_ff_caldeiraria"
+            # Compatibilidade com orçamentos gerados pelo Chat antes da persistência de source_metadata
+            # (onde preco_kg=0, não é beneficiamento, mas custo_mp e preco_total já foram gravados).
+            eh_chat_legado_sem_meta = (
+                not meta_item
+                and not item_dict["beneficiamento"]
+                and item_dict["preco_kg"] == 0.0
+                and float(item_db.get("custo_mp") or 0.0) > 0.0
+                and float(item_db.get("preco_total") or 0.0) > 0.0
+            )
+            if eh_chat_salvo or eh_chat_legado_sem_meta:
                 calc = dict(item_db)
                 for tax in ("icms", "ipi", "pis", "cofins"):
                     calc[tax] = float(item_db.get(f"{tax}_valor") or 0)

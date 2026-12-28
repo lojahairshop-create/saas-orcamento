@@ -761,3 +761,226 @@ async def test_chat_orcamentista_ff_tubos_conjuntos_pdf_limpo_e_formula():
     ])
     assert ignorados == []
     assert [a["tipo"] for a in anexos] == ["pdf", "imagem", "imagem"]
+
+
+@pytest.mark.asyncio
+async def test_paridade_total_chat_create_get_pdf_memoria_e_tempos(monkeypatch):
+    """Garante que Chat, create_orcamento, get_orcamento, PDF comercial e Relatório de Custos/Tempos batem 100%."""
+    from types import SimpleNamespace
+    from app.agente_ia.chat_orcamentista import (
+        ComponenteMPChat,
+        ItemOrcamentoChat,
+        ProcessoItemChat,
+        RespostaEstruturadaChatFF,
+        consolidar_calculo_ff,
+    )
+    from app.orcamentos import service as orc_service
+    from app.orcamentos.schemas import OrcamentoCreate
+    from app.pdf.tempos import montar_resumo_tempos_fabricacao
+
+    extracao = RespostaEstruturadaChatFF(
+        resposta_chat="Calculado com paridade total.",
+        gerar_ou_atualizar_orcamento=True,
+        cliente_nome="CAVANNA",
+        condicao_pagamento="28 DDL",
+        prazo_entrega="10 dias úteis",
+        reserva_tecnica_pct=5.0,
+        lucro_pct=35.0,
+        impostos_pct=32.0,
+        divergencias_tecnicas=[],
+        itens=[
+            # Item 1: COM corte laser
+            ItemOrcamentoChat(
+                codigo="731540069539",
+                descricao_limpa="PLACA GUIA",
+                dimensao_exibicao="140 X 53,5",
+                quantidade=2,
+                material_principal="INOX 304",
+                espessura_mm=4.0,
+                largura_blank_mm=140.0,
+                comprimento_blank_mm=53.5,
+                aproveitamento_e_perdas="Aproveitamento 82%",
+                componentes_mp=[
+                    ComponenteMPChat(
+                        especificacao="Chapa Inox 304 #4mm",
+                        formato_comercial="chapa",
+                        consumo_bruto="0,6 kg",
+                        preco_unitario_pesquisado="R$ 40,00/kg",
+                        fonte_preco="Fornecedor industrial",
+                        custo_lote_reais=24.0,
+                    )
+                ],
+                processos=[
+                    ProcessoItemChat(
+                        processo="CORTE LASER",
+                        tempo_unitario_min=8.0,
+                        preparacao_lote_min=6.0,
+                        execucao_unitaria_min=5.0,
+                        custo_hora_reais=350.0,
+                        justificativa="Corte laser chapa 4mm",
+                    ),
+                    ProcessoItemChat(
+                        processo="SOLDA TIG",
+                        tempo_unitario_min=10.0,
+                        preparacao_lote_min=4.0,
+                        execucao_unitaria_min=8.0,
+                        custo_hora_reais=180.0,
+                        justificativa="Solda TIG dos pinos",
+                    ),
+                ],
+                demais_custos_lote_reais=15.0,
+                demais_custos_detalhe="Argônio e vareta inox",
+            ),
+            # Item 2: SEM corte laser (Tubo cortado na serra — não pode ganhar 1 min fantasma de laser!)
+            ItemOrcamentoChat(
+                codigo="737640069369",
+                descricao_limpa="TUBO DE FIXAÇÃO",
+                dimensao_exibicao="Ø 38,1 X 1056",
+                quantidade=3,
+                material_principal="INOX 304",
+                espessura_mm=3.81,
+                largura_blank_mm=0.0,
+                comprimento_blank_mm=1056.0,
+                aproveitamento_e_perdas="Barra comercial 6m",
+                componentes_mp=[
+                    ComponenteMPChat(
+                        especificacao="Tubo Inox 304 Ø38,1x3,81",
+                        formato_comercial="tubo",
+                        consumo_bruto="3,5 m",
+                        preco_unitario_pesquisado="R$ 150,00/m",
+                        fonte_preco="Fornecedor tubos",
+                        custo_lote_reais=525.0,
+                    )
+                ],
+                processos=[
+                    ProcessoItemChat(
+                        processo="SERRA",
+                        tempo_unitario_min=6.0,
+                        preparacao_lote_min=6.0,
+                        execucao_unitaria_min=4.0,
+                        custo_hora_reais=120.0,
+                        justificativa="Corte em serra de fita",
+                    ),
+                    ProcessoItemChat(
+                        processo="POLIMENTO",
+                        tempo_unitario_min=10.0,
+                        preparacao_lote_min=6.0,
+                        execucao_unitaria_min=8.0,
+                        custo_hora_reais=120.0,
+                        justificativa="Acabamento sanitário",
+                    ),
+                ],
+                demais_custos_lote_reais=30.0,
+                demais_custos_detalhe="Lixas e abrasivos",
+            ),
+        ],
+    )
+
+    orc_payload, memoria = consolidar_calculo_ff(extracao)
+
+    # Mock de banco em memória para testar create_orcamento -> get_orcamento completos
+    store = {"orcamentos": [], "orcamento_itens": [], "custos_operacao": [{"operacao": "CORTE LASER", "custo_hora": 10.0}]}
+
+    class _FakeTable:
+        def __init__(self, name: str):
+            self.name = name
+            self._filters = []
+            self._single = False
+            self._insert_data = None
+
+        def select(self, *_a, **_kw):
+            return self
+
+        def eq(self, col, val):
+            self._filters.append((col, val))
+            return self
+
+        def like(self, *_a, **_kw):
+            return self
+
+        def order(self, *_a, **_kw):
+            return self
+
+        def limit(self, *_a, **_kw):
+            return self
+
+        def single(self):
+            self._single = True
+            return self
+
+        def insert(self, data):
+            self._insert_data = data
+            return self
+
+        def delete(self):
+            return self
+
+        def execute(self):
+            if self._insert_data is not None:
+                if isinstance(self._insert_data, list):
+                    store[self.name].extend(self._insert_data)
+                else:
+                    store[self.name].append(self._insert_data)
+                return SimpleNamespace(data=self._insert_data)
+            rows = list(store.get(self.name, []))
+            for col, val in self._filters:
+                rows = [r for r in rows if r.get(col) == val]
+            if self._single:
+                return SimpleNamespace(data=rows[0] if rows else None)
+            return SimpleNamespace(data=rows)
+
+    class _FakeDB:
+        def table(self, name: str):
+            return _FakeTable(name)
+
+    monkeypatch.setattr(orc_service, "get_supabase_service_client", lambda: _FakeDB())
+
+    criado = await orc_service.create_orcamento(OrcamentoCreate(**orc_payload), "user-123")
+    # Verifica persistência real de source_metadata no banco
+    assert len(store["orcamento_itens"]) == 2
+    assert all(row.get("source_metadata", {}).get("modo_calculo") == "chat_ff_caldeiraria" for row in store["orcamento_itens"])
+
+    lido = await orc_service.get_orcamento(criado.id, "user-123")
+
+    # 1. Paridade financeira absoluta entre Chat (memoria), create_orcamento e get_orcamento (PDFs/Detalhe)
+    assert criado.total_preco == pytest.approx(memoria["totais"]["preco_venda_total"], abs=0.02)
+    assert lido.total_preco == pytest.approx(memoria["totais"]["preco_venda_total"], abs=0.02)
+    assert lido.total_custo_mp == pytest.approx(memoria["totais"]["custo_mp"], abs=0.02)
+    assert lido.total_fabricacao == pytest.approx(memoria["totais"]["custo_processos"], abs=0.02)
+    assert lido.total_tributos == pytest.approx(memoria["totais"]["impostos"], abs=0.02)
+
+    for it_mem, it_lido in zip(memoria["itens"], lido.itens):
+        assert it_lido.custo_mp == pytest.approx(it_mem["custo_mp_lote"], abs=0.02)
+        assert it_lido.total_fabricacao == pytest.approx(it_mem["custo_processos_lote"], abs=0.02)
+        assert it_lido.preco_unitario_com_imp == pytest.approx(it_mem["valor_unitario"], abs=0.02)
+        assert it_lido.preco_total == pytest.approx(it_mem["valor_total"], abs=0.02)
+
+    # 2. Item de tubo SEM corte laser não pode ter 1 min fantasma de CORTE LASER!
+    assert lido.itens[0].tempo_corte_laser == pytest.approx(16.0)  # 6 + 5*2
+    assert lido.itens[1].tempo_corte_laser == pytest.approx(0.0)
+
+    # 3. Paridade absoluta de tempos na Página 2 (resumo_tempos vs memoria_calculo)
+    resumo_tempos = montar_resumo_tempos_fabricacao(lido)
+    tempo_memoria_total = sum(it["tempo_total_fabricacao_min"] for it in memoria["itens"])
+    assert resumo_tempos["tempo_geral_min"] == pytest.approx(tempo_memoria_total, abs=0.02)
+    assert "CORTE LASER" not in resumo_tempos["linhas"][1]["tempos"]
+    assert resumo_tempos["linhas"][0]["codigo"] == "731540069539"
+    assert resumo_tempos["linhas"][1]["codigo"] == "737640069369"
+
+    # 4. Relatório de custos HTML exibe Reserva Técnica e fecha a conta exatamente com o preço total
+    template_dir = os.path.join(os.path.dirname(__file__), "..", "app", "pdf", "templates")
+    env = Environment(loader=FileSystemLoader(template_dir))
+    html_rel = env.get_template("relatorio_custos.html").render(
+        orcamento=lido,
+        datetime=datetime,
+        configs_globais=None,
+        custos_op={"CORTE LASER": 10.0},
+        logo_default_b64="",
+        resumo_tempos=resumo_tempos,
+        fmt=fmt_br,
+        fmt_dim=fmt_dim,
+    )
+    assert "Reserva Téc." in html_rel
+    assert "32,00% s/ venda" in html_rel
+    assert fmt_br(lido.total_preco) in html_rel
+    assert fmt_br(memoria["totais"]["reserva_tecnica"]) in html_rel

@@ -253,13 +253,13 @@ export default function OrcamentoDetailPage() {
         </div>
 
         {/* Tab Selector */}
-        <div className="flex border-b border-white/5 gap-1 bg-white/[0.01] rounded-xl p-1 max-w-sm">
+        <div className="flex border border-slate-200 gap-1 bg-white rounded-xl p-1 max-w-sm shadow-2xs">
           <button
             onClick={() => setActiveTab("resumo")}
             className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
               activeTab === "resumo"
-                ? "bg-blue-600 text-white shadow-[0_0_15px_rgba(59,130,246,0.15)]"
-                : "text-slate-600 hover:text-slate-900 hover:bg-white/5"
+                ? "bg-slate-900 text-white shadow-2xs"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
             }`}
           >
             Resumo Comercial
@@ -268,8 +268,8 @@ export default function OrcamentoDetailPage() {
             onClick={() => setActiveTab("nesting")}
             className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
               activeTab === "nesting"
-                ? "bg-blue-600 text-white shadow-[0_0_15px_rgba(59,130,246,0.15)]"
-                : "text-slate-600 hover:text-slate-900 hover:bg-white/5"
+                ? "bg-slate-900 text-white shadow-2xs"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
             }`}
           >
             Arranjo de Chapas (Nesting)

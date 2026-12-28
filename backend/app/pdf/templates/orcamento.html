@@ -360,7 +360,11 @@
             <tr>
                 <td style="font-weight: bold;">Impostos:</td>
                 <td style="color: #334155;">
+                    {% if orcamento.ipi_rate and orcamento.ipi_rate > 0 %}
                     IMPOSTOS INCLUSOS (Venda IPI - {{ fmt(orcamento.ipi_rate * 100) }}%)
+                    {% else %}
+                    IMPOSTOS INCLUSOS
+                    {% endif %}
                 </td>
             </tr>
         </table>

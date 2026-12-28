@@ -66,6 +66,8 @@ def montar_resumo_tempos_fabricacao(orcamento: Any) -> Dict[str, Any]:
         descricao = str(_get(item, "descricao", "") or "")
         meta = _get(item, "source_metadata", None) or {}
         codigo = str(meta.get("codigo") or "").strip() if isinstance(meta, dict) else ""
+        if not codigo and " - " in descricao:
+            codigo = descricao.split(" - ", 1)[0].strip()
 
         tempos_item: Dict[str, Dict[str, float]] = {}
 

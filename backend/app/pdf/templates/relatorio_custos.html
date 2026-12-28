@@ -187,7 +187,13 @@
     <table class="header-table">
         <tr>
             <td style="width: 50%;">
-                <div style="font-size: 12pt; font-weight: bold;">FF CALDEIRARIA LTDA</div>
+                <div style="font-size: 12pt; font-weight: bold;">
+                    {%- if configs_globais and configs_globais.empresa_nome -%}
+                        {{ configs_globais.empresa_nome }}
+                    {%- else -%}
+                        FF CALDEIRARIA LTDA
+                    {%- endif -%}
+                </div>
             </td>
             <td style="width: 50%;">
                 <div class="doc-title">Relatório de Custos - N° {{ orcamento.numero }}</div>
@@ -202,19 +208,27 @@
 
     <div class="section-header">Detalhamento de Custos e Processos</div>
     
+    {% set ns_cfg = namespace(imp_over=None) %}
+    {% for it_chk in orcamento.itens %}
+        {% if it_chk.source_metadata and it_chk.source_metadata.get('impostos_pct_override') is not none %}
+            {% set ns_cfg.imp_over = it_chk.source_metadata.get('impostos_pct_override') %}
+        {% endif %}
+    {% endfor %}
+
     <table class="items-table">
         <thead>
             <tr>
                 <th style="width: 3%;">Item</th>
-                <th style="width: 25%;">Descrição & Processos</th>
-                <th class="text-center" style="width: 5%;">Qtd</th>
-                <th class="text-right" style="width: 10%;">Matéria-Prima<br>(MP)</th>
-                <th class="text-right" style="width: 10%;">Mão de Obra<br>(Fab.)</th>
-                <th class="text-right" style="width: 10%;">Custo Extra</th>
-                <th class="text-right" style="width: 9%;">Impostos<br>({{ fmt(orcamento.ipi_rate * 100) }}% IPI inc.)</th>
+                <th style="width: 24%;">Descrição & Processos</th>
+                <th class="text-center" style="width: 4%;">Qtd</th>
+                <th class="text-right" style="width: 9%;">Matéria-Prima<br>(MP)</th>
+                <th class="text-right" style="width: 9%;">Mão de Obra<br>(Fab.)</th>
+                <th class="text-right" style="width: 8%;">Custo Extra</th>
+                <th class="text-right" style="width: 8%;">Reserva Téc.</th>
+                <th class="text-right" style="width: 9%;">Impostos<br>({% if ns_cfg.imp_over is not none %}{{ fmt(ns_cfg.imp_over * 100) }}% s/ venda{% elif orcamento.ipi_rate and orcamento.ipi_rate > 0 %}{{ fmt(orcamento.ipi_rate * 100) }}% IPI inc.{% else %}Inclusos{% endif %})</th>
                 <th class="text-right" style="width: 9%;">Lucro Bruto<br>(Vlr. Venda - Custo)</th>
-                <th class="text-right" style="width: 9%;">Preço Unit.</th>
-                <th class="text-right" style="width: 10%;">Preço Total</th>
+                <th class="text-right" style="width: 8%;">Preço Unit.</th>
+                <th class="text-right" style="width: 9%;">Preço Total</th>
             </tr>
         </thead>
         <tbody>
@@ -222,6 +236,7 @@
             {% set total_mp = namespace(value=0) %}
             {% set total_fab = namespace(value=0) %}
             {% set total_extra = namespace(value=0) %}
+            {% set total_reserva = namespace(value=0) %}
             {% set total_imp = namespace(value=0) %}
             {% set total_lucro = namespace(value=0) %}
             {% set total_venda = namespace(value=0) %}
@@ -229,16 +244,30 @@
             {% for item in orcamento.itens %}
             {% set total_qtd.value = total_qtd.value + item.quantidade %}
             
+            {% set custo_extra_total = item.custo_extra * item.quantidade %}
+            {% set custo_direto_item = item.custo_mp + item.total_fabricacao + custo_extra_total %}
+            {% set valor_reserva = item.custo_basico - custo_direto_item %}
+            {% if valor_reserva < 0.005 %}{% set valor_reserva = 0.0 %}{% endif %}
             {% set valor_lucro = item.valor_venda_sem_imp - item.custo_basico %}
             {% set impostos = item.preco_total - item.valor_venda_sem_imp %}
-            {% set custo_extra_total = item.custo_extra * item.quantidade %}
             
             {% set total_mp.value = total_mp.value + item.custo_mp %}
             {% set total_fab.value = total_fab.value + item.total_fabricacao %}
             {% set total_extra.value = total_extra.value + custo_extra_total %}
+            {% set total_reserva.value = total_reserva.value + valor_reserva %}
             {% set total_imp.value = total_imp.value + impostos %}
             {% set total_lucro.value = total_lucro.value + valor_lucro %}
             {% set total_venda.value = total_venda.value + item.preco_total %}
+
+            {% set ns_ops = namespace(soma=0.0) %}
+            {% for op in item.operacoes %}
+                {% if op.tempo_min and op.tempo_min > 0 %}
+                    {% set lk = 'USINAGEM INTERNA' if op.nome|upper == 'USINAGEM' else op.nome|upper %}
+                    {% set ch_op = op.custo_hora if op.custo_hora is not none else custos_op.get(lk, 0) %}
+                    {% set ns_ops.soma = ns_ops.soma + ((op.tempo_min * item.quantidade / 60) * ch_op) %}
+                {% endif %}
+            {% endfor %}
+            {% set custo_pint_item = (item.valor_pintura * item.quantidade) if (item.valor_pintura and item.valor_pintura > 0) else ((item.peso_total * item.preco_pintura_kg) if (item.preco_pintura_kg and item.preco_pintura_kg > 0) else 0.0) %}
 
             <tr>
                 <td class="text-center">{{ loop.index }}</td>
@@ -259,8 +288,12 @@
                         {%- endfor -%}
                         {%- endif -%}
                         {%- if item.tempo_corte_laser and item.tempo_corte_laser > 0 %}
-                        {%- set ch_laser = item.source_metadata.get('custo_hora_laser') if (item.source_metadata and item.source_metadata.get('custo_hora_laser')) else custos_op.get('CORTE LASER', 0) %}
-                        {%- set custo_laser = (item.tempo_corte_laser / 60) * ch_laser %}
+                        {%- if item.source_metadata and item.source_metadata.get('custo_hora_laser') %}
+                            {%- set custo_laser = (item.tempo_corte_laser / 60) * item.source_metadata.get('custo_hora_laser') %}
+                        {%- else %}
+                            {%- set custo_laser_inf = item.total_fabricacao - ns_ops.soma - custo_pint_item %}
+                            {%- set custo_laser = custo_laser_inf if custo_laser_inf > 0.01 else ((item.tempo_corte_laser / 60) * custos_op.get('CORTE LASER', 0)) %}
+                        {%- endif %}
                         Laser: {{ fmt(item.tempo_corte_laser) }}min (R$ {{ fmt(custo_laser) }})<br>
                         {%- endif -%}
                         {%- for op in item.operacoes %}{%- if op.tempo_min and op.tempo_min > 0 %}
@@ -291,6 +324,7 @@
                 <td class="text-right">R$ {{ fmt(item.custo_mp) }}</td>
                 <td class="text-right">R$ {{ fmt(item.total_fabricacao) }}</td>
                 <td class="text-right">R$ {{ fmt(custo_extra_total) }}</td>
+                <td class="text-right">R$ {{ fmt(valor_reserva) }}</td>
                 <td class="text-right">R$ {{ fmt(impostos) }}</td>
                 <td class="text-right">R$ {{ fmt(valor_lucro) }}<br><span style="font-size:6pt; color:#64748b;">({{ fmt((item.margem_lucro or 0) * 100) }}%)</span></td>
                 <td class="text-right">R$ {{ fmt(item.preco_unitario_com_imp) }}</td>
@@ -304,6 +338,7 @@
                 <td class="text-right">R$ {{ fmt(total_mp.value) }}</td>
                 <td class="text-right">R$ {{ fmt(total_fab.value) }}</td>
                 <td class="text-right">R$ {{ fmt(total_extra.value) }}</td>
+                <td class="text-right">R$ {{ fmt(total_reserva.value) }}</td>
                 <td class="text-right">R$ {{ fmt(total_imp.value) }}</td>
                 <td class="text-right">R$ {{ fmt(total_lucro.value) }}</td>
                 <td class="text-right"></td>
@@ -318,7 +353,13 @@
     <table class="header-table">
         <tr>
             <td style="width: 50%;">
-                <div style="font-size: 12pt; font-weight: bold;">FF CALDEIRARIA LTDA</div>
+                <div style="font-size: 12pt; font-weight: bold;">
+                    {%- if configs_globais and configs_globais.empresa_nome -%}
+                        {{ configs_globais.empresa_nome }}
+                    {%- else -%}
+                        FF CALDEIRARIA LTDA
+                    {%- endif -%}
+                </div>
             </td>
             <td style="width: 50%;">
                 <div class="doc-title">Tempos de Fabricação - N° {{ orcamento.numero }}</div>

@@ -863,7 +863,7 @@ def consolidar_calculo_ff(
             "largura": larg_b,
             "comprimento": comp_b,
             "perimetro": 0.0,
-            "num_entradas": 1,
+            "num_entradas": 1 if tempo_corte_unit_laser > 0.0 else 0,
             "quantidade": qtd,
             "chapa_l": 1200.0,
             "chapa_c": 3000.0,
