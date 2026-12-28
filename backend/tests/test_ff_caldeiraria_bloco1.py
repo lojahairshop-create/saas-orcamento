@@ -539,6 +539,35 @@ def test_configurar_provedor_local_seguranca_e_extracao_ia(monkeypatch, tmp_path
         assert it["operacoes"][0]["nome"] == "SOLDA TIG"
         assert it["operacoes"][0]["tempo_min"] == pytest.approx(8.0)
 
+        r_swap = client.post(
+            "/agente-ia/configurar-provedor-local",
+            json={"modelo": "gpt-5.4"},
+        )
+        assert r_swap.status_code == 200
+        assert r_swap.json()["modelo"] == "gpt-5.4"
+        assert r_swap.json()["chave_mascarada"] == "protegida"
+        assert "abcd" not in r_swap.text
+
+        from app.agente_ia.chat_orcamentista import _montar_payload_responses_chat
+        p5 = _montar_payload_responses_chat(
+            modelo="gpt-5.4",
+            instrucoes_sistema="sys",
+            conteudo_usuario=[{"type": "input_text", "text": "oi"}],
+            web_tool_type="web_search",
+        )
+        assert p5["reasoning"] == {"effort": "medium"}
+        assert p5["max_output_tokens"] == 16000
+        assert p5["tools"][0]["type"] == "web_search"
+
+        p4 = _montar_payload_responses_chat(
+            modelo="gpt-4.1",
+            instrucoes_sistema="sys",
+            conteudo_usuario=[{"type": "input_text", "text": "oi"}],
+            web_tool_type="web_search_preview",
+        )
+        assert "reasoning" not in p4
+        assert p4["max_output_tokens"] == 12000
+
         r_del = client.delete("/agente-ia/configurar-provedor-local")
         assert r_del.status_code == 200
         assert r_del.json()["openai_configurada"] is False

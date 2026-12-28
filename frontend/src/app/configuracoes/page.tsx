@@ -368,7 +368,7 @@ function ConfiguracoesContent() {
 
   const handleAplicarPresetFF = async () => {
     const ok = window.confirm(
-      "Aplicar tabela referência FF Caldeiraria?\n\n" +
+      "Aplicar tabela de referência industrial de custos/hora?\n\n" +
         "• Corte Laser: R$ 350,00/h\n" +
         "• Serra: R$ 120,00/h\n" +
         "• Dobra: R$ 100,00/h\n" +
@@ -386,9 +386,9 @@ function ConfiguracoesContent() {
     try {
       const list = await api.aplicarPresetFFCaldeiraria();
       setCustosOperacao(list || []);
-      setCustosSuccess("Tabela de referência FF Caldeiraria aplicada com sucesso.");
+      setCustosSuccess("Tabela de referência industrial aplicada com sucesso.");
     } catch (err: any) {
-      setCustosError(err?.message || "Erro ao aplicar tabela FF Caldeiraria.");
+      setCustosError(err?.message || "Erro ao aplicar tabela de referência industrial.");
     } finally {
       setCustosBusy(false);
     }
@@ -485,7 +485,7 @@ function ConfiguracoesContent() {
         <div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">Configurações do Sistema</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Gerencie IA & Prompt FF, taxas fiscais, tabelas de matéria-prima, calibrações de dobra e custos/hora
+            Gerencie IA & Prompt Comercial, taxas fiscais, tabelas de matéria-prima, calibrações de dobra e custos/hora
           </p>
         </div>
 
@@ -499,7 +499,7 @@ function ConfiguracoesContent() {
                 : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
             }`}
           >
-            <Sparkles className="h-4 w-4" /> IA & Prompt FF
+            <Sparkles className="h-4 w-4" /> IA & Prompt
           </button>
           <button
             onClick={() => setActiveTab("impostos")}
@@ -1178,7 +1178,7 @@ function ConfiguracoesContent() {
                     loading={custosBusy}
                     className="text-xs"
                   >
-                    Aplicar Tabela Referência FF Caldeiraria
+                    Aplicar Tabela Referência Industrial
                   </Button>
                 </div>
               }

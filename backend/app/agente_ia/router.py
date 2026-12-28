@@ -13,6 +13,7 @@ from app.configuracoes.dobras_store import ParametrosDobraStore
 from pydantic import BaseModel, Field
 from .provedor import extrair
 from .provedor_local_cfg import (
+    CATALOGO_MODELOS_OPENAI,
     MODELO_PADRAO,
     ambiente_local_homologacao,
     mascarar_chave,
@@ -175,7 +176,7 @@ async def chat_orcamentista_ff(
             raise HTTPException(503, 'Agente IA desabilitado.')
         chave, modelo, _ = obter_credencial_openai()
         if not chave or not modelo:
-            raise HTTPException(503, 'Provedor de IA não configurado. Acesse Configurações → IA & Prompt FF para configurar a credencial.')
+            raise HTTPException(503, 'Provedor de IA não configurado. Acesse Configurações → IA & Prompt para configurar a credencial.')
         if len(mensagem) > 30000:
             raise HTTPException(400, 'Mensagem muito longa (máximo 30.000 caracteres).')
 
@@ -228,7 +229,7 @@ async def chat_orcamentista_ff(
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code
             if code in (401, 403):
-                raise HTTPException(422, 'Credencial do provedor de IA inválida ou sem permissão. Verifique em Configurações → IA & Prompt FF.') from None
+                raise HTTPException(422, 'Credencial do provedor de IA inválida ou sem permissão. Verifique em Configurações → IA & Prompt.') from None
             if code == 429:
                 raise HTTPException(429, 'Limite ou créditos da conta OpenAI excedidos (HTTP 429). Confira o saldo na OpenAI.') from None
             raise HTTPException(502, f'Erro na comunicação com a OpenAI (HTTP {code}). Tente novamente.') from None
@@ -309,6 +310,7 @@ def status_agente(user: dict = Depends(get_current_user)):
         'chave_mascarada': mascarar_chave(chave) if chave else None,
         'origem_credencial': origem,
         'permite_configurar_local': ambiente_local_homologacao(),
+        'modelos_disponiveis': CATALOGO_MODELOS_OPENAI,
         'ocr_disponivel': bool(binario and idioma),
         'idioma_ocr': idioma,
     }
@@ -385,7 +387,7 @@ async def extrair_orcamento_ia_endpoint(
         except Exception as exc:
             import httpx
             if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403):
-                raise HTTPException(422, 'Credencial do provedor de IA inválida ou sem permissão. Verifique em Configurações → IA & Prompt FF.') from None
+                raise HTTPException(422, 'Credencial do provedor de IA inválida ou sem permissão. Verifique em Configurações → IA & Prompt.') from None
             if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
                 raise HTTPException(429, 'Limite/créditos da conta OpenAI excedidos (HTTP 429). Confira o saldo na OpenAI.') from None
             raise HTTPException(502, 'Falha na leitura visual da OpenAI. Verifique sua conexão ou chave.') from None

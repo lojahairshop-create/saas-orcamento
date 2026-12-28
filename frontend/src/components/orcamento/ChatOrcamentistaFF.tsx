@@ -127,7 +127,7 @@ export default function ChatOrcamentistaFF() {
   const [openaiConfigurada, setOpenaiConfigurada] = useState<boolean | null>(null);
   const [modeloAtivo, setModeloAtivo] = useState("gpt-4o");
 
-  // Prompt Mestre FF Caldeiraria (editável rapidamente ou em Configurações → IA & Prompt FF)
+  // Prompt Mestre Comercial (editável rapidamente ou em Configurações → IA & Prompt)
   const [promptMestre, setPromptMestre] = useState("");
   const [promptPadrao, setPromptPadrao] = useState("");
   const [promptPersonalizado, setPromptPersonalizado] = useState(false);
@@ -298,8 +298,8 @@ export default function ChatOrcamentistaFF() {
       setPromptPersonalizado(Boolean(data.personalizado));
       setAvisoPrompt(
         textoSalvar.trim()
-          ? "Prompt FF salvo para todos os próximos orçamentos."
-          : "Prompt padrão FF Caldeiraria restaurado."
+          ? "Prompt comercial salvo para todos os próximos orçamentos."
+          : "Prompt comercial padrão restaurado."
       );
     } catch (e) {
       setAvisoPrompt(e instanceof Error ? e.message : "Falha ao salvar prompt.");
@@ -321,7 +321,7 @@ export default function ChatOrcamentistaFF() {
         body: JSON.stringify({
           escopo: "pontual",
           campo: padraoCategoria,
-          codigo: (padraoTitulo.trim() || "PADRAO_FF").slice(0, 120),
+          codigo: (padraoTitulo.trim() || "PADRAO_INDUSTRIAL").slice(0, 120),
           revisao: null,
           material: null,
           espessura_mm: null,
@@ -461,7 +461,7 @@ export default function ChatOrcamentistaFF() {
       const msgBot: MensagemChat = {
         id: crypto.randomUUID(),
         role: "assistant",
-        texto: data.resposta_chat || "Orçamento calculado conforme critérios da FF Caldeiraria.",
+        texto: data.resposta_chat || "Orçamento calculado conforme critérios comerciais configurados.",
         usouWeb: Boolean(data.usou_pesquisa_web),
         orcamento: (data.orcamento as OrcamentoResumo) || null,
         memoria: (data.memoria_calculo as MemoriaCalculo) || null,
@@ -499,7 +499,7 @@ export default function ChatOrcamentistaFF() {
         arrastando ? "border-teal-600 ring-2 ring-teal-500/25" : "border-slate-200"
       }`}
     >
-      {/* Barra Superior de Operação — Cliente + Status Seguro + Ferramentas FF */}
+      {/* Barra Superior de Operação — Cliente + Status Seguro + Ferramentas */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-slate-50/90 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Seleção rápida de Cliente */}
@@ -573,7 +573,7 @@ export default function ChatOrcamentistaFF() {
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            Prompt FF{promptPersonalizado ? " • Editado" : ""}
+            Prompt Comercial{promptPersonalizado ? " • Editado" : ""}
           </button>
 
           <Link
@@ -713,13 +713,13 @@ export default function ChatOrcamentistaFF() {
         </form>
       )}
 
-      {/* Painel recolhível do Prompt Mestre FF Caldeiraria */}
+      {/* Painel recolhível do Prompt Mestre Comercial */}
       {abrirPrompt && (
         <div className="border-b border-slate-200 bg-slate-50 px-4 py-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <strong className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                Prompt Mestre · FF Caldeiraria
+                Prompt Mestre Comercial
               </strong>
               <p className="text-xs text-slate-500">
                 Aplicado automaticamente em todo cálculo (junto com a política de calibração de tempos setup + execução unitária).
@@ -733,7 +733,7 @@ export default function ChatOrcamentistaFF() {
                   onClick={() => salvarPrompt("")}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
                 >
-                  Restaurar Padrão FF
+                  Restaurar Padrão
                 </button>
               )}
               <button
@@ -764,7 +764,7 @@ export default function ChatOrcamentistaFF() {
               <div className="flex items-center gap-2">
                 <span className="inline-flex h-2 w-2 rounded-full bg-teal-600" />
                 <span className="text-[11px] font-bold uppercase tracking-wider text-teal-700">
-                  Orçamentista Industrial Autônomo · FF Caldeiraria
+                  Orçamentista Industrial Autônomo
                 </span>
               </div>
               <h2 className="text-base font-bold text-slate-900">
@@ -777,7 +777,7 @@ export default function ChatOrcamentistaFF() {
                   Ctrl+V
                 </kbd>{" "}
                 com um print. O motor consulta preços comerciais na web, calcula matéria-prima, processos com separação
-                de preparação fixa + execução unitária, aplica a fórmula oficial da FF Caldeiraria e já salva o orçamento pronto para PDF e aprovação.
+                de preparação fixa + execução unitária, aplica sua fórmula comercial configurada e já salva o orçamento pronto para PDF e aprovação.
               </p>
             </div>
             <div className="grid sm:grid-cols-3 gap-2.5 pt-1 text-xs">
@@ -787,7 +787,7 @@ export default function ChatOrcamentistaFF() {
               </div>
               <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
                 <span className="font-semibold text-slate-800 block">2. Cálculo padronizado</span>
-                <span className="text-slate-500 text-[11px]">Prompt FF + calibração de tempos + regras salvas</span>
+                <span className="text-slate-500 text-[11px]">Prompt comercial + calibração de tempos + regras salvas</span>
               </div>
               <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
                 <span className="font-semibold text-slate-800 block">3. Saída imediata</span>
@@ -857,7 +857,7 @@ export default function ChatOrcamentistaFF() {
                         <button
                           type="button"
                           onClick={() => {
-                            setPadraoTitulo(`Padrão ${m.orcamento?.numero || "FF"}`);
+                            setPadraoTitulo(`Padrão ${m.orcamento?.numero || "Industrial"}`);
                             setPadraoCategoria("tempo");
                             setAbrirPadrao(true);
                             setAbrirPrompt(false);
@@ -1185,7 +1185,7 @@ export default function ChatOrcamentistaFF() {
           </span>
           <span className="inline-flex items-center gap-1 text-slate-500">
             <Globe className="h-3 w-3 text-teal-600" />
-            Fórmula FF ativa · Credencial protegida no backend
+            Fórmula comercial ativa · Credencial protegida no backend
           </span>
         </div>
       </div>

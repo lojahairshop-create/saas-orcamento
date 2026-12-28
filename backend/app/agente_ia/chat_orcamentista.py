@@ -534,6 +534,38 @@ def _extrair_texto_output_responses(data: dict) -> str:
     return textos[-1]
 
 
+def _eh_modelo_raciocinio(modelo: str) -> bool:
+    m = (modelo or "").strip().lower()
+    return m.startswith(("gpt-5", "o3", "o4"))
+
+
+def _montar_payload_responses_chat(
+    *,
+    modelo: str,
+    instrucoes_sistema: str,
+    conteudo_usuario: List[Dict[str, Any]],
+    text_fmt: Optional[Dict[str, Any]] = None,
+    web_tool_type: Optional[str] = None,
+) -> Dict[str, Any]:
+    raciocinio = _eh_modelo_raciocinio(modelo)
+    payload: Dict[str, Any] = {
+        "model": modelo,
+        "store": False,
+        "instructions": instrucoes_sistema,
+        "input": [{"role": "user", "content": conteudo_usuario}],
+        "max_output_tokens": 16000 if raciocinio else 12000,
+    }
+    if raciocinio:
+        payload["reasoning"] = {"effort": "medium"}
+    if web_tool_type:
+        payload["tools"] = [
+            {"type": web_tool_type, "user_location": {"type": "approximate", "country": "BR"}}
+        ]
+    if text_fmt:
+        payload["text"] = text_fmt
+    return payload
+
+
 async def executar_chat_openai(
     *,
     modelo: str,
@@ -541,84 +573,100 @@ async def executar_chat_openai(
     instrucoes_sistema: str,
     conteudo_usuario: List[Dict[str, Any]],
 ) -> Tuple[RespostaEstruturadaChatFF, bool]:
-    """Executa /v1/responses com Web Search + Vision + Structured Output (com fallback resiliente)."""
+    """Executa /v1/responses com Web Search + Vision + Structured Output (compatível com GPT-5, GPT-4.1 e GPT-4o)."""
     schema = _schema_openai_estrito()
     text_fmt = {
         "format": {
             "type": "json_schema",
-            "name": "orcamento_ff_caldeiraria",
+            "name": "orcamento_industrial_estruturado",
             "strict": True,
             "schema": schema,
         }
     }
-    web_tool = [{"type": "web_search_preview", "user_location": {"type": "approximate", "country": "BR"}}]
+    raciocinio = _eh_modelo_raciocinio(modelo)
+    web_primary = "web_search" if raciocinio else "web_search_preview"
+    web_fallback = "web_search_preview" if web_primary == "web_search" else "web_search"
     headers = {"Authorization": f"Bearer {chave}"}
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(240.0, connect=15.0)) as client:
         # Tentativa 1: Chamada única combinando Web Search + Vision (PDFs/Imagens) + JSON Schema
-        payload_unico = {
-            "model": modelo,
-            "store": False,
-            "instructions": instrucoes_sistema,
-            "tools": web_tool,
-            "input": [{"role": "user", "content": conteudo_usuario}],
-            "max_output_tokens": 12000,
-            "text": text_fmt,
-        }
+        payload_unico = _montar_payload_responses_chat(
+            modelo=modelo,
+            instrucoes_sistema=instrucoes_sistema,
+            conteudo_usuario=conteudo_usuario,
+            text_fmt=text_fmt,
+            web_tool_type=web_primary,
+        )
         resp = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload_unico)
         if resp.status_code == 200:
             raw_txt = _extrair_texto_output_responses(resp.json())
             return RespostaEstruturadaChatFF.model_validate_json(raw_txt), True
 
-        # Se falhou por incompatibilidade de parâmetros (HTTP 400) entre web_search_preview e json_schema/input_file:
+        # Se falhou com HTTP 400 (ex: diferença entre web_search e web_search_preview ou combinação com json_schema)
         if resp.status_code == 400:
+            # Tentativa 1B: Troca o tipo da ferramenta de busca web (web_search <-> web_search_preview)
+            payload_alt_web = _montar_payload_responses_chat(
+                modelo=modelo,
+                instrucoes_sistema=instrucoes_sistema,
+                conteudo_usuario=conteudo_usuario,
+                text_fmt=text_fmt,
+                web_tool_type=web_fallback,
+            )
+            resp_alt = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload_alt_web)
+            if resp_alt.status_code == 200:
+                raw_txt = _extrair_texto_output_responses(resp_alt.json())
+                return RespostaEstruturadaChatFF.model_validate_json(raw_txt), True
+
             # Tentativa 2 (2 etapas): Etapa A faz leitura visual + pesquisa web livre; Etapa B estrutura em JSON estrito
-            payload_analise = {
-                "model": modelo,
-                "store": False,
-                "instructions": instrucoes_sistema + "\nElabore toda a análise técnica, pesquisa de preços na web e cálculos detalhados.",
-                "tools": web_tool,
-                "input": [{"role": "user", "content": conteudo_usuario}],
-                "max_output_tokens": 10000,
-            }
+            payload_analise = _montar_payload_responses_chat(
+                modelo=modelo,
+                instrucoes_sistema=instrucoes_sistema
+                + "\nElabore toda a análise técnica, pesquisa de preços na web e cálculos detalhados.",
+                conteudo_usuario=conteudo_usuario,
+                text_fmt=None,
+                web_tool_type=web_primary,
+            )
             resp_a = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload_analise)
+            if resp_a.status_code == 400:
+                payload_analise_alt = _montar_payload_responses_chat(
+                    modelo=modelo,
+                    instrucoes_sistema=instrucoes_sistema
+                    + "\nElabore toda a análise técnica, pesquisa de preços na web e cálculos detalhados.",
+                    conteudo_usuario=conteudo_usuario,
+                    text_fmt=None,
+                    web_tool_type=web_fallback,
+                )
+                resp_a = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload_analise_alt)
             usou_web = resp_a.status_code == 200
 
             if resp_a.status_code == 200:
                 analise_livre = _extrair_texto_output_responses(resp_a.json())
-                payload_json = {
-                    "model": modelo,
-                    "store": False,
-                    "instructions": instrucoes_sistema,
-                    "input": [
+                payload_json = _montar_payload_responses_chat(
+                    modelo=modelo,
+                    instrucoes_sistema=instrucoes_sistema,
+                    conteudo_usuario=[
                         {
-                            "role": "user",
-                            "content": [
-                                {
-                                    "type": "input_text",
-                                    "text": "Converta fielmente a análise e memória de cálculo abaixo para o schema JSON solicitado, preservando todos os itens, códigos, descrições limpas, componentes de matéria-prima, fontes pesquisadas, processos e tempos:\n\n"
-                                    + analise_livre,
-                                }
-                            ],
+                            "type": "input_text",
+                            "text": "Converta fielmente a análise e memória de cálculo abaixo para o schema JSON solicitado, preservando todos os itens, códigos, descrições limpas, componentes de matéria-prima, fontes pesquisadas, processos e tempos:\n\n"
+                            + analise_livre,
                         }
                     ],
-                    "max_output_tokens": 12000,
-                    "text": text_fmt,
-                }
+                    text_fmt=text_fmt,
+                    web_tool_type=None,
+                )
                 resp_b = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload_json)
                 resp_b.raise_for_status()
                 raw_txt = _extrair_texto_output_responses(resp_b.json())
                 return RespostaEstruturadaChatFF.model_validate_json(raw_txt), usou_web
 
-            # Tentativa 3: Caso o modelo/conta não aceite web_search_preview junto com PDFs, roda Vision + JSON direto
-            payload_sem_web = {
-                "model": modelo,
-                "store": False,
-                "instructions": instrucoes_sistema,
-                "input": [{"role": "user", "content": conteudo_usuario}],
-                "max_output_tokens": 12000,
-                "text": text_fmt,
-            }
+            # Tentativa 3: Caso o modelo/conta não aceite busca web junto com PDFs, roda Vision + JSON direto
+            payload_sem_web = _montar_payload_responses_chat(
+                modelo=modelo,
+                instrucoes_sistema=instrucoes_sistema,
+                conteudo_usuario=conteudo_usuario,
+                text_fmt=text_fmt,
+                web_tool_type=None,
+            )
             resp_c = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload_sem_web)
             resp_c.raise_for_status()
             raw_txt = _extrair_texto_output_responses(resp_c.json())

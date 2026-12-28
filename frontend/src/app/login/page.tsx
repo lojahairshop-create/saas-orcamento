@@ -63,7 +63,7 @@ function LoginContent() {
           <div className="space-y-3 pt-2">
             <div className="flex items-start gap-3 text-xs text-slate-300">
               <Sparkles className="h-4 w-4 text-teal-400 shrink-0 mt-0.5" />
-              <span>Orçamentista IA unificado com Prompt FF Caldeiraria e calibração progressiva</span>
+              <span>Orçamentista IA unificado com prompt comercial editável e calibração progressiva</span>
             </div>
             <div className="flex items-start gap-3 text-xs text-slate-300">
               <Layers className="h-4 w-4 text-teal-400 shrink-0 mt-0.5" />
