@@ -28,8 +28,13 @@ class RegisterRequest(BaseModel):
 
 class TokenResponse(BaseModel):
     access_token: str
+    refresh_token: Optional[str] = None
     token_type: str = "bearer"
     user: dict
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
 
 
 class MessageResponse(BaseModel):
@@ -59,6 +64,7 @@ async def login(payload: LoginRequest):
 
         return TokenResponse(
             access_token=session.access_token,
+            refresh_token=getattr(session, "refresh_token", None),
             user={
                 "id": user.id,
                 "email": user.email,
@@ -108,6 +114,42 @@ async def register(payload: RegisterRequest):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Erro ao registrar: {str(exc)}",
+        )
+
+
+@router.post("/refresh", response_model=TokenResponse)
+async def refresh_token_endpoint(payload: RefreshRequest):
+    """Renova o access_token usando o refresh_token da sessão Supabase."""
+    if not payload.refresh_token or not payload.refresh_token.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token ausente",
+        )
+    try:
+        supabase = get_supabase_client()
+        response = supabase.auth.refresh_session(payload.refresh_token.strip())
+        session = response.session
+        user = response.user
+        if session is None or user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Sessão expirada. Faça login novamente.",
+            )
+        return TokenResponse(
+            access_token=session.access_token,
+            refresh_token=getattr(session, "refresh_token", None) or payload.refresh_token.strip(),
+            user={
+                "id": user.id,
+                "email": user.email,
+                "nome": (user.user_metadata or {}).get("nome", ""),
+            },
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sessão expirada. Faça login novamente.",
         )
 
 

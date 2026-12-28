@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { api } from "@/lib/api";
 import {
   Paperclip,
   Send,
@@ -10,12 +11,15 @@ import {
   Image as ImageIcon,
   Settings2,
   RotateCcw,
-  KeyRound,
   Globe,
   CheckCircle2,
   AlertTriangle,
   X,
   ExternalLink,
+  BookMarked,
+  ShieldCheck,
+  Building2,
+  SlidersHorizontal,
 } from "lucide-react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -119,17 +123,11 @@ const brl = (v: number) =>
   (Number.isFinite(v) ? v : 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 export default function ChatOrcamentistaFF() {
-  // Status da chave OpenAI
+  // Status seguro do provedor (sem jamais expor qualquer caractere da chave na UI)
   const [openaiConfigurada, setOpenaiConfigurada] = useState<boolean | null>(null);
-  const [permiteConfigLocal, setPermiteConfigLocal] = useState(false);
-  const [chaveMascarada, setChaveMascarada] = useState<string | null>(null);
   const [modeloAtivo, setModeloAtivo] = useState("gpt-4o");
-  const [chaveInput, setChaveInput] = useState("");
-  const [modeloInput, setModeloInput] = useState("gpt-4o");
-  const [salvandoChave, setSalvandoChave] = useState(false);
-  const [abrirConfigIA, setAbrirConfigIA] = useState(false);
 
-  // Prompt Mestre FF Caldeiraria (editável pelo usuário)
+  // Prompt Mestre FF Caldeiraria (editável rapidamente ou em Configurações → IA & Prompt FF)
   const [promptMestre, setPromptMestre] = useState("");
   const [promptPadrao, setPromptPadrao] = useState("");
   const [promptPersonalizado, setPromptPersonalizado] = useState(false);
@@ -137,55 +135,109 @@ export default function ChatOrcamentistaFF() {
   const [salvandoPrompt, setSalvandoPrompt] = useState(false);
   const [avisoPrompt, setAvisoPrompt] = useState<string | null>(null);
 
+  // Padronização progressiva / calibração rápida de chão de fábrica
+  const [abrirPadrao, setAbrirPadrao] = useState(false);
+  const [padraoTitulo, setPadraoTitulo] = useState("");
+  const [padraoCategoria, setPadraoCategoria] = useState("tempo");
+  const [padraoInstrucao, setPadraoInstrucao] = useState("");
+  const [salvandoPadrao, setSalvandoPadrao] = useState(false);
+  const [avisoPadrao, setAvisoPadrao] = useState<{ ok: boolean; texto: string } | null>(null);
+  const [regrasAtivasQtd, setRegrasAtivasQtd] = useState<number>(0);
+
+  // Sugestões de clientes recentes para seleção ágil
+  const [clientesRecentes, setClientesRecentes] = useState<string[]>([]);
+
   // Estado da conversa e orçamento ativo da sessão
   const [mensagens, setMensagens] = useState<MensagemChat[]>([]);
   const [estadoOrcamento, setEstadoOrcamento] = useState<unknown>(null);
   const [orcamentoAtivo, setOrcamentoAtivo] = useState<OrcamentoResumo | null>(null);
   const [clienteNome, setClienteNome] = useState("");
 
+  // Sessão / renovação inline caso o token tenha expirado sem refresh_token
+  const [sessaoExpirada, setSessaoExpirada] = useState(false);
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginSenha, setLoginSenha] = useState("");
+  const [renovandoSessao, setRenovandoSessao] = useState(false);
+  const [erroLoginInline, setErroLoginInline] = useState<string | null>(null);
+
   // Composer
   const [texto, setTexto] = useState("");
   const [anexos, setAnexos] = useState<AnexoPreview[]>([]);
   const [enviando, setEnviando] = useState(false);
   const [arrastando, setArrastando] = useState(false);
+  const [abrindoPdf, setAbrindoPdf] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const fimChatRef = useRef<HTMLDivElement | null>(null);
   const printSeqRef = useRef(1);
 
+  async function carregarContextoInicial() {
+    const stRes = await api.fetchAuth(`${API_BASE}/agente-ia/status`);
+    if (stRes.status === 401) {
+      setSessaoExpirada(true);
+      return;
+    }
+    setSessaoExpirada(false);
+    if (stRes.ok) {
+      const st = await stRes.json();
+      setOpenaiConfigurada(Boolean(st.openai_configurada));
+      if (st.modelo) setModeloAtivo(st.modelo);
+    }
+
+    const [pmRes, memRes, orcsRes] = await Promise.all([
+      api.fetchAuth(`${API_BASE}/agente-ia/prompt-mestre`).catch(() => null),
+      api.fetchAuth(`${API_BASE}/agente-ia/memoria?offset=0`).catch(() => null),
+      api.getOrcamentos(undefined, 1, 30).catch(() => null),
+    ]);
+
+    if (pmRes?.ok) {
+      const pm = await pmRes.json();
+      setPromptMestre(pm.prompt || "");
+      setPromptPadrao(pm.padrao || "");
+      setPromptPersonalizado(Boolean(pm.personalizado));
+    }
+
+    if (memRes?.ok) {
+      const mem = await memRes.json();
+      if (Array.isArray(mem)) {
+        setRegrasAtivasQtd(mem.filter((r: any) => r?.ativo).length);
+      }
+    }
+
+    if (orcsRes?.items?.length) {
+      const unicos = Array.from(
+        new Set(
+          orcsRes.items
+            .map((o: any) => String(o?.cliente_nome || "").trim())
+            .filter((n: string) => n && n !== "Cliente Geral" && n !== "Cliente Industrial")
+        )
+      ).slice(0, 20);
+      setClientesRecentes(unicos);
+    }
+  }
+
   useEffect(() => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
-    const headers = { Authorization: "Bearer " + token };
-
-    fetch(`${API_BASE}/agente-ia/status`, { headers })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((st) => {
-        if (!st) return;
-        const ok = Boolean(st.openai_configurada);
-        setOpenaiConfigurada(ok);
-        setPermiteConfigLocal(Boolean(st.permite_configurar_local));
-        setChaveMascarada(st.chave_mascarada || null);
-        if (st.modelo) {
-          setModeloAtivo(st.modelo);
-          setModeloInput(st.modelo);
-        }
-        if (!ok && st.permite_configurar_local) {
-          setAbrirConfigIA(true);
-        }
-      })
-      .catch(() => {});
-
-    fetch(`${API_BASE}/agente-ia/prompt-mestre`, { headers })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((pm) => {
-        if (!pm) return;
-        setPromptMestre(pm.prompt || "");
-        setPromptPadrao(pm.padrao || "");
-        setPromptPersonalizado(Boolean(pm.personalizado));
-      })
-      .catch(() => {});
+    const savedEmail = localStorage.getItem("user_email") || "teste@metalcut.example.com";
+    setLoginEmail(savedEmail);
+    carregarContextoInicial().catch(() => {});
   }, []);
+
+  async function renovarSessaoInline(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    if (!loginEmail.trim() || !loginSenha || renovandoSessao) return;
+    setRenovandoSessao(true);
+    setErroLoginInline(null);
+    try {
+      await api.login(loginEmail.trim(), loginSenha);
+      setLoginSenha("");
+      setSessaoExpirada(false);
+      await carregarContextoInicial();
+    } catch (err) {
+      setErroLoginInline(err instanceof Error ? err.message : "E-mail ou senha inválidos.");
+    } finally {
+      setRenovandoSessao(false);
+    }
+  }
 
   useEffect(() => {
     fimChatRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -226,58 +278,80 @@ export default function ChatOrcamentistaFF() {
     }
   }
 
-  async function salvarChave() {
-    if (!chaveInput.trim() || salvandoChave) return;
-    setSalvandoChave(true);
-    try {
-      const token = localStorage.getItem("token");
-      if (!token) throw new Error("Sessão expirada.");
-      const res = await fetch(`${API_BASE}/agente-ia/configurar-provedor-local`, {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer " + token,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ api_key: chaveInput.trim(), modelo: modeloInput }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Chave inválida.");
-      setOpenaiConfigurada(true);
-      setChaveMascarada(data.chave_mascarada || "configurada");
-      setModeloAtivo(data.modelo || modeloInput);
-      setChaveInput("");
-      setAbrirConfigIA(false);
-    } catch (e) {
-      alert(e instanceof Error ? e.message : "Erro ao salvar chave OpenAI.");
-    } finally {
-      setSalvandoChave(false);
-    }
-  }
-
   async function salvarPrompt(textoSalvar: string) {
     if (salvandoPrompt) return;
     setSalvandoPrompt(true);
     setAvisoPrompt(null);
     try {
-      const token = localStorage.getItem("token");
-      if (!token) throw new Error("Sessão expirada.");
-      const res = await fetch(`${API_BASE}/agente-ia/prompt-mestre`, {
+      const res = await api.fetchAuth(`${API_BASE}/agente-ia/prompt-mestre`, {
         method: "PUT",
-        headers: {
-          Authorization: "Bearer " + token,
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: textoSalvar }),
       });
+      if (res.status === 401) {
+        setSessaoExpirada(true);
+        throw new Error("Sessão expirada. Confirme sua senha acima.");
+      }
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Erro ao salvar prompt.");
       setPromptMestre(data.prompt);
       setPromptPersonalizado(Boolean(data.personalizado));
-      setAvisoPrompt(textoSalvar.trim() ? "Prompt salvo para todos os próximos cálculos." : "Prompt original FF Caldeiraria restaurado.");
+      setAvisoPrompt(
+        textoSalvar.trim()
+          ? "Prompt FF salvo para todos os próximos orçamentos."
+          : "Prompt padrão FF Caldeiraria restaurado."
+      );
     } catch (e) {
       setAvisoPrompt(e instanceof Error ? e.message : "Falha ao salvar prompt.");
     } finally {
       setSalvandoPrompt(false);
+    }
+  }
+
+  async function salvarPadraoMemoria(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    const instrucaoLimpa = padraoInstrucao.trim();
+    if (!instrucaoLimpa || salvandoPadrao) return;
+    setSalvandoPadrao(true);
+    setAvisoPadrao(null);
+    try {
+      const res = await api.fetchAuth(`${API_BASE}/agente-ia/memoria`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          escopo: "pontual",
+          campo: padraoCategoria,
+          codigo: (padraoTitulo.trim() || "PADRAO_FF").slice(0, 120),
+          revisao: null,
+          material: null,
+          espessura_mm: null,
+          anterior: "instrucao_operador",
+          corrigido: instrucaoLimpa.slice(0, 500),
+          motivo: "Padrão / calibração registrada diretamente no Chat Orçamentista.",
+        }),
+      });
+      if (res.status === 401) {
+        setSessaoExpirada(true);
+        throw new Error("Sessão expirada. Renove o login acima.");
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(typeof data.detail === "string" ? data.detail : "Não foi possível salvar padrão.");
+      }
+      setPadraoTitulo("");
+      setPadraoInstrucao("");
+      setRegrasAtivasQtd((q) => q + 1);
+      setAvisoPadrao({
+        ok: true,
+        texto: "Padrão salvo na memória permanente da IA. Ele será aplicado automaticamente nos próximos orçamentos.",
+      });
+    } catch (err) {
+      setAvisoPadrao({
+        ok: false,
+        texto: err instanceof Error ? err.message : "Erro ao salvar padrão.",
+      });
+    } finally {
+      setSalvandoPadrao(false);
     }
   }
 
@@ -291,10 +365,18 @@ export default function ChatOrcamentistaFF() {
     setAnexos([]);
   }
 
-  function abrirPDF(orcId: string, rota: "html" | "relatorio-html") {
-    const token = localStorage.getItem("token") || "";
-    const extra = rota === "html" ? "&exibir_processos=false" : "";
-    window.open(`${API_BASE}/orcamentos/${orcId}/${rota}?token=${encodeURIComponent(token)}${extra}`, "_blank");
+  async function abrirPDF(orcId: string, rota: "html" | "relatorio-html") {
+    const key = `${orcId}:${rota}`;
+    setAbrindoPdf(key);
+    try {
+      const qs = rota === "html" ? "?exibir_processos=false" : "";
+      const ok = await api.abrirDocumentoHtml(`/orcamentos/${orcId}/${rota}${qs}`);
+      if (!ok) {
+        setSessaoExpirada(true);
+      }
+    } finally {
+      setAbrindoPdf(null);
+    }
   }
 
   async function enviarMensagem() {
@@ -324,8 +406,13 @@ export default function ChatOrcamentistaFF() {
     setEnviando(true);
 
     try {
-      const token = localStorage.getItem("token");
-      if (!token) throw new Error("Sua sessão expirou. Faça login novamente.");
+      if (!localStorage.getItem("token") && !localStorage.getItem("refresh_token")) {
+        setSessaoExpirada(true);
+        setTexto(textoEnvio);
+        setAnexos(anexosEnvio);
+        setMensagens((prev) => prev.filter((m) => m.id !== msgUser.id));
+        return;
+      }
 
       const body = new FormData();
       body.append("mensagem", textoEnvio);
@@ -344,12 +431,18 @@ export default function ChatOrcamentistaFF() {
       }
       anexosEnvio.forEach((a) => body.append("arquivos", a.file));
 
-      const res = await fetch(`${API_BASE}/agente-ia/chat-orcamento`, {
+      const res = await api.fetchAuth(`${API_BASE}/agente-ia/chat-orcamento`, {
         method: "POST",
-        headers: { Authorization: "Bearer " + token },
         body,
         signal: AbortSignal.timeout(260000),
       });
+      if (res.status === 401) {
+        setSessaoExpirada(true);
+        setTexto(textoEnvio);
+        setAnexos(anexosEnvio);
+        setMensagens((prev) => prev.filter((m) => m.id !== msgUser.id));
+        return;
+      }
       const data = await res.json();
       if (!res.ok) {
         throw new Error(typeof data.detail === "string" ? data.detail : "Não foi possível concluir o cálculo no chat.");
@@ -402,116 +495,234 @@ export default function ChatOrcamentistaFF() {
         const dropped = Array.from(e.dataTransfer.files || []);
         adicionarArquivos(dropped);
       }}
-      className={`flex flex-col rounded-2xl border bg-white shadow-sm overflow-hidden transition-colors ${
-        arrastando ? "border-teal-600 ring-2 ring-teal-500/30" : "border-slate-200"
+      className={`flex flex-col rounded-xl border bg-white shadow-xs overflow-hidden transition-colors h-[calc(100vh-13.5rem)] min-h-[540px] ${
+        arrastando ? "border-teal-600 ring-2 ring-teal-500/25" : "border-slate-200"
       }`}
     >
-      {/* Barra Superior Compacta estilo ChatGPT */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/80 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-base font-bold text-slate-900">Chat Orçamentista · FF Caldeiraria</h1>
-          {openaiConfigurada ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
-              <Globe className="h-3.5 w-3.5" /> {modeloAtivo} + Pesquisa Web
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
-              Chave OpenAI pendente
+      {/* Barra Superior de Operação — Cliente + Status Seguro + Ferramentas FF */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-slate-50/90 px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Seleção rápida de Cliente */}
+          <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 shadow-2xs focus-within:border-teal-600">
+            <Building2 className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+            <input
+              type="text"
+              list="clientes-recentes-ff"
+              value={clienteNome}
+              onChange={(e) => setClienteNome(e.target.value)}
+              placeholder="Cliente (opcional — ou detectado no desenho)"
+              className="w-56 sm:w-64 bg-transparent text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none"
+            />
+            <datalist id="clientes-recentes-ff">
+              {clientesRecentes.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </div>
+
+          {openaiConfigurada === true && (
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+              {modeloAtivo} · Pesquisa Web
             </span>
           )}
+          {openaiConfigurada === false && (
+            <Link
+              href="/configuracoes?tab=ia"
+              className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+              Configurar provedor IA em Configurações →
+            </Link>
+          )}
+
           {orcamentoAtivo && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-teal-700 px-2.5 py-0.5 text-xs font-semibold text-white">
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white tabular-nums">
               {orcamentoAtivo.numero} · {brl(orcamentoAtivo.total_preco)}
             </span>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setAbrirPrompt((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-              abrirPrompt
-                ? "border-teal-700 bg-teal-700 text-white"
-                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+            onClick={() => {
+              setAbrirPadrao((v) => !v);
+              setAbrirPrompt(false);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+              abrirPadrao
+                ? "border-slate-900 bg-slate-900 text-white"
+                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
             }`}
           >
-            <Settings2 className="h-3.5 w-3.5" />
-            Prompt FF Caldeiraria {promptPersonalizado ? "(Editado)" : ""}
+            <BookMarked className="h-3.5 w-3.5" />
+            Ensinar Padrão{regrasAtivasQtd > 0 ? ` (${regrasAtivasQtd})` : ""}
           </button>
 
-          {permiteConfigLocal && (
-            <button
-              type="button"
-              onClick={() => setAbrirConfigIA((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              {openaiConfigurada ? chaveMascarada || "Chave IA" : "Configurar Chave"}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setAbrirPrompt((v) => !v);
+              setAbrirPadrao(false);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+              abrirPrompt
+                ? "border-teal-700 bg-teal-700 text-white"
+                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Prompt FF{promptPersonalizado ? " • Editado" : ""}
+          </button>
+
+          <Link
+            href="/configuracoes?tab=ia"
+            title="Gerenciar credencial protegida, Prompt Mestre e Base de Conhecimento"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Config. IA</span>
+          </Link>
 
           {mensagens.length > 0 && (
             <button
               type="button"
               onClick={reiniciarConversa}
               disabled={enviando}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
             >
-              <RotateCcw className="h-3.5 w-3.5" /> Novo Orçamento
+              <RotateCcw className="h-3.5 w-3.5" /> Novo
             </button>
           )}
         </div>
       </div>
 
-      {/* Painel recolhível de Chave OpenAI */}
-      {permiteConfigLocal && abrirConfigIA && (
-        <div className="border-b border-teal-200 bg-teal-50/50 px-4 py-3 space-y-2">
+      {/* Faixa de renovação rápida de sessão caso o token tenha expirado */}
+      {sessaoExpirada && (
+        <form
+          onSubmit={renovarSessaoInline}
+          className="border-b border-amber-300 bg-amber-50 px-4 py-3 space-y-2"
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-950">
+            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+            <span>
+              Sessão expirada. Confirme sua senha abaixo para continuar sem perder a conversa:
+            </span>
+          </div>
           <div className="grid sm:grid-cols-12 gap-2 items-end">
-            <label className="text-xs font-medium text-slate-700 sm:col-span-7">
-              Chave da API OpenAI (salva apenas neste computador, fora do Git)
+            <label className="text-xs font-medium text-amber-950 sm:col-span-5">
+              E-mail
               <input
-                type="password"
-                placeholder="sk-proj-..."
-                value={chaveInput}
-                onChange={(e) => setChaveInput(e.target.value)}
-                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-mono"
+                type="email"
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                className="mt-1 block w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm text-slate-900"
               />
             </label>
-            <label className="text-xs font-medium text-slate-700 sm:col-span-3">
-              Modelo
-              <select
-                value={modeloInput}
-                onChange={(e) => setModeloInput(e.target.value)}
-                className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
-              >
-                <option value="gpt-4o">gpt-4o (Recomendado)</option>
-                <option value="gpt-4.1">gpt-4.1</option>
-                <option value="gpt-4o-mini">gpt-4o-mini</option>
-              </select>
+            <label className="text-xs font-medium text-amber-950 sm:col-span-5">
+              Senha
+              <input
+                type="password"
+                placeholder="Sua senha"
+                value={loginSenha}
+                onChange={(e) => setLoginSenha(e.target.value)}
+                className="mt-1 block w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm text-slate-900"
+              />
             </label>
             <button
-              type="button"
-              disabled={!chaveInput.trim() || salvandoChave}
-              onClick={salvarChave}
-              className="sm:col-span-2 rounded-lg bg-teal-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-40 cursor-pointer"
+              type="submit"
+              disabled={renovandoSessao || !loginSenha}
+              className="sm:col-span-2 rounded-lg bg-amber-700 px-3 py-1.5 text-sm font-semibold text-white hover:bg-amber-800 disabled:opacity-40 cursor-pointer"
             >
-              {salvandoChave ? "Salvando..." : "Salvar Chave"}
+              {renovandoSessao ? "Entrando..." : "Renovar"}
             </button>
           </div>
-        </div>
+          {erroLoginInline && <p className="text-xs font-medium text-red-700">{erroLoginInline}</p>}
+        </form>
+      )}
+
+      {/* Painel rápido de Padronização Progressiva / Calibração de Fábrica */}
+      {abrirPadrao && (
+        <form
+          onSubmit={salvarPadraoMemoria}
+          className="border-b border-slate-200 bg-slate-50 px-4 py-3.5 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <strong className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                Ensinar Padrão ou Calibração de Fábrica à IA
+              </strong>
+              <p className="text-xs text-slate-500">
+                Cada padrão salvo aqui entra automaticamente no contexto de todos os próximos orçamentos.
+              </p>
+            </div>
+            <Link
+              href="/configuracoes?tab=ia"
+              className="text-xs font-semibold text-teal-700 hover:underline"
+            >
+              Ver todos os padrões ({regrasAtivasQtd}) →
+            </Link>
+          </div>
+          <div className="grid sm:grid-cols-12 gap-2.5">
+            <input
+              type="text"
+              value={padraoTitulo}
+              onChange={(e) => setPadraoTitulo(e.target.value)}
+              maxLength={120}
+              placeholder="Título curto (ex: Solda TIG Inox 304 #4mm)"
+              className="sm:col-span-4 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
+            />
+            <select
+              value={padraoCategoria}
+              onChange={(e) => setPadraoCategoria(e.target.value)}
+              className="sm:col-span-3 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
+            >
+              <option value="tempo">Calibração de tempo</option>
+              <option value="processo">Processo / Roteiro</option>
+              <option value="retalho">Material / Aproveitamento</option>
+              <option value="outro">Regra comercial / Padrão</option>
+            </select>
+            <input
+              type="text"
+              value={padraoInstrucao}
+              onChange={(e) => setPadraoInstrucao(e.target.value)}
+              maxLength={500}
+              placeholder="Regra ou medição real (ex: Placa guia 4mm inox 304: preparação 10 min + TIG 6 min/un. conforme medição 05/2026)"
+              className="sm:col-span-5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {avisoPadrao ? (
+              <span className={`text-xs font-medium ${avisoPadrao.ok ? "text-emerald-700" : "text-red-700"}`}>
+                {avisoPadrao.texto}
+              </span>
+            ) : (
+              <span className="text-[11px] text-slate-500">
+                Dica: informe preparação fixa (min/lote) + execução unitária (min/peça) para máxima assertividade.
+              </span>
+            )}
+            <button
+              type="submit"
+              disabled={salvandoPadrao || !padraoInstrucao.trim()}
+              className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+            >
+              {salvandoPadrao ? "Salvando..." : "Salvar Padrão Permanente"}
+            </button>
+          </div>
+        </form>
       )}
 
       {/* Painel recolhível do Prompt Mestre FF Caldeiraria */}
       {abrirPrompt && (
-        <div className="border-b border-slate-200 bg-slate-50 px-4 py-3 space-y-2.5">
+        <div className="border-b border-slate-200 bg-slate-50 px-4 py-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <strong className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                Prompt Mestre do Chat (FF Caldeiraria)
+                Prompt Mestre · FF Caldeiraria
               </strong>
               <p className="text-xs text-slate-500">
-                Este prompt é enviado automaticamente em todos os orçamentos. Você pode ajustar valores/hora, margens ou regras e salvar.
+                Aplicado automaticamente em todo cálculo (junto com a política de calibração de tempos setup + execução unitária).
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -520,7 +731,7 @@ export default function ChatOrcamentistaFF() {
                   type="button"
                   disabled={salvandoPrompt}
                   onClick={() => salvarPrompt("")}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
                 >
                   Restaurar Padrão FF
                 </button>
@@ -529,47 +740,66 @@ export default function ChatOrcamentistaFF() {
                 type="button"
                 disabled={salvandoPrompt}
                 onClick={() => salvarPrompt(promptMestre)}
-                className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+                className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer"
               >
                 {salvandoPrompt ? "Salvando..." : "Salvar Prompt"}
               </button>
             </div>
           </div>
           <textarea
-            rows={10}
+            rows={9}
             value={promptMestre || promptPadrao}
             onChange={(e) => setPromptMestre(e.target.value)}
-            className="block w-full rounded-xl border border-slate-300 bg-white p-3 font-mono text-xs text-slate-800 leading-relaxed"
+            className="block w-full rounded-lg border border-slate-300 bg-white p-3 font-mono text-xs text-slate-800 leading-relaxed focus:border-teal-600 focus:outline-none"
           />
           {avisoPrompt && <p className="text-xs font-medium text-teal-800">{avisoPrompt}</p>}
         </div>
       )}
 
       {/* Área de Mensagens do Chat */}
-      <div className="flex-1 min-h-[440px] max-h-[68vh] overflow-y-auto p-4 sm:p-6 space-y-5 bg-slate-50/30">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 bg-[#f8fafc]">
         {mensagens.length === 0 ? (
-          <div className="max-w-2xl mx-auto my-8 rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center space-y-3">
-            <h2 className="text-lg font-bold text-slate-900">
-              Jogue os desenhos, pasta ZIP, lista ou print — igual no ChatGPT
-            </h2>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              Anexe PDFs dos desenhos (ou <code className="bg-slate-100 px-1 rounded">.zip</code>), cole a lista de peças ou aperte{" "}
-              <kbd className="rounded border bg-slate-100 px-1.5 py-0.5 text-xs font-semibold">Ctrl+V</kbd> para colar um print da tabela.
-              A IA pesquisa os preços comerciais na internet (chapas, tubos, barras, perfis, fixadores), calcula todos os processos pela fórmula da{" "}
-              <strong>FF Caldeiraria</strong> e já entrega o <strong>PDF oficial pronto</strong>.
-            </p>
-            <div className="flex flex-wrap justify-center gap-2 pt-2 text-xs text-slate-500">
-              <span className="rounded-full bg-slate-100 px-3 py-1">PDFs + Pastas .ZIP</span>
-              <span className="rounded-full bg-slate-100 px-3 py-1">Prints Ctrl+V / PNG / JPG</span>
-              <span className="rounded-full bg-slate-100 px-3 py-1">Chapas, Tubos, Barras e Conjuntos</span>
-              <span className="rounded-full bg-slate-100 px-3 py-1">Pesquisa de Preços na Web</span>
+          <div className="max-w-2xl mx-auto my-6 rounded-xl border border-slate-200 bg-white p-6 space-y-4 shadow-2xs">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-2 w-2 rounded-full bg-teal-600" />
+                <span className="text-[11px] font-bold uppercase tracking-wider text-teal-700">
+                  Orçamentista Industrial Autônomo · FF Caldeiraria
+                </span>
+              </div>
+              <h2 className="text-base font-bold text-slate-900">
+                Envie desenhos, pasta .ZIP, lista de materiais ou print da tabela
+              </h2>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Arraste PDFs técnicos ou <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">.zip</code>,
+                cole uma lista de peças ou pressione{" "}
+                <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                  Ctrl+V
+                </kbd>{" "}
+                com um print. O motor consulta preços comerciais na web, calcula matéria-prima, processos com separação
+                de preparação fixa + execução unitária, aplica a fórmula oficial da FF Caldeiraria e já salva o orçamento pronto para PDF e aprovação.
+              </p>
+            </div>
+            <div className="grid sm:grid-cols-3 gap-2.5 pt-1 text-xs">
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                <span className="font-semibold text-slate-800 block">1. Anexos aceitos</span>
+                <span className="text-slate-500 text-[11px]">PDF técnico, .ZIP, PNG/JPG, Ctrl+V, CSV/TXT</span>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                <span className="font-semibold text-slate-800 block">2. Cálculo padronizado</span>
+                <span className="text-slate-500 text-[11px]">Prompt FF + calibração de tempos + regras salvas</span>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                <span className="font-semibold text-slate-800 block">3. Saída imediata</span>
+                <span className="text-slate-500 text-[11px]">Orçamento salvo + PDF oficial + Memória Pág. 2</span>
+              </div>
             </div>
           </div>
         ) : (
           mensagens.map((m) =>
             m.role === "user" ? (
               <div key={m.id} className="flex justify-end">
-                <div className="max-w-2xl rounded-2xl bg-slate-900 text-white px-4 py-3 space-y-2 shadow-sm">
+                <div className="max-w-2xl rounded-xl bg-slate-900 text-white px-4 py-3 space-y-2 shadow-xs">
                   {m.anexosThumbs && m.anexosThumbs.length > 0 && (
                     <div className="flex flex-wrap gap-2">
                       {m.anexosThumbs.map((url, idx) => (
@@ -577,7 +807,7 @@ export default function ChatOrcamentistaFF() {
                           key={idx}
                           src={url}
                           alt="Print enviado"
-                          className="h-24 w-auto rounded-lg border border-white/20 object-cover"
+                          className="h-24 w-auto rounded-md border border-white/20 object-cover"
                         />
                       ))}
                     </div>
@@ -587,74 +817,95 @@ export default function ChatOrcamentistaFF() {
                       {m.anexosNomes.map((nome, idx) => (
                         <span
                           key={idx}
-                          className="inline-flex items-center gap-1 rounded-md bg-white/15 px-2 py-0.5 text-xs font-medium"
+                          className="inline-flex items-center gap-1 rounded bg-white/15 px-2 py-0.5 text-[11px] font-medium"
                         >
                           <FileText className="h-3 w-3" /> {nome}
                         </span>
                       ))}
                     </div>
                   )}
-                  <p className="text-sm whitespace-pre-wrap">{m.texto}</p>
+                  <p className="text-sm leading-relaxed whitespace-pre-wrap">{m.texto}</p>
                 </div>
               </div>
             ) : (
               <div key={m.id} className="flex justify-start">
                 <div
-                  className={`w-full max-w-4xl rounded-2xl border p-4 sm:p-5 space-y-4 shadow-sm ${
+                  className={`w-full max-w-4xl rounded-xl border p-4 sm:p-5 space-y-4 shadow-2xs ${
                     m.erro ? "border-red-200 bg-red-50 text-red-900" : "border-slate-200 bg-white text-slate-900"
                   }`}
                 >
-                  {/* Cartão do PDF Oficial Pronto no topo da resposta */}
+                  {/* Cartão Executivo do Orçamento Gerado */}
                   {m.orcamento && (
-                    <div className="rounded-xl border-2 border-emerald-500 bg-emerald-50/80 p-4 space-y-3">
+                    <div className="rounded-lg border border-slate-200 border-l-4 border-l-teal-600 bg-slate-50/70 p-4 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-emerald-950">
-                          <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
+                        <div className="flex items-center gap-2.5 text-slate-900">
+                          <CheckCircle2 className="h-5 w-5 text-teal-600 shrink-0" />
                           <div>
-                            <strong className="text-sm sm:text-base">
-                              Orçamento {m.orcamento.numero} pronto — Total: {brl(m.orcamento.total_preco)}
-                            </strong>
-                            <span className="block text-xs text-emerald-800">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <strong className="text-sm font-bold">{m.orcamento.numero}</strong>
+                              <span className="text-slate-300">·</span>
+                              <strong className="text-sm font-bold text-teal-800 tabular-nums">
+                                {brl(m.orcamento.total_preco)}
+                              </strong>
+                            </div>
+                            <span className="block text-xs text-slate-500">
                               Cliente: {m.orcamento.cliente_nome}
-                              {m.usouWeb ? " · Preços comerciais pesquisados na internet" : ""}
+                              {m.usouWeb ? " · Preços pesquisados na web" : ""}
                             </span>
                           </div>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPadraoTitulo(`Padrão ${m.orcamento?.numero || "FF"}`);
+                            setPadraoCategoria("tempo");
+                            setAbrirPadrao(true);
+                            setAbrirPrompt(false);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <BookMarked className="h-3.5 w-3.5 text-teal-700" />
+                          Salvar Padrão / Calibração
+                        </button>
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
+                          disabled={abrindoPdf === `${m.orcamento.id}:html`}
                           onClick={() => abrirPDF(m.orcamento!.id, "html")}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-teal-800 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
                         >
-                          <FileDown className="h-4 w-4" /> Baixar PDF do Orçamento (Layout Oficial)
+                          <FileDown className="h-3.5 w-3.5" />
+                          {abrindoPdf === `${m.orcamento.id}:html` ? "Abrindo..." : "PDF Comercial (Layout Oficial)"}
                         </button>
                         <button
                           type="button"
+                          disabled={abrindoPdf === `${m.orcamento.id}:relatorio-html`}
                           onClick={() => abrirPDF(m.orcamento!.id, "relatorio-html")}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
                         >
-                          <FileDown className="h-4 w-4" /> PDF Memória Discriminada + Tempos (Pág. 2)
+                          <FileDown className="h-3.5 w-3.5" />
+                          {abrindoPdf === `${m.orcamento.id}:relatorio-html` ? "Abrindo..." : "Memória + Tempos (Pág. 2)"}
                         </button>
                         <Link
                           href={`/orcamentos/${encodeURIComponent(m.orcamento.id)}`}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                         >
-                          <ExternalLink className="h-4 w-4" /> Abrir no Sistema
+                          <ExternalLink className="h-3.5 w-3.5" /> Abrir Orçamento
                         </Link>
                       </div>
                     </div>
                   )}
 
-                  {/* Texto explicativo do assistente */}
-                  <p className="text-sm leading-relaxed whitespace-pre-wrap">{m.texto}</p>
+                  {/* Resposta explicativa */}
+                  <p className="text-sm leading-relaxed text-slate-700 whitespace-pre-wrap">{m.texto}</p>
 
                   {/* Alertas / Divergências técnicas */}
                   {m.memoria && m.memoria.divergencias_tecnicas.length > 0 && (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-1">
+                    <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 space-y-1">
                       <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
-                        <AlertTriangle className="h-4 w-4 text-amber-600" />
-                        Observações / Divergências Técnicas Identificadas
+                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                        Divergências / Pontos de Conferência Técnica
                       </div>
                       <ul className="list-disc pl-5 text-xs text-amber-900 space-y-0.5">
                         {m.memoria.divergencias_tecnicas.map((d, i) => (
@@ -667,34 +918,36 @@ export default function ChatOrcamentistaFF() {
                   {/* Tabela Resumo do Orçamento (Padrão Página 1) */}
                   {m.memoria && m.memoria.itens.length > 0 && (
                     <div className="space-y-3">
-                      <div className="overflow-x-auto rounded-xl border border-slate-200">
+                      <div className="overflow-x-auto rounded-lg border border-slate-200">
                         <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-900 text-white">
+                          <thead className="bg-slate-900 text-slate-100">
                             <tr>
-                              <th className="px-3 py-2 text-center">Item</th>
-                              <th className="px-3 py-2">Código</th>
-                              <th className="px-3 py-2">Descrição</th>
-                              <th className="px-3 py-2 text-center">Qtd</th>
-                              <th className="px-3 py-2 text-right">Valor Unit.</th>
-                              <th className="px-3 py-2 text-right">Valor Total</th>
+                              <th className="px-3 py-2 text-center font-semibold">Item</th>
+                              <th className="px-3 py-2 font-semibold">Código</th>
+                              <th className="px-3 py-2 font-semibold">Descrição</th>
+                              <th className="px-3 py-2 text-center font-semibold">Qtd</th>
+                              <th className="px-3 py-2 text-right font-semibold">Valor Unit.</th>
+                              <th className="px-3 py-2 text-right font-semibold">Valor Total</th>
                             </tr>
                           </thead>
-                          <tbody>
+                          <tbody className="divide-y divide-slate-200">
                             {m.memoria.itens.map((it) => (
-                              <tr key={it.item} className="border-t border-slate-200 even:bg-slate-50">
-                                <td className="px-3 py-2 text-center font-semibold">{it.item}</td>
-                                <td className="px-3 py-2 font-mono">{it.codigo}</td>
-                                <td className="px-3 py-2 font-medium">{it.descricao}</td>
-                                <td className="px-3 py-2 text-center">{it.quantidade}</td>
-                                <td className="px-3 py-2 text-right whitespace-nowrap">{brl(it.valor_unitario)}</td>
-                                <td className="px-3 py-2 text-right font-bold whitespace-nowrap">{brl(it.valor_total)}</td>
+                              <tr key={it.item} className="even:bg-slate-50/60">
+                                <td className="px-3 py-2 text-center font-semibold text-slate-700 tabular-nums">{it.item}</td>
+                                <td className="px-3 py-2 font-mono text-slate-700">{it.codigo || "—"}</td>
+                                <td className="px-3 py-2 font-medium text-slate-900">{it.descricao}</td>
+                                <td className="px-3 py-2 text-center tabular-nums">{it.quantidade}</td>
+                                <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">{brl(it.valor_unitario)}</td>
+                                <td className="px-3 py-2 text-right font-bold text-slate-900 whitespace-nowrap tabular-nums">
+                                  {brl(it.valor_total)}
+                                </td>
                               </tr>
                             ))}
                             <tr className="border-t-2 border-slate-300 bg-slate-100 font-bold text-slate-900">
-                              <td colSpan={5} className="px-3 py-2.5 text-right">
-                                VALOR GERAL DO ORÇAMENTO:
+                              <td colSpan={5} className="px-3 py-2.5 text-right uppercase text-[11px] tracking-wider">
+                                Valor Geral do Orçamento
                               </td>
-                              <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                              <td className="px-3 py-2.5 text-right whitespace-nowrap tabular-nums">
                                 {brl(m.memoria.totais.preco_venda_total)}
                               </td>
                             </tr>
@@ -702,45 +955,47 @@ export default function ChatOrcamentistaFF() {
                         </table>
                       </div>
 
-                      {/* Memória de Cálculo Discriminada (Todos os valores destrinchados) */}
-                      <details open className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs space-y-3">
-                        <summary className="cursor-pointer font-bold text-slate-800">
+                      {/* Memória de Cálculo Discriminada */}
+                      <details className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 text-xs space-y-3">
+                        <summary className="cursor-pointer font-semibold text-slate-800 select-none">
                           Memória de Cálculo Discriminada ({m.memoria.parametros.formula})
                         </summary>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                          <div className="rounded-lg bg-white p-2 border border-slate-200">
-                            <span className="text-slate-500 block">Matéria-Prima Total</span>
-                            <strong>{brl(m.memoria.totais.custo_mp)}</strong>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
+                          <div className="rounded-md bg-white p-2.5 border border-slate-200">
+                            <span className="text-[11px] text-slate-500 block">Matéria-Prima</span>
+                            <strong className="text-slate-900 tabular-nums">{brl(m.memoria.totais.custo_mp)}</strong>
                           </div>
-                          <div className="rounded-lg bg-white p-2 border border-slate-200">
-                            <span className="text-slate-500 block">Processos / Fabricação</span>
-                            <strong>{brl(m.memoria.totais.custo_processos)}</strong>
+                          <div className="rounded-md bg-white p-2.5 border border-slate-200">
+                            <span className="text-[11px] text-slate-500 block">Processos</span>
+                            <strong className="text-slate-900 tabular-nums">{brl(m.memoria.totais.custo_processos)}</strong>
                           </div>
-                          <div className="rounded-lg bg-white p-2 border border-slate-200">
-                            <span className="text-slate-500 block">
+                          <div className="rounded-md bg-white p-2.5 border border-slate-200">
+                            <span className="text-[11px] text-slate-500 block">
                               Demais + Reserva ({m.memoria.parametros.reserva_tecnica_pct}%)
                             </span>
-                            <strong>
+                            <strong className="text-slate-900 tabular-nums">
                               {brl(m.memoria.totais.demais_custos + m.memoria.totais.reserva_tecnica)}
                             </strong>
                           </div>
-                          <div className="rounded-lg bg-white p-2 border border-slate-200">
-                            <span className="text-slate-500 block">
+                          <div className="rounded-md bg-white p-2.5 border border-slate-200">
+                            <span className="text-[11px] text-slate-500 block">
                               Lucro ({m.memoria.parametros.lucro_pct}%) + Imp. ({m.memoria.parametros.impostos_pct}%)
                             </span>
-                            <strong>{brl(m.memoria.totais.lucro + m.memoria.totais.impostos)}</strong>
+                            <strong className="text-slate-900 tabular-nums">
+                              {brl(m.memoria.totais.lucro + m.memoria.totais.impostos)}
+                            </strong>
                           </div>
                         </div>
 
                         <div className="space-y-2.5">
                           {m.memoria.itens.map((it) => (
-                            <div key={it.item} className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+                            <div key={it.item} className="rounded-md border border-slate-200 bg-white p-3 space-y-2">
                               <div className="flex flex-wrap justify-between gap-2 border-b border-slate-100 pb-1.5">
-                                <strong>
+                                <strong className="text-slate-900">
                                   Item {it.item} · {it.titulo_comercial} ({it.quantidade} un.)
                                 </strong>
-                                <span className="font-bold text-teal-800">
+                                <span className="font-bold text-teal-800 tabular-nums">
                                   Unit.: {brl(it.valor_unitario)} · Lote: {brl(it.valor_total)}
                                 </span>
                               </div>
@@ -751,12 +1006,14 @@ export default function ChatOrcamentistaFF() {
 
                               {it.componentes_mp.length > 0 && (
                                 <div>
-                                  <strong className="text-slate-700">Matéria-Prima ({brl(it.custo_mp_lote)}):</strong>
+                                  <strong className="text-slate-700 tabular-nums">
+                                    Matéria-Prima ({brl(it.custo_mp_lote)}):
+                                  </strong>
                                   <ul className="list-disc pl-5 text-slate-600 space-y-0.5 mt-0.5">
                                     {it.componentes_mp.map((c, ci) => (
                                       <li key={ci}>
                                         <strong>{c.especificacao}</strong> ({c.formato_comercial}) — {c.consumo_bruto} ·{" "}
-                                        {c.preco_unitario_pesquisado} → <strong>{brl(c.custo_lote)}</strong>{" "}
+                                        {c.preco_unitario_pesquisado} → <strong className="tabular-nums">{brl(c.custo_lote)}</strong>{" "}
                                         <span className="text-slate-400">[{c.fonte_preco}]</span>
                                       </li>
                                     ))}
@@ -766,22 +1023,36 @@ export default function ChatOrcamentistaFF() {
 
                               {it.processos.length > 0 && (
                                 <div>
-                                  <strong className="text-slate-700">
-                                    Processos e Tempos ({it.tempo_total_fabricacao_min ?? it.processos.reduce((soma, p) => soma + p.tempo_total_min, 0)} min no lote · {brl(it.custo_processos_lote)}):
+                                  <strong className="text-slate-700 tabular-nums">
+                                    Processos e Tempos (
+                                    {it.tempo_total_fabricacao_min ??
+                                      it.processos.reduce((soma, p) => soma + p.tempo_total_min, 0)}{" "}
+                                    min no lote · {brl(it.custo_processos_lote)}):
                                   </strong>
-                                  <ul className="list-disc pl-5 text-slate-600 space-y-0.5 mt-0.5">
+                                  <ul className="list-disc pl-5 text-slate-600 space-y-1 mt-1">
                                     {it.processos.map((p, pi) => (
                                       <li key={pi}>
-                                        <strong>{p.processo}:</strong> {p.tempo_unitario_min} min/un. ({p.tempo_total_min}{" "}
-                                        min total) × {brl(p.custo_hora)}/h = <strong>{brl(p.custo_lote)}</strong>{" "}
-                                        {p.justificativa ? `— ${p.justificativa}` : ""}
+                                        <strong>{p.processo}:</strong>{" "}
+                                        <span className="tabular-nums">
+                                          {p.tempo_unitario_min} min/un. ({p.tempo_total_min} min total) ×{" "}
+                                          {brl(p.custo_hora)}/h = <strong>{brl(p.custo_lote)}</strong>
+                                        </span>
+                                        {p.justificativa ? ` — ${p.justificativa}` : ""}
                                         <span className="block text-[11px] text-slate-500">
                                           {p.preparacao_lote_min != null && p.execucao_unitaria_min != null
                                             ? `Preparação fixa: ${p.preparacao_lote_min} min · Execução: ${p.execucao_unitaria_min} min/un. · `
-                                            : "Tempo médio informado (sem decomposição) · "}
-                                          {p.origem_tempo === "medicao_informada"
-                                            ? "Medição informada pelo operador"
-                                            : "Estimativa técnica"}
+                                            : "Tempo médio (sem decomposição) · "}
+                                          <span
+                                            className={
+                                              p.origem_tempo === "medicao_informada"
+                                                ? "font-semibold text-emerald-700"
+                                                : "text-slate-500"
+                                            }
+                                          >
+                                            {p.origem_tempo === "medicao_informada"
+                                              ? "Medição informada"
+                                              : "Estimativa técnica"}
+                                          </span>
                                           {p.referencia_tempo ? ` — ${p.referencia_tempo}` : ""}
                                         </span>
                                       </li>
@@ -790,7 +1061,7 @@ export default function ChatOrcamentistaFF() {
                                 </div>
                               )}
 
-                              <p className="text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                              <p className="text-[11px] text-slate-500 pt-1.5 border-t border-slate-100 tabular-nums">
                                 Custo direto: {brl(it.custo_direto_lote)}
                                 {it.demais_custos_lote > 0
                                   ? ` (incl. ${brl(it.demais_custos_lote)} extras: ${it.demais_custos_detalhe})`
@@ -812,10 +1083,10 @@ export default function ChatOrcamentistaFF() {
 
         {enviando && (
           <div className="flex justify-start">
-            <div className="rounded-2xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm font-medium text-teal-900 flex items-center gap-3">
-              <div className="h-4 w-4 animate-spin rounded-full border-2 border-teal-700 border-t-transparent" />
+            <div className="rounded-xl border border-teal-200 bg-teal-50/80 px-4 py-3 text-xs font-medium text-teal-900 flex items-center gap-3">
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-teal-700 border-t-transparent shrink-0" />
               <span>
-                Lendo desenhos/lista, pesquisando preços comerciais na web, calculando todos os processos e gerando o PDF oficial...
+                Analisando desenhos/lista, consultando preços comerciais, calibrando processos e consolidando o orçamento oficial...
               </span>
             </div>
           </div>
@@ -824,21 +1095,21 @@ export default function ChatOrcamentistaFF() {
         <div ref={fimChatRef} />
       </div>
 
-      {/* Barra Inferior de Composição (Estilo ChatGPT com Ctrl+V de Print + Anexos) */}
-      <div className="border-t border-slate-200 bg-white p-3 sm:p-4 space-y-2.5" onPaste={handlePaste}>
+      {/* Barra Inferior de Composição */}
+      <div className="border-t border-slate-200 bg-white p-3 sm:p-4 space-y-2" onPaste={handlePaste}>
         {anexos.length > 0 && (
-          <div className="flex flex-wrap gap-2 pb-1">
+          <div className="flex flex-wrap gap-1.5 pb-1">
             {anexos.map((a, idx) => (
               <div
                 key={idx}
-                className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800"
+                className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-800"
               >
                 {a.previewUrl ? (
-                  <img src={a.previewUrl} alt={a.file.name} className="h-8 w-8 rounded object-cover border" />
+                  <img src={a.previewUrl} alt={a.file.name} className="h-7 w-7 rounded object-cover border border-slate-200" />
                 ) : a.file.type.startsWith("image/") ? (
-                  <ImageIcon className="h-4 w-4 text-teal-700" />
+                  <ImageIcon className="h-3.5 w-3.5 text-teal-700" />
                 ) : (
-                  <FileText className="h-4 w-4 text-teal-700" />
+                  <FileText className="h-3.5 w-3.5 text-teal-700" />
                 )}
                 <span className="max-w-[180px] truncate font-medium">{a.file.name}</span>
                 <button
@@ -871,10 +1142,10 @@ export default function ChatOrcamentistaFF() {
             disabled={enviando}
             onClick={() => fileInputRef.current?.click()}
             title="Anexar desenhos PDF, pasta .ZIP, imagens ou lista"
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 py-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer shrink-0"
           >
             <Paperclip className="h-4 w-4 text-teal-700" />
-            <span className="hidden sm:inline">Anexar PDF / ZIP / Print</span>
+            <span className="hidden sm:inline">Anexar</span>
           </button>
 
           <textarea
@@ -890,37 +1161,32 @@ export default function ChatOrcamentistaFF() {
             }}
             placeholder={
               mensagens.length === 0
-                ? "Cole a lista de peças, dê Ctrl+V em um print, anexe os PDFs/ZIP e aperte Enter para gerar o orçamento completo..."
-                : "Peça qualquer ajuste (ex: 'muda o item 2 pra 10 peças', 'cliente Metalúrgica Alfa', 'tira a pintura') ou envie mais desenhos..."
+                ? "Anexe PDFs/ZIP, cole um print (Ctrl+V) ou digite a lista de peças e pressione Enter..."
+                : "Peça ajustes (ex: 'muda item 2 para 10 un.', 'TIG real foi 5 min/un.', 'remover pintura') ou envie mais desenhos..."
             }
-            className="flex-1 resize-none rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+            className="flex-1 resize-none rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15 focus:outline-none"
           />
 
           <button
             type="button"
             disabled={enviando || (!texto.trim() && anexos.length === 0)}
             onClick={enviarMensagem}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-teal-800 disabled:opacity-40 cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-40 cursor-pointer shrink-0"
           >
             <Send className="h-4 w-4" />
             <span className="hidden sm:inline">Calcular</span>
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 px-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 px-0.5">
           <span>
-            Dica: cole prints direto com <strong>Ctrl+V</strong> ou arraste PDFs e pastas <strong>.zip</strong> para esta janela.
+            Arraste PDFs ou pastas <strong className="text-slate-600">.zip</strong>, ou pressione{" "}
+            <strong className="text-slate-600">Ctrl+V</strong> para colar prints.
           </span>
-          <label className="inline-flex items-center gap-1.5">
-            <span>Cliente (opcional):</span>
-            <input
-              type="text"
-              value={clienteNome}
-              onChange={(e) => setClienteNome(e.target.value)}
-              placeholder="Detectado do desenho/chat"
-              className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-800 w-44 focus:border-teal-600 focus:outline-none"
-            />
-          </label>
+          <span className="inline-flex items-center gap-1 text-slate-500">
+            <Globe className="h-3 w-3 text-teal-600" />
+            Fórmula FF ativa · Credencial protegida no backend
+          </span>
         </div>
       </div>
     </div>

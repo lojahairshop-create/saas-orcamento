@@ -20,6 +20,8 @@ import {
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 class ApiClient {
+  private refreshPromise: Promise<string | null> | null = null;
+
   private getHeaders(contentType: string | null = "application/json"): HeadersInit {
     const headers: HeadersInit = {};
     if (contentType) {
@@ -62,9 +64,9 @@ class ApiClient {
   // -------------------------------------------------------------------------
 
   async simularComparacao(data: any): Promise<SimulacaoComparacaoResponse> {
-    const response = await fetch(`${API_BASE_URL}/orcamentos/simular-comparacao`, {
+    const response = await this.fetchAuth(`${API_BASE_URL}/orcamentos/simular-comparacao`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<SimulacaoComparacaoResponse>(response);
@@ -73,27 +75,122 @@ class ApiClient {
   // Autenticação
   // -------------------------------------------------------------------------
 
-  async login(email: string, password: string): Promise<{ access_token: string; user: User }> {
+  async login(email: string, password: string): Promise<{ access_token: string; refresh_token?: string; user: User }> {
     const res = await fetch(`${API_BASE_URL}/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
     });
-    const data = await this.handleResponse<{ access_token: string; user: User }>(res);
+    const data = await this.handleResponse<{ access_token: string; refresh_token?: string; user: User }>(res);
     if (data.access_token) {
       localStorage.setItem("token", data.access_token);
+    }
+    if (data.refresh_token) {
+      localStorage.setItem("refresh_token", data.refresh_token);
+    }
+    if (data.user?.email) {
+      localStorage.setItem("user_email", data.user.email);
     }
     return data;
   }
 
+  async tryRefreshToken(): Promise<string | null> {
+    if (typeof window === "undefined") return null;
+    if (this.refreshPromise) return this.refreshPromise;
+
+    const rt = localStorage.getItem("refresh_token");
+    if (!rt) return null;
+
+    this.refreshPromise = (async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: rt }),
+        });
+        if (!res.ok) {
+          localStorage.removeItem("refresh_token");
+          return null;
+        }
+        const data = await res.json();
+        if (data?.access_token) {
+          localStorage.setItem("token", data.access_token);
+          if (data.refresh_token) {
+            localStorage.setItem("refresh_token", data.refresh_token);
+          }
+          return data.access_token as string;
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        this.refreshPromise = null;
+      }
+    })();
+
+    return this.refreshPromise;
+  }
+
+  async fetchAuth(url: string, init: RequestInit = {}): Promise<Response> {
+    const makeHeaders = (tok: string | null): Headers => {
+      const h = new Headers(init.headers || {});
+      if (tok) h.set("Authorization", `Bearer ${tok}`);
+      return h;
+    };
+    let tok = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+    if (!tok && typeof window !== "undefined" && localStorage.getItem("refresh_token")) {
+      tok = await this.tryRefreshToken();
+    }
+    let res = await fetch(url, { ...init, headers: makeHeaders(tok) });
+    if (res.status === 401) {
+      const novoTok = await this.tryRefreshToken();
+      if (novoTok) {
+        res = await fetch(url, { ...init, headers: makeHeaders(novoTok) });
+      }
+    }
+    return res;
+  }
+
+  /** Abre documentos HTML/PDF via header Authorization + Blob, sem jamais expor JWT na URL. */
+  async abrirDocumentoHtml(path: string): Promise<boolean> {
+    const win = typeof window !== "undefined" ? window.open("", "_blank") : null;
+    if (win) {
+      win.document.write(
+        "<!doctype html><html><body style='font-family:system-ui,sans-serif;padding:32px;color:#334155'>Carregando documento...</body></html>"
+      );
+    }
+    try {
+      const url = path.startsWith("http") ? path : `${API_BASE_URL}${path}`;
+      const res = await this.fetchAuth(url, { method: "GET" });
+      if (!res.ok) {
+        if (win) win.close();
+        return false;
+      }
+      const html = await res.text();
+      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+      const blobUrl = URL.createObjectURL(blob);
+      if (win) {
+        win.location.href = blobUrl;
+      } else if (typeof window !== "undefined") {
+        window.open(blobUrl, "_blank");
+      }
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 120000);
+      return true;
+    } catch {
+      if (win) win.close();
+      return false;
+    }
+  }
+
   async logout(): Promise<void> {
     localStorage.removeItem("token");
+    localStorage.removeItem("refresh_token");
   }
 
   async getMe(): Promise<User> {
-    const res = await fetch(`${API_BASE_URL}/auth/me`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/auth/me`, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<User>(res);
   }
@@ -103,9 +200,9 @@ class ApiClient {
   // -------------------------------------------------------------------------
 
   async createOrcamento(data: any): Promise<Orcamento> {
-    const res = await fetch(`${API_BASE_URL}/orcamentos/`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/orcamentos/`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<Orcamento>(res);
@@ -122,9 +219,9 @@ class ApiClient {
     if (search) {
       query.append("search", search);
     }
-    const res = await fetch(`${API_BASE_URL}/orcamentos/?${query.toString()}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/orcamentos/?${query.toString()}`, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse(res);
   }
@@ -137,72 +234,68 @@ class ApiClient {
     if (orcamentos) {
       query.append("orcamentos", orcamentos);
     }
-    const res = await fetch(`${API_BASE_URL}/orcamentos/itens-para-nesting?${query.toString()}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/orcamentos/itens-para-nesting?${query.toString()}`, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<any[]>(res);
   }
 
   async updateItemNesting(itemId: string, data: any): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/orcamentos/itens/${itemId}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/orcamentos/itens/${itemId}`, {
       method: "PUT",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<any>(res);
   }
 
   async bulkUpdateItemsNesting(itemIds: string[], fields: any): Promise<{ status: string; updated_count: number }> {
-    const res = await fetch(`${API_BASE_URL}/orcamentos/itens/bulk-update`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/orcamentos/itens/bulk-update`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ item_ids: itemIds, fields }),
     });
     return this.handleResponse<{ status: string; updated_count: number }>(res);
   }
 
   async getOrcamento(id: string): Promise<Orcamento> {
-    const res = await fetch(`${API_BASE_URL}/orcamentos/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/orcamentos/${id}`, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<Orcamento>(res);
   }
 
   async updateOrcamento(id: string, data: any): Promise<Orcamento> {
-    const res = await fetch(`${API_BASE_URL}/orcamentos/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/orcamentos/${id}`, {
       method: "PUT",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<Orcamento>(res);
   }
 
   async updateStatus(id: string, status: string, prazoOp?: string, plano?: import("./reservaProducao").PlanoReserva): Promise<Orcamento> {
-    const res = await fetch(`${API_BASE_URL}/orcamentos/${id}/status`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/orcamentos/${id}/status`, {
       method: "PATCH",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status, ...(prazoOp ? { prazo_op: prazoOp } : {}), ...(plano ? {plano_estoque: plano} : {}) }),
     });
     return this.handleResponse<Orcamento>(res);
   }
 
   async deleteOrcamento(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/orcamentos/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/orcamentos/${id}`, {
       method: "DELETE",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<void>(res);
   }
 
   async downloadPdf(id: string, filename: string): Promise<void> {
-    const token = localStorage.getItem("token");
-    const res = await fetch(`${API_BASE_URL}/orcamentos/${id}/pdf`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/orcamentos/${id}/pdf`, {
       method: "GET",
-      headers: {
-        "Authorization": `Bearer ${token}`
-      }
     });
     if (!res.ok) {
       throw new Error("Erro ao baixar PDF");
@@ -223,69 +316,69 @@ class ApiClient {
   // -------------------------------------------------------------------------
 
   async getConfigGlobais(): Promise<ConfigGlobais> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/globais`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/globais`, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<ConfigGlobais>(res);
   }
 
   async saveConfigGlobais(data: ConfigGlobais): Promise<ConfigGlobais> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/globais`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/globais`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<ConfigGlobais>(res);
   }
 
   async getImpostosEstados(): Promise<ImpostoEstado[]> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/impostos-estados`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/impostos-estados`, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<ImpostoEstado[]>(res);
   }
 
   async updateImpostoEstado(uf: string, data: any): Promise<ImpostoEstado> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/impostos-estados/${uf}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/impostos-estados/${uf}`, {
       method: "PUT",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<ImpostoEstado>(res);
   }
 
   async getMateriais(): Promise<Material[]> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/materiais`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/materiais`, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<Material[]>(res);
   }
 
   async createMaterial(data: any): Promise<Material> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/materiais`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/materiais`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<Material>(res);
   }
 
   async updateMaterial(id: string, data: any): Promise<Material> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/materiais/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/materiais/${id}`, {
       method: "PUT",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<Material>(res);
   }
 
   async deleteMaterial(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/materiais/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/materiais/${id}`, {
       method: "DELETE",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<void>(res);
   }
@@ -294,35 +387,35 @@ class ApiClient {
     const url = material
       ? `${API_BASE_URL}/configuracoes/parametros-laser?material=${encodeURIComponent(material)}`
       : `${API_BASE_URL}/configuracoes/parametros-laser`;
-    const res = await fetch(url, {
+    const res = await this.fetchAuth(url, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<ParametroLaser[]>(res);
   }
 
   async createParametroLaser(data: any): Promise<ParametroLaser> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/parametros-laser`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/parametros-laser`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<ParametroLaser>(res);
   }
 
   async updateParametroLaser(id: string, data: any): Promise<ParametroLaser> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/parametros-laser/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/parametros-laser/${id}`, {
       method: "PUT",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<ParametroLaser>(res);
   }
 
   async deleteParametroLaser(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/parametros-laser/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/parametros-laser/${id}`, {
       method: "DELETE",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<void>(res);
   }
@@ -339,43 +432,43 @@ class ApiClient {
     const url = qs
       ? `${API_BASE_URL}/configuracoes/parametros-dobra?${qs}`
       : `${API_BASE_URL}/configuracoes/parametros-dobra`;
-    const res = await fetch(url, {
+    const res = await this.fetchAuth(url, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<ParametroDobra[]>(res);
   }
 
   async createParametroDobra(data: ParametroDobraInput): Promise<ParametroDobra> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/parametros-dobra`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/parametros-dobra`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<ParametroDobra>(res);
   }
 
   async updateParametroDobra(id: string, data: ParametroDobraInput): Promise<ParametroDobra> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/parametros-dobra/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/parametros-dobra/${id}`, {
       method: "PUT",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<ParametroDobra>(res);
   }
 
   async deleteParametroDobra(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/parametros-dobra/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/parametros-dobra/${id}`, {
       method: "DELETE",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<void>(res);
   }
 
   async planificarPeca(payload: PlanificacaoRequestPayload): Promise<PlanificacaoResultado> {
-    const res = await fetch(`${API_BASE_URL}/agente-ia/planificar`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/agente-ia/planificar`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(30000),
     });
@@ -383,68 +476,68 @@ class ApiClient {
   }
 
   async getCustosOperacao(): Promise<CustoOperacao[]> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/custos-operacao`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/custos-operacao`, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<CustoOperacao[]>(res);
   }
 
   async createCustoOperacao(data: { operacao: string; custo_hora: number }): Promise<CustoOperacao> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/custos-operacao`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/custos-operacao`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<CustoOperacao>(res);
   }
 
   async updateCustoOperacao(id: string, data: any): Promise<CustoOperacao> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/custos-operacao/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/custos-operacao/${id}`, {
       method: "PUT",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<CustoOperacao>(res);
   }
 
   async deleteCustoOperacao(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/custos-operacao/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/custos-operacao/${id}`, {
       method: "DELETE",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<void>(res);
   }
 
   async aplicarPresetFFCaldeiraria(): Promise<CustoOperacao[]> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/custos-operacao/preset-ff-caldeiraria`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/custos-operacao/preset-ff-caldeiraria`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<CustoOperacao[]>(res);
   }
 
   async getMedidasChapas(): Promise<MedidaChapa[]> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/medidas-chapas`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/medidas-chapas`, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<MedidaChapa[]>(res);
   }
 
   async createMedidaChapa(data: any): Promise<MedidaChapa> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/medidas-chapas`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/medidas-chapas`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<MedidaChapa>(res);
   }
 
   async deleteMedidaChapa(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/configuracoes/medidas-chapas/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/configuracoes/medidas-chapas/${id}`, {
       method: "DELETE",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<void>(res);
   }
@@ -454,43 +547,43 @@ class ApiClient {
   // -------------------------------------------------------------------------
 
   async getEstoque(): Promise<any[]> {
-    const res = await fetch(`${API_BASE_URL}/estoque/`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/estoque/`, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<any[]>(res);
   }
 
   async createEstoque(data: any): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/estoque/`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/estoque/`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<any>(res);
   }
 
   async updateEstoque(id: string, data: any): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/estoque/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/estoque/${id}`, {
       method: "PUT",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<any>(res);
   }
 
   async deleteEstoque(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE_URL}/estoque/${id}`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/estoque/${id}`, {
       method: "DELETE",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<void>(res);
   }
 
   async obterSugestaoEstoque(data: any): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/estoque/sugestao`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/estoque/sugestao`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<any>(res);
@@ -508,43 +601,42 @@ class ApiClient {
       ? `${API_BASE_URL}/engenharia/processar-dxf?split_parts=true`
       : `${API_BASE_URL}/engenharia/processar-dxf`;
 
-    const res = await fetch(url, {
+    const res = await this.fetchAuth(url, {
       method: "POST",
-      headers: this.getHeaders(null), // Sem content-type JSON para deixar o browser definir multipart/form-data
       body: formData,
     });
     return this.handleResponse<any>(res);
   }
 
   async calcularNesting(data: any): Promise<NestingResult> {
-    const res = await fetch(`${API_BASE_URL}/engenharia/nesting`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/engenharia/nesting`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<NestingResult>(res);
   }
 
   async darBaixaNesting(data: any): Promise<{ status: string; avisos: string[] }> {
-    const res = await fetch(`${API_BASE_URL}/engenharia/dar-baixa-nesting`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/engenharia/dar-baixa-nesting`, {
       method: "POST",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     return this.handleResponse<{ status: string; avisos: string[] }>(res);
   }
 
   async getNestingStatus(): Promise<{ habilitado: boolean }> {
-    const res = await fetch(`${API_BASE_URL}/config/nesting-status`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/config/nesting-status`, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<{ habilitado: boolean }>(res);
   }
 
   async revisarNesting(data: any): Promise<any> {
-    const res = await fetch(`${API_BASE_URL}/orcamentos/revisao-nesting`, {
-      method: 'POST', headers: this.getHeaders(), body: JSON.stringify(data),
+    const res = await this.fetchAuth(`${API_BASE_URL}/orcamentos/revisao-nesting`, {
+      method: 'POST', headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
     });
     return this.handleResponse<any>(res);
   }
@@ -554,9 +646,9 @@ class ApiClient {
   // -------------------------------------------------------------------------
 
   async getDashboardResumo(): Promise<DashboardResumo> {
-    const res = await fetch(`${API_BASE_URL}/dashboard/resumo`, {
+    const res = await this.fetchAuth(`${API_BASE_URL}/dashboard/resumo`, {
       method: "GET",
-      headers: this.getHeaders(),
+      headers: { "Content-Type": "application/json" },
     });
     return this.handleResponse<DashboardResumo>(res);
   }

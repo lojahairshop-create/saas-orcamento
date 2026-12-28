@@ -21,42 +21,44 @@ export const KPICard: React.FC<KPICardProps> = ({
   trend,
   trendDirection = "up",
 }) => {
-  const borderColors = {
-    blue: "border-l-4 border-l-blue-500",
-    emerald: "border-l-4 border-l-teal-500",
-    amber: "border-l-4 border-l-amber-500",
-    red: "border-l-4 border-l-red-400",
+  const accentColors = {
+    blue: "border-t-2 border-t-slate-900",
+    emerald: "border-t-2 border-t-teal-600",
+    amber: "border-t-2 border-t-amber-500",
+    red: "border-t-2 border-t-red-500",
   };
 
   const iconColors = {
-    blue: "text-teal-500 bg-blue-50 border-blue-100",
-    emerald: "text-teal-500 bg-teal-50 border-teal-100",
-    amber: "text-amber-500 bg-amber-50 border-amber-100",
-    red: "text-red-500 bg-red-50 border-red-100",
+    blue: "text-slate-700 bg-slate-100 border-slate-200",
+    emerald: "text-teal-700 bg-teal-50 border-teal-200",
+    amber: "text-amber-700 bg-amber-50 border-amber-200",
+    red: "text-red-600 bg-red-50 border-red-200",
   };
 
   return (
-    <Card className={`${borderColors[color]} flex items-center justify-between p-6`} hoverEffect>
-      <div className="flex flex-col gap-1">
-        <span className="text-xs font-semibold text-slate-600 tracking-wider uppercase">
-          {label}
-        </span>
-        <span className="text-2xl font-bold text-slate-800 tracking-tight mt-1">
-          {value}
-        </span>
-        {trend && (
-          <span
-            className={`text-[10px] font-medium mt-1.5 flex items-center gap-1 ${
-              trendDirection === "up" ? "text-teal-500" : "text-red-400"
-            }`}
-          >
-            {trendDirection === "up" ? "▲" : "▼"} {trend}
+    <Card className={`${accentColors[color]} p-5`} hoverEffect>
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-col gap-1 min-w-0">
+          <span className="text-[11px] font-semibold text-slate-500 tracking-wider uppercase">
+            {label}
           </span>
-        )}
-      </div>
+          <span className="text-2xl font-bold text-slate-900 tracking-tight tabular-nums mt-0.5 truncate">
+            {value}
+          </span>
+          {trend && (
+            <span
+              className={`text-[11px] font-medium mt-1 ${
+                trendDirection === "up" ? "text-slate-500" : "text-red-600"
+              }`}
+            >
+              {trend}
+            </span>
+          )}
+        </div>
 
-      <div className={`h-11 w-11 rounded-xl border flex items-center justify-center ${iconColors[color]}`}>
-        <Icon className="h-5 w-5" />
+        <div className={`h-9 w-9 rounded-lg border flex items-center justify-center shrink-0 ${iconColors[color]}`}>
+          <Icon className="h-4.5 w-4.5" />
+        </div>
       </div>
     </Card>
   );

@@ -119,7 +119,7 @@ async def _ler_pdfs(arquivos, *, max_files: int = MAX_FILES, max_total: int = MA
 
 
 class ConfigurarProvedorLocalPayload(BaseModel):
-    api_key: str = Field(min_length=20, max_length=300)
+    api_key: str | None = Field(default=None, max_length=300)
     modelo: str = Field(default=MODELO_PADRAO, max_length=40)
 
 
@@ -175,7 +175,7 @@ async def chat_orcamentista_ff(
             raise HTTPException(503, 'Agente IA desabilitado.')
         chave, modelo, _ = obter_credencial_openai()
         if not chave or not modelo:
-            raise HTTPException(503, 'Configure sua chave da OpenAI no topo da tela para usar o Chat Orçamentista.')
+            raise HTTPException(503, 'Provedor de IA não configurado. Acesse Configurações → IA & Prompt FF para configurar a credencial.')
         if len(mensagem) > 30000:
             raise HTTPException(400, 'Mensagem muito longa (máximo 30.000 caracteres).')
 
@@ -228,7 +228,7 @@ async def chat_orcamentista_ff(
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code
             if code in (401, 403):
-                raise HTTPException(401, 'Chave OpenAI inválida ou sem permissão. Confira sua chave sk-...') from None
+                raise HTTPException(422, 'Credencial do provedor de IA inválida ou sem permissão. Verifique em Configurações → IA & Prompt FF.') from None
             if code == 429:
                 raise HTTPException(429, 'Limite ou créditos da conta OpenAI excedidos (HTTP 429). Confira o saldo na OpenAI.') from None
             raise HTTPException(502, f'Erro na comunicação com a OpenAI (HTTP {code}). Tente novamente.') from None
@@ -385,7 +385,7 @@ async def extrair_orcamento_ia_endpoint(
         except Exception as exc:
             import httpx
             if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403):
-                raise HTTPException(401, 'Chave OpenAI inválida ou sem permissão. Confira sua chave sk-...') from None
+                raise HTTPException(422, 'Credencial do provedor de IA inválida ou sem permissão. Verifique em Configurações → IA & Prompt FF.') from None
             if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
                 raise HTTPException(429, 'Limite/créditos da conta OpenAI excedidos (HTTP 429). Confira o saldo na OpenAI.') from None
             raise HTTPException(502, 'Falha na leitura visual da OpenAI. Verifique sua conexão ou chave.') from None

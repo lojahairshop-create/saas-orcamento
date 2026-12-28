@@ -521,7 +521,9 @@ def test_configurar_provedor_local_seguranca_e_extracao_ia(monkeypatch, tmp_path
         assert r_save.status_code == 200
         assert r_save.json()["openai_configurada"] is True
         assert "123456789012" not in r_save.text
-        assert r_save.json()["chave_mascarada"].endswith("abcd")
+        assert "abcd" not in r_save.text
+        assert "sk-proj" not in r_save.text
+        assert r_save.json()["chave_mascarada"] == "protegida"
 
         r_ia = client.post(
             "/agente-ia/extrair-orcamento-ia",

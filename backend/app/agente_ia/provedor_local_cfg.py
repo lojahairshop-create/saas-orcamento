@@ -31,10 +31,8 @@ def _caminho_config_local() -> Path:
 
 
 def mascarar_chave(chave: str) -> str:
-    limpa = (chave or "").strip()
-    if len(limpa) <= 10:
-        return "configurada"
-    return f"{limpa[:6]}...{limpa[-4:]}"
+    """Nunca expõe prefixo, sufixo ou caracteres reais da chave da API ao frontend."""
+    return "protegida" if (chave or "").strip() else ""
 
 
 def obter_credencial_openai() -> Tuple[Optional[str], Optional[str], str]:
@@ -58,17 +56,29 @@ def obter_credencial_openai() -> Tuple[Optional[str], Optional[str], str]:
     return None, None, "ausente"
 
 
-def salvar_credencial_local(api_key: str, modelo: str = MODELO_PADRAO) -> dict:
+def salvar_credencial_local(api_key: Optional[str] = None, modelo: str = MODELO_PADRAO) -> dict:
     if not ambiente_local_homologacao():
         raise PermissionError("Configuração local de chave só é permitida no ambiente local de homologação.")
-    limpa = (api_key or "").strip()
-    if not limpa or len(limpa) < 20 or not limpa.startswith("sk-") or any(c.isspace() for c in limpa):
-        raise ValueError("Informe uma chave válida da OpenAI (iniciada por 'sk-').")
     mod = (modelo or MODELO_PADRAO).strip()
     if mod not in MODELOS_PERMITIDOS:
         mod = MODELO_PADRAO
 
     arq = _caminho_config_local()
+    chave_atual = ""
+    if arq.is_file():
+        try:
+            chave_atual = str(json.loads(arq.read_text(encoding="utf-8")).get("api_key") or "").strip()
+        except Exception:
+            chave_atual = ""
+
+    limpa = (api_key or "").strip() if api_key is not None else ""
+    if not limpa:
+        if not chave_atual:
+            raise ValueError("Informe uma chave válida da OpenAI (iniciada por 'sk-').")
+        limpa = chave_atual
+    elif len(limpa) < 20 or not limpa.startswith("sk-") or any(c.isspace() for c in limpa):
+        raise ValueError("Informe uma chave válida da OpenAI (iniciada por 'sk-').")
+
     arq.parent.mkdir(parents=True, exist_ok=True)
     arq.write_text(json.dumps({"api_key": limpa, "modelo": mod}, ensure_ascii=False), encoding="utf-8")
     if os.name != "nt":

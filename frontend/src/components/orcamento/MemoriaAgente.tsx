@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { api } from "@/lib/api";
 
 const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 export type Referencia = {
@@ -17,12 +18,12 @@ const campos = [
 const nomeEscopo = (e: string) => e === "peca" ? "Peça e revisão" : e === "referencia" ? "Material e espessura" : "Pontual";
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = localStorage.getItem("token");
-  if (!token) throw new Error("Sua sessão expirou.");
-  const res = await fetch(base + "/agente-ia/memoria" + path, {
-    ...init, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-    signal: AbortSignal.timeout(20000)
+  const res = await api.fetchAuth(base + "/agente-ia/memoria" + path, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init.headers || {}) },
+    signal: AbortSignal.timeout(20000),
   });
+  if (res.status === 401) throw new Error("Sua sessão expirou. Faça login novamente.");
   const data = await res.json();
   if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Confira os dados ou tente novamente.");
   return data as T;

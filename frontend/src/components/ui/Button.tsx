@@ -22,25 +22,25 @@ export const Button: React.FC<ButtonProps> = ({
   const isSpinnerLoading = loading || isLoading;
 
   const baseStyles =
-    "inline-flex items-center justify-center font-medium rounded-xl transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-teal-500 disabled:opacity-50 disabled:pointer-events-none cursor-pointer";
+    "inline-flex items-center justify-center font-semibold rounded-lg transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-teal-600/40 disabled:opacity-50 disabled:pointer-events-none cursor-pointer";
 
   const variants = {
     primary:
-      "bg-teal-500 hover:bg-teal-600 text-white shadow-sm shadow-teal-500/20 border border-teal-600/30 active:scale-[0.98]",
+      "bg-teal-700 hover:bg-teal-800 text-white shadow-2xs border border-teal-800/30",
     secondary:
-      "bg-gray-100 hover:bg-gray-200 text-slate-700 border border-gray-200 active:scale-[0.98]",
+      "bg-slate-100 hover:bg-slate-200/80 text-slate-800 border border-slate-200",
     danger:
-      "bg-red-500 hover:bg-red-600 text-white shadow-sm border border-red-600/30 active:scale-[0.98]",
+      "bg-red-600 hover:bg-red-700 text-white shadow-2xs border border-red-700/30",
     ghost:
-      "text-slate-500 hover:text-slate-800 hover:bg-gray-100",
+      "text-slate-600 hover:text-slate-900 hover:bg-slate-100",
     outline:
-      "bg-transparent border border-gray-200 hover:bg-gray-50 text-slate-700",
+      "bg-white border border-slate-300 hover:bg-slate-50 text-slate-700",
   };
 
   const sizes = {
     sm: "px-3 py-1.5 text-xs",
-    md: "px-4 py-2.5 text-sm",
-    lg: "px-6 py-3 text-base",
+    md: "px-4 py-2 text-sm",
+    lg: "px-5 py-2.5 text-sm",
   };
 
   return (
@@ -51,7 +51,7 @@ export const Button: React.FC<ButtonProps> = ({
     >
       {isSpinnerLoading && (
         <svg
-          className="animate-spin -ml-1 mr-2 h-4 w-4 text-current"
+          className="animate-spin -ml-1 mr-2 h-3.5 w-3.5 text-current"
           xmlns="http://www.w3.org/2000/svg"
           fill="none"
           viewBox="0 0 24 24"

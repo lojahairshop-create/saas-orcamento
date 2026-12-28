@@ -10,13 +10,10 @@ const LayoutContent: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#f8f9fc] flex flex-col items-center justify-center gap-4">
-        <div className="relative w-12 h-12 flex items-center justify-center">
-          <div className="absolute inset-0 rounded-full border-2 border-[#2ec4b6]/20 border-t-[#2ec4b6] animate-spin" />
-          <div className="w-5 h-5 rounded-full bg-[#2ec4b6]/20 animate-ping" />
-        </div>
-        <span className="text-xs font-semibold text-slate-500 tracking-wider uppercase animate-pulse">
-          Carregando Sessão...
+      <div className="min-h-screen bg-[#f4f6f9] flex flex-col items-center justify-center gap-3">
+        <div className="h-9 w-9 rounded-full border-2 border-slate-200 border-t-teal-700 animate-spin" />
+        <span className="text-xs font-semibold text-slate-500 tracking-wider uppercase">
+          Autenticando...
         </span>
       </div>
     );
@@ -27,11 +24,11 @@ const LayoutContent: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   }
 
   return (
-    <div className="min-h-screen bg-[#f8f9fc] text-slate-800 flex">
+    <div className="min-h-screen bg-[#f4f6f9] text-slate-800 flex">
       <Sidebar />
-      <div className="flex-1 pl-64 flex flex-col min-h-screen">
+      <div className="flex-1 pl-60 flex flex-col min-h-screen min-w-0">
         <Header />
-        <main className="flex-1 p-8 overflow-y-auto">
+        <main className="flex-1 px-6 py-6 overflow-y-auto">
           {children}
         </main>
       </div>

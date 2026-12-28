@@ -1,7 +1,9 @@
 ﻿"use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import AppLayout from "@/components/layout/AppLayout";
+import ConfiguracaoIATab from "@/components/configuracoes/ConfiguracaoIATab";
 import { Card } from "@/components/ui/Card";
 import { Table, TableRow, TableCell } from "@/components/ui/Table";
 import { Input } from "@/components/ui/Input";
@@ -36,6 +38,7 @@ import {
   Image,
   Wrench,
   AlertTriangle,
+  Sparkles,
 } from "lucide-react";
 
 const METODO_DOBRA_LABELS: Record<MetodoDobra, string> = {
@@ -56,10 +59,16 @@ const EMPTY_DOBRA_FORM = {
   origem_calibracao: "",
 };
 
-export default function ConfiguracoesPage() {
-  const [activeTab, setActiveTab] = useState<
-    "impostos" | "materiais" | "laser" | "dobras" | "custos" | "empresa"
-  >("impostos");
+type ConfigTab = "impostos" | "materiais" | "laser" | "dobras" | "custos" | "empresa" | "ia";
+
+function ConfiguracoesContent() {
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab") as ConfigTab | null;
+  const [activeTab, setActiveTab] = useState<ConfigTab>(
+    tabParam && ["impostos", "materiais", "laser", "dobras", "custos", "empresa", "ia"].includes(tabParam)
+      ? tabParam
+      : "ia"
+  );
   const [loading, setLoading] = useState(true);
   const [saveLoading, setSaveLoading] = useState(false);
 
@@ -111,7 +120,17 @@ export default function ConfiguracoesPage() {
   const [dobraSuccess, setDobraSuccess] = useState<string | null>(null);
   const [dobraSaving, setDobraSaving] = useState(false);
 
+  useEffect(() => {
+    if (tabParam && ["impostos", "materiais", "laser", "dobras", "custos", "empresa", "ia"].includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, [tabParam]);
+
   async function loadData() {
+    if (activeTab === "ia") {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       if (activeTab === "impostos" || activeTab === "empresa") {
@@ -464,75 +483,88 @@ export default function ConfiguracoesPage() {
       <div className="flex flex-col gap-6">
         {/* Title */}
         <div>
-          <h1 className="text-xl font-bold text-slate-800">Painel Administrativo</h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Configure taxas de impostos, tabelas de preço de matérias-primas e custos operacionais
+          <h1 className="text-xl font-bold text-slate-900 tracking-tight">Configurações do Sistema</h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Gerencie IA & Prompt FF, taxas fiscais, tabelas de matéria-prima, calibrações de dobra e custos/hora
           </p>
         </div>
 
         {/* Tab Selector */}
-        <div className="flex flex-wrap border-b border-gray-200 gap-1 bg-white rounded-xl p-1 max-w-4xl">
+        <div className="flex flex-wrap border border-slate-200 gap-1 bg-white rounded-xl p-1.5 shadow-2xs">
           <button
-            onClick={() => setActiveTab("impostos")}
-            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
-              activeTab === "impostos"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-slate-600 hover:text-slate-700 hover:bg-gray-50"
+            onClick={() => setActiveTab("ia")}
+            className={`flex-1 min-w-[130px] flex items-center justify-center gap-2 py-2 px-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
+              activeTab === "ia"
+                ? "bg-slate-900 text-white shadow-2xs"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
             }`}
           >
-            <FileText className="h-4.5 w-4.5" /> Impostos / UFs
+            <Sparkles className="h-4 w-4" /> IA & Prompt FF
+          </button>
+          <button
+            onClick={() => setActiveTab("impostos")}
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2 px-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
+              activeTab === "impostos"
+                ? "bg-slate-900 text-white shadow-2xs"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+            }`}
+          >
+            <FileText className="h-4 w-4" /> Impostos / UFs
           </button>
           <button
             onClick={() => setActiveTab("empresa")}
-            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2 px-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
               activeTab === "empresa"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-slate-600 hover:text-slate-700 hover:bg-gray-50"
+                ? "bg-slate-900 text-white shadow-2xs"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
             }`}
           >
-            <Building className="h-4.5 w-4.5" /> Dados da Empresa
+            <Building className="h-4 w-4" /> Empresa
           </button>
           <button
             onClick={() => setActiveTab("materiais")}
-            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2 px-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
               activeTab === "materiais"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-slate-600 hover:text-slate-700 hover:bg-gray-50"
+                ? "bg-slate-900 text-white shadow-2xs"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
             }`}
           >
-            <DollarSign className="h-4.5 w-4.5" /> Materiais
+            <DollarSign className="h-4 w-4" /> Materiais
           </button>
           <button
             onClick={() => setActiveTab("laser")}
-            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2 px-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
               activeTab === "laser"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-slate-600 hover:text-slate-700 hover:bg-gray-50"
+                ? "bg-slate-900 text-white shadow-2xs"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
             }`}
           >
-            <Zap className="h-4.5 w-4.5" /> Laser / Peck
+            <Zap className="h-4 w-4" /> Laser / Peck
           </button>
           <button
             onClick={() => setActiveTab("dobras")}
-            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2 px-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
               activeTab === "dobras"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-slate-600 hover:text-slate-700 hover:bg-gray-50"
+                ? "bg-slate-900 text-white shadow-2xs"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
             }`}
           >
-            <Wrench className="h-4.5 w-4.5" /> Dobras / Fator K
+            <Wrench className="h-4 w-4" /> Dobras / Fator K
           </button>
           <button
             onClick={() => setActiveTab("custos")}
-            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2.5 px-2 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
+            className={`flex-1 min-w-[120px] flex items-center justify-center gap-2 py-2 px-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-all duration-150 ${
               activeTab === "custos"
-                ? "bg-blue-600 text-white shadow-sm"
-                : "text-slate-600 hover:text-slate-700 hover:bg-gray-50"
+                ? "bg-slate-900 text-white shadow-2xs"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
             }`}
           >
-            <Clock className="h-4.5 w-4.5" /> Custos / Hora
+            <Clock className="h-4 w-4" /> Custos / Hora
           </button>
         </div>
+
+        {/* Tab 0: IA & Prompt FF */}
+        {activeTab === "ia" && <ConfiguracaoIATab />}
 
         {/* Tab 1: Impostos */}
         {activeTab === "impostos" && !loading && (
@@ -1337,12 +1369,28 @@ export default function ConfiguracoesPage() {
         )}
 
         {/* Loader generic fallback */}
-        {loading && (
+        {loading && activeTab !== "ia" && (
           <div className="h-64 flex items-center justify-center">
-            <div className="animate-spin rounded-full h-8 w-8 border-2 border-blue-500 border-t-transparent" />
+            <div className="animate-spin rounded-full h-8 w-8 border-2 border-teal-700 border-t-transparent" />
           </div>
         )}
       </div>
     </AppLayout>
+  );
+}
+
+export default function ConfiguracoesPage() {
+  return (
+    <Suspense
+      fallback={
+        <AppLayout>
+          <div className="h-64 flex items-center justify-center">
+            <div className="animate-spin rounded-full h-8 w-8 border-2 border-teal-700 border-t-transparent" />
+          </div>
+        </AppLayout>
+      }
+    >
+      <ConfiguracoesContent />
+    </Suspense>
   );
 }

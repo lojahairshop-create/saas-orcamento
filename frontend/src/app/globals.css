@@ -2,28 +2,28 @@
 
 @theme {
   --font-sans: var(--font-sans);
-  
-  --color-primary: #2ec4b6;
-  --color-primary-hover: #23a093;
-  --color-primary-light: #e6f7f6;
-  --color-secondary: #4f9cf7;
-  
+
+  --color-primary: #0f766e;
+  --color-primary-hover: #115e59;
+  --color-primary-light: #f0fdfa;
+  --color-secondary: #0f172a;
+
   --color-text-title: #0f172a;
   --color-text-body: #334155;
   --color-text-muted: #64748b;
-  
-  --color-bg-main: #f8f9fc;
+
+  --color-bg-main: #f4f6f9;
   --color-bg-card: #ffffff;
   --color-bg-input: #ffffff;
-  
+
   --color-border: #e2e8f0;
 }
 
 @layer utilities {
   .glass-card {
     background: #ffffff;
-    border-radius: 16px;
-    box-shadow: 0 2px 12px rgba(0,0,0,0.05);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
     border: 1px solid var(--color-border);
   }
 
@@ -32,18 +32,18 @@
     border: 1px solid #cbd5e1;
     color: #0f172a;
     border-radius: 8px;
-    padding: 0.5rem 1rem;
-    transition: all 0.2s ease;
+    padding: 0.5rem 0.75rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
 
   .glass-input::placeholder {
     color: #94a3b8;
   }
-  
+
   .glass-input:focus {
     outline: none;
     border-color: var(--color-primary);
-    box-shadow: 0 0 0 3px rgba(46, 196, 182, 0.15);
+    box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12);
   }
 }
 
@@ -51,9 +51,9 @@
   body {
     background-color: var(--color-bg-main);
     color: var(--color-text-body);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
-  /* Scrollbar styles */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -65,14 +65,13 @@
 
   ::-webkit-scrollbar-thumb {
     background: #cbd5e1;
-    border-radius: 4px;
+    border-radius: 3px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
     background: #94a3b8;
   }
 
-  /* Hide number input spin */
   input[type="number"]::-webkit-inner-spin-button,
   input[type="number"]::-webkit-outer-spin-button {
     -webkit-appearance: none;

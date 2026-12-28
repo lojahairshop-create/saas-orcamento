@@ -8,8 +8,8 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "MetalCut Pro | Sistema de Orçamentos Metalúrgicos",
-  description: "Cálculos e orçamentos metalúrgicos com corte laser e nesting",
+  title: "MetalCut Pro | Orçamentista Industrial",
+  description: "Plataforma industrial de orçamentos metalúrgicos, corte laser, dobra e caldeiraria",
 };
 
 export default function RootLayout({
@@ -20,7 +20,7 @@ export default function RootLayout({
   return (
     <html lang="pt-BR">
       <body
-        className={`${inter.variable} antialiased bg-[#f8f9fc] min-h-screen text-slate-800`}
+        className={`${inter.variable} antialiased bg-[#f4f6f9] min-h-screen text-slate-800`}
       >
         {children}
       </body>

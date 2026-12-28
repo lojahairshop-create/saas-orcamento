@@ -87,28 +87,22 @@ export default function OrcamentoDetailPage() {
     }
   };
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     if (!orcamento) return;
-    const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-    const token = localStorage.getItem("token") || "";
-    const printUrl = `${apiBaseUrl}/orcamentos/${orcamento.id}/html?token=${encodeURIComponent(token)}&exibir_processos=${exibirProcessos}`;
-    window.open(printUrl, "_blank");
+    const ok = await api.abrirDocumentoHtml(`/orcamentos/${orcamento.id}/html?exibir_processos=${exibirProcessos}`);
+    if (!ok) setStatusErro("Não foi possível abrir o PDF comercial.");
   };
 
-  const handleDownloadNestingPdf = () => {
+  const handleDownloadNestingPdf = async () => {
     if (!orcamento) return;
-    const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-    const token = localStorage.getItem("token") || "";
-    const printUrl = `${apiBaseUrl}/orcamentos/${orcamento.id}/nesting-html?token=${encodeURIComponent(token)}`;
-    window.open(printUrl, "_blank");
+    const ok = await api.abrirDocumentoHtml(`/orcamentos/${orcamento.id}/nesting-html`);
+    if (!ok) setStatusErro("Não foi possível abrir o PDF do arranjo.");
   };
 
-  const handleDownloadRelatorio = () => {
+  const handleDownloadRelatorio = async () => {
     if (!orcamento) return;
-    const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-    const token = localStorage.getItem("token") || "";
-    const printUrl = `${apiBaseUrl}/orcamentos/${orcamento.id}/relatorio-html?token=${encodeURIComponent(token)}`;
-    window.open(printUrl, "_blank");
+    const ok = await api.abrirDocumentoHtml(`/orcamentos/${orcamento.id}/relatorio-html`);
+    if (!ok) setStatusErro("Não foi possível abrir o relatório de custos.");
   };
 
   // Removida chamada runNestingAnalysis, pois agora os dados vêm de orcamento.nesting_json
@@ -121,7 +115,7 @@ export default function OrcamentoDetailPage() {
     return (
       <AppLayout>
         <div className="h-96 flex items-center justify-center">
-          <div className="animate-spin rounded-full h-10 w-10 border-2 border-blue-500 border-t-transparent" />
+          <div className="animate-spin rounded-full h-9 w-9 border-2 border-teal-700 border-t-transparent" />
         </div>
       </AppLayout>
     );
@@ -141,9 +135,9 @@ export default function OrcamentoDetailPage() {
           <div className="flex flex-wrap items-start gap-2">
             {orcamento.status !== OrcamentoStatus.APROVADO && (
               <Button
-                variant="primary"
+                variant="outline"
                 onClick={() => router.push(`/orcamentos/novo?id=${orcamento.id}`)}
-                className="flex items-center gap-1.5 !bg-blue-600 hover:!bg-blue-700 !text-white !border-none"
+                className="flex items-center gap-1.5"
               >
                 <Edit className="h-4 w-4" /> Editar Orçamento
               </Button>

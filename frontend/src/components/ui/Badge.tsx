@@ -11,62 +11,68 @@ export const Badge: React.FC<BadgeProps> = ({ status, variant, children, classNa
   if (status) {
     const normStatus = status.toLowerCase();
 
-    const config: Record<string, { bg: string; text: string; label: string }> = {
+    const config: Record<string, { bg: string; text: string; dot: string; label: string }> = {
       rascunho: {
-        bg: "bg-gray-100 border-gray-200",
+        bg: "bg-slate-100 border-slate-200",
         text: "text-slate-600",
+        dot: "bg-slate-400",
         label: "Rascunho",
       },
       pendente: {
         bg: "bg-amber-50 border-amber-200",
-        text: "text-amber-700",
+        text: "text-amber-800",
+        dot: "bg-amber-500",
         label: "Pendente",
       },
       aprovado: {
-        bg: "bg-teal-50 border-teal-200",
-        text: "text-teal-700",
+        bg: "bg-emerald-50 border-emerald-200",
+        text: "text-emerald-800",
+        dot: "bg-emerald-600",
         label: "Aprovado",
       },
       reprovado: {
         bg: "bg-red-50 border-red-200",
         text: "text-red-700",
+        dot: "bg-red-500",
         label: "Reprovado",
       },
       cancelado: {
-        bg: "bg-gray-200 border-gray-300",
+        bg: "bg-slate-100 border-slate-300",
         text: "text-slate-500",
+        dot: "bg-slate-400",
         label: "Cancelado",
       },
     };
 
     const item = config[normStatus] || {
       bg: "bg-teal-50 border-teal-200",
-      text: "text-teal-700",
+      text: "text-teal-800",
+      dot: "bg-teal-600",
       label: status,
     };
 
     return (
       <span
-        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${item.bg} ${item.text} ${className}`}
+        className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-semibold border ${item.bg} ${item.text} ${className}`}
         {...props}
       >
-        <span className="w-1.5 h-1.5 rounded-full bg-current mr-1.5 animate-pulse" />
+        <span className={`w-1.5 h-1.5 rounded-full ${item.dot} mr-1.5`} />
         {item.label}
       </span>
     );
   }
 
   const variants = {
-    default: "bg-gray-100 text-slate-700 border-gray-200",
-    success: "bg-teal-50 text-teal-700 border-teal-200",
-    warning: "bg-amber-50 text-amber-700 border-amber-200",
+    default: "bg-slate-100 text-slate-700 border-slate-200",
+    success: "bg-emerald-50 text-emerald-800 border-emerald-200",
+    warning: "bg-amber-50 text-amber-800 border-amber-200",
     danger: "bg-red-50 text-red-700 border-red-200",
-    info: "bg-blue-50 text-blue-700 border-blue-200",
+    info: "bg-slate-100 text-slate-800 border-slate-300",
   };
 
   return (
     <span
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${variants[variant || "default"]} ${className}`}
+      className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-semibold border ${variants[variant || "default"]} ${className}`}
       {...props}
     >
       {children}

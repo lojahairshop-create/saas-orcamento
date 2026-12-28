@@ -111,36 +111,30 @@ export default function OrcamentosListPage() {
     }
   };
 
-  const handleDownloadPdf = (id: string, numero: string) => {
-    const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-    const token = localStorage.getItem("token") || "";
-    const printUrl = `${apiBaseUrl}/orcamentos/${id}/html?token=${encodeURIComponent(token)}`;
-    window.open(printUrl, "_blank");
+  const handleDownloadPdf = async (id: string, _numero: string) => {
+    const ok = await api.abrirDocumentoHtml(`/orcamentos/${id}/html`);
+    if (!ok) {
+      alert("Não foi possível abrir o PDF. Verifique se sua sessão está ativa.");
+    }
   };
 
   const formatCurrency = (val: number) => {
     return val.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   };
 
-  // Filtragem local por cliente (caso o termo de pesquisa seja digitado)
-  const filteredOrcamentos = orcamentos.filter((orc) =>
-    orc.cliente_nome.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    orc.numero.toLowerCase().includes(searchTerm.toLowerCase())
-  );
-
   return (
     <AppLayout>
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-5">
         {/* Header */}
-        <div className="flex justify-between items-center">
+        <div className="flex flex-wrap justify-between items-center gap-3">
           <div>
-            <h1 className="text-xl font-bold text-slate-800">Gestão de Orçamentos</h1>
-            <p className="text-xs text-slate-500 mt-1">
-              Visualize, edite, exporte em PDF ou gerencie o status de suas propostas
+            <h1 className="text-xl font-bold text-slate-900 tracking-tight">Orçamentos</h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Busque em toda a base, exporte PDFs oficiais ou aprove diretamente para gerar OP
             </p>
           </div>
           <Link href="/orcamentos/novo">
-            <Button size="sm" className="flex items-center gap-2">
+            <Button size="sm" className="flex items-center gap-1.5">
               <Plus className="h-4 w-4" /> Novo Orçamento
             </Button>
           </Link>
@@ -193,29 +187,29 @@ export default function OrcamentosListPage() {
         <Card>
           {loading ? (
             <div className="h-64 flex items-center justify-center">
-              <div className="animate-spin rounded-full h-8 w-8 border-2 border-blue-500 border-t-transparent" />
+              <div className="animate-spin rounded-full h-8 w-8 border-2 border-teal-700 border-t-transparent" />
             </div>
-          ) : filteredOrcamentos.length > 0 ? (
+          ) : orcamentos.length > 0 ? (
             <div className="flex flex-col gap-4">
-              <Table headers={["Nº Orçamento", "Cliente", "Estado", "Data Criação", "Valor Total", "Status", "Ações"]}>
-                {filteredOrcamentos.map((orc) => (
+              <Table headers={["Nº Orçamento", "Cliente", "UF", "Data Criação", "Valor Total", "Status", "Ações"]}>
+                {orcamentos.map((orc) => (
                   <TableRow key={orc.id}>
-                    <TableCell className="font-bold text-slate-800">{orc.numero}</TableCell>
-                    <TableCell>{orc.cliente_nome}</TableCell>
-                    <TableCell className="text-center">{orc.cliente_estado}</TableCell>
-                    <TableCell>{new Date(orc.created_at).toLocaleDateString("pt-BR")}</TableCell>
-                    <TableCell>{formatCurrency(orc.total_preco)}</TableCell>
+                    <TableCell className="font-semibold text-slate-900 font-mono">{orc.numero}</TableCell>
+                    <TableCell className="font-medium text-slate-800">{orc.cliente_nome}</TableCell>
+                    <TableCell className="text-center text-slate-500">{orc.cliente_estado}</TableCell>
+                    <TableCell className="text-slate-500 tabular-nums">{new Date(orc.created_at).toLocaleDateString("pt-BR")}</TableCell>
+                    <TableCell className="font-semibold text-slate-900 tabular-nums">{formatCurrency(orc.total_preco)}</TableCell>
                     <TableCell>
                       <Badge status={orc.status} />
                     </TableCell>
-                    <TableCell className="flex flex-wrap items-center gap-2">
+                    <TableCell className="flex flex-wrap items-center gap-1.5">
                       {producaoHabilitada && ["rascunho","pendente"].includes(orc.status) && <>
-                        <Button size="sm" variant="ghost" title="Aprovar e gerar ordem de produção" disabled={!!decidindoId} onClick={()=>setPrazoAlvo({id:orc.id,numero:orc.numero})} className="text-teal-700"><Check className="h-4 w-4"/> Aprovar</Button>
-                        <Button size="sm" variant="ghost" title="Reprovar sem gerar ordem" disabled={!!decidindoId} onClick={()=>decidir(orc.id,"reprovado")} className="text-red-700"><X className="h-4 w-4"/> Reprovar</Button>
+                        <Button size="sm" variant="ghost" title="Aprovar e gerar ordem de produção" disabled={!!decidindoId} onClick={()=>setPrazoAlvo({id:orc.id,numero:orc.numero})} className="!text-emerald-700 hover:!bg-emerald-50"><Check className="h-3.5 w-3.5 mr-1"/> Aprovar</Button>
+                        <Button size="sm" variant="ghost" title="Reprovar sem gerar ordem" disabled={!!decidindoId} onClick={()=>decidir(orc.id,"reprovado")} className="!text-red-600 hover:!bg-red-50"><X className="h-3.5 w-3.5 mr-1"/> Reprovar</Button>
                       </>}
                       <Link href={`/orcamentos/${orc.id}`}>
                         <Button size="sm" variant="ghost" className="p-2" title="Visualizar">
-                          <Eye className="h-4 w-4 text-slate-600 hover:text-slate-800" />
+                          <Eye className="h-4 w-4 text-slate-600 hover:text-slate-900" />
                         </Button>
                       </Link>
 
@@ -226,7 +220,7 @@ export default function OrcamentosListPage() {
                         title="Baixar PDF"
                         onClick={() => handleDownloadPdf(orc.id, orc.numero)}
                       >
-                        <FileDown className="h-4 w-4 text-teal-600 hover:text-blue-200" />
+                        <FileDown className="h-4 w-4 text-teal-700 hover:text-teal-900" />
                       </Button>
 
                       <Button
@@ -237,7 +231,7 @@ export default function OrcamentosListPage() {
                         loading={deletingId === orc.id}
                         onClick={() => handleDelete(orc.id)}
                       >
-                        <Trash2 className="h-4 w-4 text-red-400 hover:text-red-300" />
+                        <Trash2 className="h-4 w-4 text-red-500 hover:text-red-700" />
                       </Button>
                     </TableCell>
                   </TableRow>

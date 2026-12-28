@@ -116,12 +116,12 @@ export default function DashboardPage() {
 
   return (
     <AppLayout>
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-5">
         {/* Title */}
-        <div className="flex justify-between items-center">
+        <div className="flex flex-wrap justify-between items-center gap-3">
           <div>
-            <h1 className="text-xl font-bold text-slate-800">Painel de Resumo</h1>
-            <p className="text-xs text-slate-600 mt-1">Acompanhe seus orçamentos e conversão comercial</p>
+            <h1 className="text-xl font-bold text-slate-900 tracking-tight">Visão Geral</h1>
+            <p className="text-xs text-slate-500 mt-0.5">Acompanhe propostas, faturamento cotado e conversão comercial</p>
           </div>
           <Link href="/orcamentos/novo">
             <Button size="sm">Novo Orçamento</Button>
@@ -129,7 +129,7 @@ export default function DashboardPage() {
         </div>
 
         {/* KPIs Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <KPICard
             label="Faturamento Cotado"
             value={formatCurrency(data?.faturamento_cotado || 0)}
@@ -232,10 +232,10 @@ export default function DashboardPage() {
             <Table headers={["Nº Orçamento", "Cliente", "Data de Criação", "Valor Total", "Status", "Ações"]}>
               {recentOrcamentos.map((orc) => (
                 <TableRow key={orc.id}>
-                  <TableCell className="font-bold text-slate-800">{orc.numero}</TableCell>
-                  <TableCell>{orc.cliente_nome}</TableCell>
-                  <TableCell>{new Date(orc.created_at).toLocaleDateString("pt-BR")}</TableCell>
-                  <TableCell>{formatCurrency(orc.total_preco)}</TableCell>
+                  <TableCell className="font-semibold text-slate-900 font-mono">{orc.numero}</TableCell>
+                  <TableCell className="font-medium text-slate-800">{orc.cliente_nome}</TableCell>
+                  <TableCell className="text-slate-500 tabular-nums">{new Date(orc.created_at).toLocaleDateString("pt-BR")}</TableCell>
+                  <TableCell className="font-semibold text-slate-900 tabular-nums">{formatCurrency(orc.total_preco)}</TableCell>
                   <TableCell>
                     <Badge status={orc.status} />
                   </TableCell>

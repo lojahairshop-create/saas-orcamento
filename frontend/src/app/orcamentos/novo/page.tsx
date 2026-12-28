@@ -12,6 +12,7 @@ import { Modal } from "@/components/ui/Modal";
 import NestingReviewEditor from "@/components/orcamento/NestingReviewEditor";
 import NestingComparisonModal from "@/components/orcamento/NestingComparisonModal";
 import NestingPreviewModal from "@/components/orcamento/NestingPreviewModal";
+import ChatOrcamentistaFF from "@/components/orcamento/ChatOrcamentistaFF";
 import { SimulacaoComparacaoResponse } from "@/types";
 import { api } from "@/lib/api";
 import { producaoHabilitada } from "@/lib/producao";
@@ -43,6 +44,7 @@ import {
   CheckCircle,
   X,
   Edit,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -50,6 +52,12 @@ function NovoOrcamentoWizardContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const editId = searchParams.get("id");
+  const modoParam = searchParams.get("modo");
+  const iaHabilitada = process.env.NEXT_PUBLIC_AGENTE_IA_HABILITADO === "true";
+  const [modoCriacao, setModoCriacao] = useState<"ia" | "manual">(() => {
+    if (editId || modoParam === "manual") return "manual";
+    return iaHabilitada ? "ia" : "manual";
+  });
   const [step, setStep] = useState(1);
   const [reviewOpen, setReviewOpen] = useState(false);
   const loadedReview = useRef<any>(null);
@@ -929,42 +937,79 @@ function NovoOrcamentoWizardContent() {
 
   return (
     <AppLayout>
-      <div className="flex flex-col gap-6">
-        {/* Title */}
-        <div>
-          <h1 className="text-xl font-bold text-slate-800">
-            {editId ? "Editar Orçamento" : "Criar Novo Orçamento"}
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Preencha os dados do cliente, importe peças via DXF e revise impostos por margem por dentro
-          </p>
+      <div className="flex flex-col gap-5">
+        {/* Header Unificado: Orçamentista IA + Lançamento Manual em um só lugar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+              {editId ? "Editar Orçamento" : "Novo Orçamento"}
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {modoCriacao === "ia" && !editId
+                ? "Envie desenhos, ZIP ou prints no chat para gerar o orçamento completo automaticamente"
+                : "Lançamento manual detalhado com importação DXF, arranjo de chapas e cálculo por margem"}
+            </p>
+          </div>
+
+          {!editId && iaHabilitada && (
+            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100/90 p-1">
+              <button
+                type="button"
+                onClick={() => setModoCriacao("ia")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                  modoCriacao === "ia"
+                    ? "bg-slate-900 text-white shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Orçamentista IA (Chat)
+              </button>
+              <button
+                type="button"
+                onClick={() => setModoCriacao("manual")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                  modoCriacao === "manual"
+                    ? "bg-slate-900 text-white shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Lançamento Manual
+              </button>
+            </div>
+          )}
         </div>
 
+        {!editId && iaHabilitada && modoCriacao === "ia" ? (
+          <ChatOrcamentistaFF />
+        ) : (
+          <>
         {/* Wizard Steps Indicator */}
-        <div className="flex items-center gap-4 bg-white border border-gray-200 rounded-xl p-4">
+        <div className="flex items-center gap-4 bg-white border border-slate-200 rounded-xl px-5 py-3.5">
           <div className="flex items-center gap-2">
             <span className={`h-6 w-6 rounded-full flex items-center justify-center text-xs font-bold ${
-              step >= 1 ? "bg-blue-600 text-white" : "bg-gray-50 text-slate-500"
+              step >= 1 ? "bg-teal-700 text-white" : "bg-slate-100 text-slate-500"
             }`}>1</span>
-            <span className={`text-xs font-semibold ${step >= 1 ? "text-slate-700" : "text-slate-500"}`}>
+            <span className={`text-xs font-semibold ${step >= 1 ? "text-slate-900" : "text-slate-500"}`}>
               Dados do Cliente
             </span>
           </div>
-          <ChevronRight className="h-4 w-4 text-slate-600" />
+          <ChevronRight className="h-4 w-4 text-slate-400" />
           <div className="flex items-center gap-2">
             <span className={`h-6 w-6 rounded-full flex items-center justify-center text-xs font-bold ${
-              step >= 2 ? "bg-blue-600 text-white" : "bg-gray-50 text-slate-500"
+              step >= 2 ? "bg-teal-700 text-white" : "bg-slate-100 text-slate-500"
             }`}>2</span>
-            <span className={`text-xs font-semibold ${step >= 2 ? "text-slate-700" : "text-slate-500"}`}>
+            <span className={`text-xs font-semibold ${step >= 2 ? "text-slate-900" : "text-slate-500"}`}>
               Peças & Operações
             </span>
           </div>
-          <ChevronRight className="h-4 w-4 text-slate-600" />
+          <ChevronRight className="h-4 w-4 text-slate-400" />
           <div className="flex items-center gap-2">
             <span className={`h-6 w-6 rounded-full flex items-center justify-center text-xs font-bold ${
-              step >= 3 ? "bg-blue-600 text-white" : "bg-gray-50 text-slate-500"
+              step >= 3 ? "bg-teal-700 text-white" : "bg-slate-100 text-slate-500"
             }`}>3</span>
-            <span className={`text-xs font-semibold ${step >= 3 ? "text-slate-700" : "text-slate-500"}`}>
+            <span className={`text-xs font-semibold ${step >= 3 ? "text-slate-900" : "text-slate-500"}`}>
               Revisão & Cálculo
             </span>
           </div>
@@ -2192,6 +2237,8 @@ function NovoOrcamentoWizardContent() {
           onClose={() => setPreviewModalOpen(false)}
           nestingJson={nestingJsonPreview}
         />
+          </>
+        )}
       </div>
     </AppLayout>
   );
@@ -2202,7 +2249,7 @@ export default function NovoOrcamentoWizard() {
     <Suspense fallback={
       <AppLayout>
         <div className="h-96 flex items-center justify-center">
-          <div className="animate-spin rounded-full h-10 w-10 border-2 border-blue-500 border-t-transparent" />
+          <div className="animate-spin rounded-full h-9 w-9 border-2 border-teal-700 border-t-transparent" />
         </div>
       </AppLayout>
     }>
