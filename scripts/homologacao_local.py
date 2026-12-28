@@ -342,6 +342,15 @@ def main() -> None:
                 print("Nao foi possivel encerrar o Supabase local. Consulte o guia.", file=sys.stderr)
 
 
+def credencial_local_configurada(work: Path) -> bool:
+    """Somente disponibilidade; o backend lê e protege a credencial."""
+    try:
+        dados = json.loads((work / 'openai_provider.json').read_text(encoding='utf-8'))
+        return bool(dados.get('api_key_dpapi') or dados.get('api_key'))
+    except (OSError, ValueError):
+        return False
+
+
 def run_session(work: Path, env: dict, cli: list[str], npm: str, node: str) -> None:
     # CLI 3.7 só usa remoto quando se passa --remote, que jamais usamos.
     run(cli + ["migration", "up"], work, env, True)
@@ -360,8 +369,8 @@ def run_session(work: Path, env: dict, cli: list[str], npm: str, node: str) -> N
     install_if_changed(node_marker, frontend / "package-lock.json", [npm, "ci", "--no-audit", "--no-fund"], frontend, env)
     password = prepare_user(service)
     openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
-    openai_mod = os.environ.get("AGENTE_IA_MODELO", "").strip() or ("gpt-4o" if openai_key else "")
-    chat_flag = "true" if openai_key else "false"
+    openai_mod = os.environ.get("AGENTE_IA_MODELO", "").strip()
+    chat_flag = "true" if openai_key or credencial_local_configurada(work) else "false"
     api_env = {**env, **dict.fromkeys(FLAGS, "true"), "TRUE_SHAPE_ENABLED": "true",
                "NESTING_2D_HABILITADO": "true", "SUPABASE_URL": SUPABASE_URL,
                "SUPABASE_KEY": anon, "SUPABASE_SERVICE_KEY": service,

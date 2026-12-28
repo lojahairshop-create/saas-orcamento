@@ -11,6 +11,16 @@ import homologacao_local as h
 
 
 class HomologacaoLocalTests(unittest.TestCase):
+    def test_inicializador_reconhece_credencial_protegida(self):
+        with tempfile.TemporaryDirectory() as pasta:
+            work = Path(pasta)
+            self.assertFalse(h.credencial_local_configurada(work))
+            arquivo = work / 'openai_provider.json'
+            arquivo.write_text(json.dumps({'api_key_dpapi':'blob-sintetico','modelo':'gpt-6.2-sol'}),encoding='utf-8')
+            self.assertTrue(h.credencial_local_configurada(work))
+            arquivo.write_text('{}',encoding='utf-8')
+            self.assertFalse(h.credencial_local_configurada(work))
+
     def test_config_and_ports(self):
         cfg = tomllib.loads(h.CONFIG)
         self.assertEqual(cfg["project_id"], h.PROJECT)

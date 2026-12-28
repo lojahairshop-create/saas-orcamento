@@ -116,6 +116,7 @@ def _build_item_response(
         # Não dar status de peso conferido a um valor arbitrário do formulário manual.
         metadata = {k: v for k, v in metadata.items() if k != "pesos"}
     return ItemCalculadoResponse(
+        id=item_input.get("id"),
         descricao=item_input.get("descricao", ""),
         material=item_input.get("material", ""),
         tipo_material=item_input.get("tipo_material"),
@@ -530,19 +531,9 @@ async def get_orcamento(orcamento_id: str, user_id: str) -> OrcamentoResponse:
         supabase.table("orcamento_itens")
         .select("*")
         .eq("orcamento_id", orcamento_id)
+        .order("created_at").order("id")
         .execute()
     )
-
-    # Carregar custos de operação atuais do banco
-    custos_res = supabase.table("custos_operacao").select("operacao, custo_hora").execute()
-    custos_op = {c["operacao"]: float(c["custo_hora"]) for c in custos_res.data} if custos_res.data else {}
-
-    config = {
-        "estado": orc.get("cliente_estado") or "SP",
-        "tipo_venda": orc.get("tipo_venda") or "pecas",
-        "ipi_rate": float(orc.get("ipi_rate") or 0.0),
-        "custos_operacao": custos_op,
-    }
 
     itens_response: List[ItemCalculadoResponse] = []
     tot_peso = 0.0
@@ -580,10 +571,10 @@ async def get_orcamento(orcamento_id: str, user_id: str) -> OrcamentoResponse:
             "perimetro": float(item_db.get("perimetro") or 0),
             "num_entradas": int(item_db.get("num_entradas") or 1),
             "quantidade": int(item_db.get("quantidade") or 1),
-            "chapa_l": float(item_db.get("chapa_l") or 1200),
-            "chapa_c": float(item_db.get("chapa_c") or 2400),
+            "chapa_l": float(item_db.get("chapa_l") if item_db.get("chapa_l") is not None else 1200),
+            "chapa_c": float(item_db.get("chapa_c") if item_db.get("chapa_c") is not None else 2400),
             "preco_kg": float(item_db.get("preco_kg") or 0),
-            "margem_lucro": float(item_db.get("margem_lucro") or 0.30),
+            "margem_lucro": float(item_db.get("margem_lucro") if item_db.get("margem_lucro") is not None else 0.30),
             "beneficiamento": bool(item_db.get("beneficiamento", False)),
             "chapa_arranjada": bool(item_db.get("chapa_arranjada", False)),
             "origem_material": item_db.get("origem_material", "chapa_inteira"),
@@ -596,35 +587,10 @@ async def get_orcamento(orcamento_id: str, user_id: str) -> OrcamentoResponse:
             "operacoes": [op.model_dump() for op in operacoes_model],
         }
 
-        if orc.get("nesting_json"):
-            calc = dict(item_db)
-            for tax in ("icms", "ipi", "pis", "cofins"):
-                calc[tax] = float(item_db.get(f"{tax}_valor") or 0)
-        else:
-            meta_item = item_db.get("source_metadata") or {}
-            eh_chat_salvo = isinstance(meta_item, dict) and meta_item.get("modo_calculo") == "chat_ff_caldeiraria"
-            # Compatibilidade com orçamentos gerados pelo Chat antes da persistência de source_metadata
-            # (onde preco_kg=0, não é beneficiamento, mas custo_mp e preco_total já foram gravados).
-            eh_chat_legado_sem_meta = (
-                not meta_item
-                and not item_dict["beneficiamento"]
-                and item_dict["preco_kg"] == 0.0
-                and float(item_db.get("custo_mp") or 0.0) > 0.0
-                and float(item_db.get("preco_total") or 0.0) > 0.0
-            )
-            if eh_chat_salvo or eh_chat_legado_sem_meta:
-                calc = dict(item_db)
-                for tax in ("icms", "ipi", "pis", "cofins"):
-                    calc[tax] = float(item_db.get(f"{tax}_valor") or 0)
-            else:
-                res_item = float(meta_item.get("reserva_tecnica_pct") or 0.0) if isinstance(meta_item, dict) else 0.0
-                imp_over = meta_item.get("impostos_pct_override") if isinstance(meta_item, dict) else None
-                cfg_item = {
-                    **config,
-                    **({"reserva_tecnica_pct": res_item} if res_item > 0 else {}),
-                    **({"impostos_pct_override": float(imp_over)} if imp_over is not None else {}),
-                }
-                calc = engine.calcular_item(item_dict, cfg_item)
+        # Uma consulta preserva o cálculo registrado, inclusive em orçamentos manuais.
+        calc = dict(item_db)
+        for tax in ('icms','ipi','pis','cofins'):
+            calc[tax] = float(item_db.get(tax+'_valor') or 0)
 
         tot_peso += calc.get("peso_total", 0.0)
         tot_custo_mp += calc.get("custo_mp", 0.0)
@@ -636,6 +602,7 @@ async def get_orcamento(orcamento_id: str, user_id: str) -> OrcamentoResponse:
 
         itens_response.append(
             ItemCalculadoResponse(
+                id=item_db.get("id"),
                 descricao=item_dict["descricao"],
                 material=item_dict["material"],
                 tipo_material=item_dict["tipo_material"],
@@ -794,7 +761,7 @@ async def update_orcamento(
     # Verificar permissão
     existing = (
         supabase.table("orcamentos")
-        .select("id")
+        .select("*")
         .eq("id", orcamento_id)
         .eq("created_by", user_id)
         .single()
@@ -802,6 +769,24 @@ async def update_orcamento(
     )
     if not existing.data:
         raise ValueError("Orçamento não encontrado")
+
+    from .edicao import conferir_versao, salvar_edicao
+    from .preservacao import iguais, recalcular_ff
+    conferir_versao(data.versao, existing.data.get('updated_at'))
+    if existing.data.get('status','rascunho') != 'rascunho':
+        raise HTTPException(409, 'Somente rascunhos podem ser editados. Preserve o orçamento aprovado para a produção.')
+    anteriores = supabase.table('orcamento_itens').select('*').eq('orcamento_id', orcamento_id).order('created_at').order('id').execute().data or []
+    itens_salvar = None
+    parametros_iguais = all(getattr(data,c) is None or getattr(data,c)==existing.data.get(c) for c in ('tipo_venda','ipi_rate','taxa_comissao'))
+    mesmo_estado = data.cliente is None or data.cliente.estado==existing.data.get('cliente_estado')
+    forcar = not parametros_iguais or not mesmo_estado or data.reserva_tecnica_pct is not None
+    if forcar and data.itens is None:
+        from .schemas import ItemCreate
+        data=data.model_copy(update={'itens':[ItemCreate.model_validate(i) for i in anteriores]})
+    if data.itens is not None:
+        if not data.itens: raise HTTPException(422, 'Mantenha pelo menos um item no orçamento.')
+        if (iguais(anteriores,data.itens) and not forcar and data.modo_cobranca_nesting is None and not data.usar_nesting_2d):
+            data=data.model_copy(update={'itens':None})
 
     update_data: Dict[str, Any] = {}
 
@@ -894,45 +879,9 @@ async def update_orcamento(
             if not resultado['completo']:
                 raise HTTPException(422, 'Arranjo incompleto.')
         elif usar_nesting_2d:
-            from app.estoque.reservas import habilitada
-            if habilitada():
-                raise HTTPException(422, "Use a revisão comercial inteligente; o arranjo legado reserva retalhos antes da aprovação.")
-            for attempt in range(3):
-                retalhos_res = supabase.table("estoque_chapas").select("*").eq("status", "disponivel").eq("tipo_registro", "retalho").execute()
-                config["retalhos_disponiveis"] = retalhos_res.data
-
-                resultado = engine.calcular_orcamento(items_dicts, config)
-
-                tem_nesting = any(it.get("chapa_arranjada", False) and not it.get("beneficiamento", False) for it in items_dicts)
-                if not tem_nesting:
-                    break
-
-                retalhos_usados_ids = []
-                novos_retalhos = []
-                for bin_info in resultado.get("bins_utilizados", []):
-                    if bin_info['tipo'] == 'retalho':
-                        retalhos_usados_ids.append(bin_info['id'])
-                    novos = bin_info.get('novos_retalhos_gerados', [])
-                    novos_retalhos.extend(novos)
-
-                try:
-                    supabase.rpc("sync_retalhos_orcamento", {
-                        "p_orcamento_id": orcamento_id,
-                        "p_retalhos_usados_ids": retalhos_usados_ids,
-                        "p_novos_retalhos_json": novos_retalhos,
-                        "p_user_id": user_id
-                    }).execute()
-                    break
-                except Exception as e:
-                    if attempt == 2:
-                        raise HTTPException(
-                            status_code=409,
-                            detail="O estoque de retalhos mudou enquanto você calculava o orçamento. Por favor, clique em Recalcular e salve novamente."
-                        )
-                    continue
+            raise HTTPException(422, 'Use a revisão comercial do arranjo para editar. O modo legado movimenta retalhos antes de concluir a gravação.')
         else:
-            # Modo Clássico (Zumbi)
-            resultado = engine.calcular_orcamento(items_dicts, config)
+            resultado = recalcular_ff(engine, anteriores, items_dicts, config, forcar=forcar)
 
         update_data.update(
             {
@@ -947,15 +896,14 @@ async def update_orcamento(
             }
         )
 
-        review_item_ids = [str(uuid.uuid4()) for _ in items_dicts]
+        por_codigo={(i.get('source_metadata') or {}).get('codigo'): i['id'] for i in anteriores if (i.get('source_metadata') or {}).get('codigo')}
+        ids_anteriores={i['id'] for i in anteriores}
+        review_item_ids=[i.get('id') if i.get('id') in ids_anteriores else por_codigo.get((i.get('source_metadata') or {}).get('codigo')) or str(uuid.uuid4()) for i in items_dicts]
         if data.modo_cobranca_nesting:
             for sheet in resultado['bins_utilizados']:
                 sheet['source_item_ids'] = review_item_ids
 
-        # Remover itens antigos e inserir novos
-        supabase.table("orcamento_itens").delete().eq(
-            "orcamento_id", orcamento_id
-        ).execute()
+        itens_salvar = []
 
         for i, item_input in enumerate(items_dicts):
             calc = resultado["items_calculados"][i]
@@ -1018,12 +966,11 @@ async def update_orcamento(
                 "operacoes": json.dumps(operacoes_json),
                 **({"source_metadata": item_input.get("source_metadata")} if item_input.get("source_metadata") is not None else {}),
             }
-            supabase.table("orcamento_itens").insert(item_db).execute()
+            item_db['operacoes']=operacoes_json
+            itens_salvar.append(item_db)
 
-    if update_data:
-        supabase.table("orcamentos").update(update_data).eq(
-            "id", orcamento_id
-        ).execute()
+    update_data={k:v for k,v in update_data.items() if v!=existing.data.get(k)}
+    salvar_edicao(supabase,orcamento_id,user_id,existing.data.get('updated_at'),anteriores,update_data,itens_salvar)
 
     return await get_orcamento(orcamento_id, user_id)
 

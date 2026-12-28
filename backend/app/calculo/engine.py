@@ -219,7 +219,7 @@ class CalculoEngine:
         tempo_corte_manual = float(item_data.get("tempo_corte", 0.0))
         if tempo_corte_manual > 0.0:
             tempo_corte_laser = tempo_corte_manual * quantidade
-        elif perimetro <= 0.0 and num_entradas <= 0:
+        elif (item_data.get('source_metadata') or {}).get('modo_calculo') == 'chat_ff_caldeiraria' or (perimetro <= 0.0 and num_entradas <= 0):
             tempo_corte_laser = 0.0
         else:
             tempo_corte_laser = calcular_tempo_corte_laser(

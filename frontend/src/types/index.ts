@@ -35,6 +35,10 @@ export interface PesosConferidos {
 }
 
 export interface OrcamentoItem {
+  tempo_corte?: number;
+  custo_extra?: number;
+  id?: string;
+  origem_material?: string;
   descricao: string;
   material: string;
   tipo_material?: string | null;

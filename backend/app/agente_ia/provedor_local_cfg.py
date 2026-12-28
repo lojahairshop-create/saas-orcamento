@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Optional, Tuple
 from urllib.parse import urlparse
@@ -178,6 +179,15 @@ def mascarar_chave(chave: str) -> str:
     return "protegida" if (chave or "").strip() else ""
 
 
+def _chave_local(dados: dict) -> str:
+    if dados.get('api_key_dpapi'):
+        if os.name != 'nt':
+            return ''
+        from .vault import revelar
+        return revelar(dados['api_key_dpapi'])
+    return str(dados.get('api_key') or '').strip()
+
+
 def obter_credencial_openai() -> Tuple[Optional[str], Optional[str], str]:
     """Retorna (api_key, modelo, origem) priorizando env var e depois config local."""
     env_key = os.getenv("OPENAI_API_KEY", "").strip()
@@ -190,9 +200,11 @@ def obter_credencial_openai() -> Tuple[Optional[str], Optional[str], str]:
         if arq.is_file():
             try:
                 dados = json.loads(arq.read_text(encoding="utf-8"))
-                k = str(dados.get("api_key") or "").strip()
+                k = _chave_local(dados)
                 m = str(dados.get("modelo") or MODELO_PADRAO).strip() or MODELO_PADRAO
                 if k:
+                    if os.name == 'nt' and not dados.get('api_key_dpapi'):
+                        salvar_credencial_local(k, m)
                     return k, m, "local_file"
             except Exception:
                 pass
@@ -208,7 +220,7 @@ def salvar_credencial_local(api_key: Optional[str] = None, modelo: str = MODELO_
     chave_atual = ""
     if arq.is_file():
         try:
-            chave_atual = str(json.loads(arq.read_text(encoding="utf-8")).get("api_key") or "").strip()
+            chave_atual = _chave_local(json.loads(arq.read_text(encoding="utf-8")))
         except Exception:
             chave_atual = ""
 
@@ -221,7 +233,17 @@ def salvar_credencial_local(api_key: Optional[str] = None, modelo: str = MODELO_
         raise ValueError("Informe uma chave válida da OpenAI (iniciada por 'sk-').")
 
     arq.parent.mkdir(parents=True, exist_ok=True)
-    arq.write_text(json.dumps({"api_key": limpa, "modelo": mod}, ensure_ascii=False), encoding="utf-8")
+    dados = {'api_key': limpa, 'modelo': mod}
+    if os.name == 'nt':
+        from .vault import proteger
+        dados = {'api_key_dpapi': proteger(limpa), 'modelo': mod}
+    fd, temporario = tempfile.mkstemp(dir=arq.parent, prefix='.provider-', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as arquivo:
+            json.dump(dados, arquivo, ensure_ascii=False)
+        os.replace(temporario, arq)
+    finally:
+        if os.path.exists(temporario): os.unlink(temporario)
     if os.name != "nt":
         try:
             os.chmod(arq, 0o600)

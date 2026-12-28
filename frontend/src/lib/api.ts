@@ -276,6 +276,15 @@ class ApiClient {
     return this.handleResponse<Orcamento>(res);
   }
 
+  async listarRevisoes(id: string): Promise<{id:string;created_at:string}[]> {
+    const res=await fetch(API_BASE_URL+'/orcamentos/'+id+'/revisoes',{headers:this.getHeaders()});
+    return this.handleResponse(res);
+  }
+  async obterRevisao(id:string,revisao:string):Promise<Record<string,unknown>> {
+    const res=await fetch(API_BASE_URL+'/orcamentos/'+id+'/revisoes/'+revisao,{headers:this.getHeaders()});
+    return this.handleResponse(res);
+  }
+
   async updateStatus(
     id: string,
     status: string,

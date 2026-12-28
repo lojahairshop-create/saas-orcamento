@@ -578,3 +578,26 @@ async def atualizar_itens_bulk(
             detail=f"Erro ao atualizar itens em lote: {str(exc)}"
         )
 
+
+
+@router.get("/{orcamento_id}/revisoes")
+async def listar_revisoes(orcamento_id: str, current_user: dict = Depends(get_current_user)):
+    """Metadados do histórico; cada leitura confere a propriedade atual do orçamento."""
+    db = service.get_supabase_service_client()
+    permitido = db.table('orcamentos').select('id').eq('id', orcamento_id).eq('created_by', current_user['id']).limit(1).execute().data
+    if not permitido:
+        raise HTTPException(404, 'Orçamento não encontrado ou acesso negado.')
+    return db.table('orcamento_revisoes').select('id,created_at').eq('orcamento_id', orcamento_id).eq('user_id', current_user['id']).order('created_at', desc=True).limit(100).execute().data or []
+
+
+@router.get("/{orcamento_id}/revisoes/{revisao_id}")
+async def obter_revisao(orcamento_id: str, revisao_id: str, current_user: dict = Depends(get_current_user)):
+    """Snapshot de recuperação; nunca aplica a revisão sem um fluxo explícito."""
+    db = service.get_supabase_service_client()
+    permitido = db.table('orcamentos').select('id').eq('id', orcamento_id).eq('created_by', current_user['id']).limit(1).execute().data
+    if not permitido:
+        raise HTTPException(404, 'Orçamento não encontrado ou acesso negado.')
+    rows = db.table('orcamento_revisoes').select('*').eq('orcamento_id', orcamento_id).eq('id', revisao_id).eq('user_id', current_user['id']).limit(1).execute().data or []
+    if not rows:
+        raise HTTPException(404, 'Revisão não encontrada ou acesso negado.')
+    return rows[0]

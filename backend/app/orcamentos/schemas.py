@@ -35,6 +35,7 @@ class OperacaoItem(BaseModel):
 # ---------------------------------------------------------------------------
 
 class ItemCreate(BaseModel):
+    id: Optional[str] = None
     descricao: str
     material: str = "AÇO CARBONO"
     tipo_material: Optional[str] = None
@@ -94,6 +95,7 @@ class ItemUpdate(BaseModel):
 # ---------------------------------------------------------------------------
 
 class ItemCalculadoResponse(BaseModel):
+    id: Optional[str] = None
     # Dados de entrada
     descricao: str = ""
     material: str = ""
@@ -188,6 +190,7 @@ class OrcamentoCreate(BaseModel):
 
 
 class OrcamentoUpdate(BaseModel):
+    versao: Optional[datetime] = None
     modo_cobranca_nesting: Optional[Literal['individual', 'chapa_inteira', 'retalho_arranjado', 'inteligente']] = None
     layout_revisao: Optional[List[Dict[str, Any]]] = None
     simulation_fingerprint: Optional[str] = None

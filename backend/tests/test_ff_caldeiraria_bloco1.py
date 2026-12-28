@@ -470,7 +470,7 @@ def test_configurar_provedor_local_seguranca_e_extracao_ia(monkeypatch, tmp_path
     with TestClient(app) as client:
         r_forbid = client.post(
             "/agente-ia/configurar-provedor-local",
-            json={"api_key": "sk-proj-12345678901234567890abcd", "modelo": "gpt-4o"},
+            json={"api_key": "sk-chave-sintetica-para-teste-sem-acesso", "modelo": "gpt-4o"},
         )
         assert r_forbid.status_code == 403
 
@@ -516,7 +516,7 @@ def test_configurar_provedor_local_seguranca_e_extracao_ia(monkeypatch, tmp_path
     with TestClient(app) as client:
         r_save = client.post(
             "/agente-ia/configurar-provedor-local",
-            json={"api_key": "sk-proj-12345678901234567890abcd", "modelo": "gpt-4o"},
+            json={"api_key": "sk-chave-sintetica-para-teste-sem-acesso", "modelo": "gpt-4o"},
         )
         assert r_save.status_code == 200
         assert r_save.json()["openai_configurada"] is True
@@ -1026,6 +1026,16 @@ async def test_paridade_total_chat_create_get_pdf_memoria_e_tempos(monkeypatch):
     class _FakeDBUpdate:
         def table(self, name: str):
             return _FakeUpdateTable(name)
+
+        def rpc(self, name, payload):
+            assert name == 'salvar_edicao_orcamento'
+            def executar():
+                cabecalho = next(r for r in store['orcamentos'] if r['id']==payload['p_orcamento'] and r['created_by']==payload['p_user'])
+                cabecalho.update(payload['p_alteracoes'])
+                if payload['p_itens'] is not None:
+                    store['orcamento_itens'] = [r for r in store['orcamento_itens'] if r['orcamento_id']!=payload['p_orcamento']] + payload['p_itens']
+                return SimpleNamespace(data=True)
+            return SimpleNamespace(execute=executar)
 
     monkeypatch.setattr(orc_service, "get_supabase_service_client", lambda: _FakeDBUpdate())
 

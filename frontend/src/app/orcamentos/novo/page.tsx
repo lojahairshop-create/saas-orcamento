@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, Suspense } from "react";
+import EditorPreservado from "@/components/orcamento/EditorPreservado";
 import AppLayout from "@/components/layout/AppLayout";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -17,7 +18,7 @@ import { SimulacaoComparacaoResponse } from "@/types";
 import { api } from "@/lib/api";
 import { CONDICOES_GERAIS_PADRAO } from "@/lib/condicoesPadrao";
 import { producaoHabilitada } from "@/lib/producao";
-import { DXFResult, Material } from "@/types";
+import { DXFResult, Material, Orcamento } from "@/types";
 import {
   calcularArea,
   calcularPesoUnitario,
@@ -53,6 +54,8 @@ function NovoOrcamentoWizardContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const editId = searchParams.get("id");
+  const [orcamentoPreservado,setOrcamentoPreservado]=useState<Orcamento|null>(null);
+  const [versaoEdicao,setVersaoEdicao]=useState<string|undefined>();
   const modoParam = searchParams.get("modo");
   const iaHabilitada = process.env.NEXT_PUBLIC_AGENTE_IA_HABILITADO === "true";
   const [modoCriacao, setModoCriacao] = useState<"ia" | "manual">(() => {
@@ -348,6 +351,8 @@ function NovoOrcamentoWizardContent() {
       try {
         setLoading(true);
         const data = await api.getOrcamento(editId!);
+        setVersaoEdicao(data.updated_at);
+        if(data.itens.some(i=>i.source_metadata?.modo_calculo==="chat_ff_caldeiraria")){setOrcamentoPreservado(data);return;}
 
         // Preencher informações do cliente
         setCliente({
@@ -1102,7 +1107,7 @@ function NovoOrcamentoWizardContent() {
 
       let resultId = editId;
       if (editId) {
-        await api.updateOrcamento(editId, payload);
+        await api.updateOrcamento(editId,{...payload,versao:versaoEdicao});
       } else {
         const result = await api.createOrcamento(payload);
         resultId = result.id;
@@ -1132,6 +1137,8 @@ function NovoOrcamentoWizardContent() {
     if (val === undefined || val === null || isNaN(val)) return "R$ 0,00";
     return val.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   };
+
+  if(orcamentoPreservado)return <EditorPreservado original={orcamentoPreservado}/>;
 
   return (
     <AppLayout>
