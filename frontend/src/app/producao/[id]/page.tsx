@@ -33,20 +33,6 @@ function formatarDimensoes(item: ItemOP): string {
   return "Conforme desenho";
 }
 
-function formatarProcessos(item: ItemOP): string {
-  const nomes: string[] = [];
-  if (item.tempo_corte_laser_min_registrado && item.tempo_corte_laser_min_registrado > 0) {
-    nomes.push("CORTE LASER");
-  }
-  for (const op of item.operacoes || []) {
-    const n = (op.nome || "").trim();
-    if (n && !nomes.includes(n.toUpperCase())) {
-      nomes.push(n);
-    }
-  }
-  return nomes.length > 0 ? nomes.join(", ") : "—";
-}
-
 export default function OrdemPage() {
   const id = useParams().id as string;
   const [ordem, setOrdem] = useState<Ordem | null>(null);
@@ -185,7 +171,7 @@ export default function OrdemPage() {
                             {i.quantidade}
                           </td>
                           <td className="py-3 text-xs text-slate-700">
-                            {formatarProcessos(i)}
+                            Conforme desenho
                           </td>
                         </tr>
                       );
