@@ -54,8 +54,8 @@ def construir_partes(itens, tolerancia, *, gap=None):
     """Mesmo contrato geométrico para arranjo e revisão comercial."""
     if not itens or sum(p.quantidade for p in itens)>60 or len({p.id for p in itens})!=len(itens):
         raise ValueError('Limite de 60 peças e códigos únicos.')
-    if sum(p.quantidade*(len(p.outer)+sum(map(len,p.holes))) for p in itens)>3000:
-        raise ValueError('Contornos excedem o limite desta prévia.')
+    if sum(p.quantidade*(len(p.outer)+sum(map(len,p.holes))) for p in itens)>25000:
+        raise ValueError('Contornos excedem o limite de 25.000 vértices expandidos desta prévia.')
     partes=[]
     for p in itens:
         if any(len(h)<3 or len(h)>3000 for h in p.holes):

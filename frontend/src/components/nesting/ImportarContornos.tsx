@@ -43,11 +43,22 @@ function gerarCodigoPeca(filename:string,existentes:Iterable<string>):string{
   return candidato;
 }
 async function request<T>(path:string,body:FormData|string,prefixo="engenharia"):Promise<T>{
-  const token=localStorage.getItem("token");
-  if(!token)throw new Error("Sessão expirada.");
-  const res=await fetch(base+"/"+prefixo+"/"+path,{method:"POST",headers:{Authorization:"Bearer "+token,...(typeof body==="string"?{"Content-Type":"application/json"}:{})},body,signal:AbortSignal.timeout(90000)});
-  const data=await res.json();
-  if(!res.ok)throw new Error(typeof data.detail==="string"?data.detail:"Dados inválidos.");
+  const res=await api.fetchAuth(base+"/"+prefixo+"/"+path,{
+    method:"POST",
+    headers:typeof body==="string"?{"Content-Type":"application/json"}:undefined,
+    body,
+    signal:AbortSignal.timeout(90000),
+  });
+  const data=await res.json().catch(()=>null);
+  if(!res.ok){
+    const det=data?.detail;
+    const msg=typeof det==="string"
+      ? det
+      : Array.isArray(det)&&det.length>0
+      ? det.map((d:{msg?:string})=>d?.msg||JSON.stringify(d)).join("; ")
+      : `Erro ao processar requisição (HTTP ${res.status}).`;
+    throw new Error(msg);
+  }
   return data as T;
 }
 export default function ImportarContornos({sugestoes,onBloqueioExterno}:{sugestoes?:FonteSugestao[];onBloqueioExterno?:(v:boolean)=>void}={}){
@@ -148,9 +159,29 @@ export default function ImportarContornos({sugestoes,onBloqueioExterno}:{sugesto
     return out;
   },[formatosAtivos,gapNum,gapValido]);
   const formatosValidos=formatosParseados!==null&&formatosParseados.length<=4&&(modoEstoque||formatosParseados.length>0);
+  const MAX_VERTICES_EXPANDIDOS=25000;
   const qtd=linhas.reduce((s,l)=>s+l.quantidade,0);
   const vertices=linhas.reduce((s,l)=>s+l.quantidade*(l.outer.length+l.holes.reduce((n,h)=>n+h.length,0)),0);
-  const valido=loteFonteCompativel&&homogeneo&&linhas.length>0&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0)&&qtd<=60&&vertices<=3000&&(modoEstoque?!!grupoSelecionado&&!!materialConfirmado&&idsEstoque.length>0&&idsEstoque.length<=12:true)&&formatosValidos&&gapValido;
+  const qtdValida=linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0);
+  const estoqueOk=!modoEstoque||(!!grupoSelecionado&&!!materialConfirmado&&idsEstoque.length>0&&idsEstoque.length<=12);
+  const valido=loteFonteCompativel&&homogeneo&&linhas.length>0&&qtdValida&&qtd<=60&&vertices<=MAX_VERTICES_EXPANDIDOS&&estoqueOk&&formatosValidos&&gapValido;
+  const motivosBloqueio:string[]=[];
+  if(linhas.length===0)motivosBloqueio.push("Adicione ao menos uma peça (DXF, PDF vetorial ou contorno por cotas) acima.");
+  else{
+    if(!qtdValida)motivosBloqueio.push("Informe uma quantidade inteira maior que zero em todas as peças.");
+    if(qtd>60)motivosBloqueio.push(`Quantidade total (${qtd}) excede o limite de 60 peças por lote.`);
+    if(vertices>MAX_VERTICES_EXPANDIDOS)motivosBloqueio.push(`Total de vértices expandidos (${vertices.toLocaleString("pt-BR")}) excede o limite de ${MAX_VERTICES_EXPANDIDOS.toLocaleString("pt-BR")}.`);
+  }
+  if(!loteFonteCompativel)motivosBloqueio.push("O lote contém materiais ou espessuras incompatíveis.");
+  if(!formatosValidos)motivosBloqueio.push("Informe dimensões válidas de chapa (maiores que o dobro da folga e sem repetição).");
+  if(!gapValido)motivosBloqueio.push("Informe uma folga válida entre 0 e 99,9 mm.");
+  if(modoEstoque){
+    if(!grupoSelecionado)motivosBloqueio.push("Selecione o material, liga e espessura disponíveis no estoque.");
+    else if(!materialConfirmado)motivosBloqueio.push("Selecione o cadastro de material para custo de reposição.");
+    else if(idsEstoque.length===0)motivosBloqueio.push("Marque ao menos um registro de chapa ou retalho no estoque.");
+    else if(idsEstoque.length>12)motivosBloqueio.push("Selecione no máximo 12 registros de estoque por lote.");
+  }
+  if(!homogeneo)motivosBloqueio.push("Marque a caixa de confirmação de material e orientação acima.");
   async function garantirFormatosComerciais(lista:{largura:number;comprimento:number}[]):Promise<Formato[]>{
     let atuais=[...formatosCadastrados];
     const resolvidos:Formato[]=[];
@@ -257,7 +288,7 @@ export default function ImportarContornos({sugestoes,onBloqueioExterno}:{sugesto
       {linhas.map(l=><div key={l.id} className="flex flex-wrap gap-3 items-center border-b pb-2 text-sm"><div className="flex-1 min-w-40"><strong>{l.filename}</strong><p className="text-xs text-slate-500">{l.largura.toFixed(2)} × {l.comprimento.toFixed(2)} mm · {l.holes.length} recortes internos</p>{l.fonte&&<p className="text-xs text-slate-600">{l.fonte.arquivo} · {l.fonte.material??"Material pendente"} · {l.fonte.espessura_mm??"?"} mm · pedido: {l.fonte.quantidade??"quantidade a informar"}</p>}{l.cotas_confirmadas&&<p className="text-xs text-teal-800">Cotas confirmadas · {l.cotas_confirmadas.evidencia}</p>}{l.origem==="pdf_vetorial_calibrado"&&<p className="text-xs text-teal-800">PDF calibrado · divergência das cotas {l.divergencia_cotas_mm?.toFixed(3)} mm · perímetro {l.perimetro?.toFixed(2)} mm</p>}</div><label className="text-xs">Qtd.<input type="number" min="1" max="60" step="1" value={l.quantidade||""} className="block border rounded p-1 w-20" onChange={e=>{setLinhas(a=>a.map(i=>i.id===l.id?{...i,quantidade:Number(e.target.value)}:i));invalidar()}}/></label><button type="button" className="text-xs text-red-700" onClick={()=>{setLinhas(a=>a.filter(i=>i.id!==l.id));invalidar()}}>Remover</button></div>)}
       {!loteFonteCompativel&&<p role="alert" className="text-xs text-amber-800">O lote contém materiais/espessuras diferentes ou incompatíveis com o estoque selecionado. Separe os lotes.</p>}
       {pendenciasComerciais.length>0&&<div className="rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900"><strong>Prévia geométrica somente — orçamento bloqueado</strong>{pendenciasComerciais.map((p,i)=><p key={i}>{p}</p>)}</div>}
-      <p className="text-xs text-slate-500">{qtd} peças · {vertices} vértices expandidos (limites: 60 e 3.000).</p>
+      <p className="text-xs text-slate-500">{qtd} peças · {vertices.toLocaleString("pt-BR")} vértices expandidos (limites: 60 peças e {MAX_VERTICES_EXPANDIDOS.toLocaleString("pt-BR")} vértices).</p>
       {estoqueHabilitado&&<div className="rounded-lg border p-3 space-y-3">
         <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={modoEstoque} onChange={e=>{const checked=e.target.checked;setModoEstoque(checked);if(!checked&&formatosEditaveis.length===0){setFormatosEditaveis([{key:`fmt-${Date.now()}`,largura:"1200",comprimento:"3000"}])}setGrupo("");setMaterialReposicao("");setIdsEstoque([]);setEstoque([]);setHomogeneo(false);invalidar()}}/>Usar estoque de chapas e retalhos</label>
         {modoEstoque&&<>
@@ -338,7 +369,15 @@ export default function ImportarContornos({sugestoes,onBloqueioExterno}:{sugesto
       <p className="text-xs text-slate-500">Aproximação de curvas: tolerância nominal 0,05 mm; folga adicional de 0,1 mm. Confirme as restrições de fabricação.</p>
       <p className="text-xs text-amber-800">Atenção ao escovamento, fibra e sentido de laminação: alinhe o desenho e a chapa. Use 0°/180° para preservar um eixo, ou 0° quando o sentido não puder ser invertido. Se houver restrições diferentes, separe os lotes.</p>
       <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={homogeneo} onChange={e=>{setHomogeneo(e.target.checked);invalidar()}}/>{modoEstoque?"Confirmo estoque próprio, preço/kg atual, mesmo material, liga e espessura das peças e chapas; contornos representam blanks para corte e respeitam a orientação selecionada.":"Confirmo mesmo material, liga, espessura e preço/kg entre formatos e peças; contornos representam blanks para corte e respeitam a orientação selecionada."}</label>
-      <button type="button" disabled={!valido||bloqueado} onClick={otimizar} className="rounded-lg bg-teal-700 text-white px-4 py-2 text-sm disabled:opacity-40">{busy?"Processando…":modoEstoque?"Otimizar com estoque":"Comparar arranjos"}</button>
+      <div className="space-y-2">
+        <button type="button" disabled={!valido||bloqueado} onClick={otimizar} className="rounded-lg bg-teal-700 hover:bg-teal-800 text-white px-4 py-2 text-sm font-medium disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed">{busy?"Processando…":modoEstoque?"Otimizar com estoque":"Comparar arranjos"}</button>
+        {!valido&&!busy&&motivosBloqueio.length>0&&(
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 space-y-0.5">
+            <p className="font-semibold">Para calcular o arranjo, verifique:</p>
+            {motivosBloqueio.map((m,i)=><p key={i}>• {m}</p>)}
+          </div>
+        )}
+      </div>
     </fieldset>
     {erro&&<p role="alert" className="text-sm text-red-700">{erro}</p>}
     {resultadoEstoque&&ce&&<div className="space-y-3 border-t pt-3">
