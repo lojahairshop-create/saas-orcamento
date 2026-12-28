@@ -184,7 +184,8 @@ export default function ConfiguracaoIATab() {
       }
       if (pmRes.ok) {
         const pm = await pmRes.json();
-        setPrompt(pm.prompt || "");
+        const inicial = pm.prompt || pm.padrao || "";
+        setPrompt(inicial);
         setPromptPadrao(pm.padrao || "");
         setPersonalizado(Boolean(pm.personalizado));
       }
@@ -527,8 +528,20 @@ export default function ConfiguracaoIATab() {
                 {personalizado ? "Personalizado" : "Padrão"}
               </span>
             </div>
-            <div className="flex items-center gap-2">
-              {personalizado && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={salvandoPrompt || !prompt}
+                onClick={() => {
+                  setPrompt("");
+                  setMsgPrompt(null);
+                }}
+              >
+                Limpar
+              </Button>
+              {(personalizado || prompt.trim() !== promptPadrao.trim()) && (
                 <Button
                   type="button"
                   size="sm"
@@ -544,6 +557,7 @@ export default function ConfiguracaoIATab() {
                 type="button"
                 size="sm"
                 loading={salvandoPrompt}
+                disabled={!prompt.trim()}
                 onClick={() => salvarPrompt(prompt)}
               >
                 <Save className="h-3.5 w-3.5 mr-1.5" />
@@ -556,20 +570,30 @@ export default function ConfiguracaoIATab() {
         <div className="space-y-3">
           <p className="text-xs text-slate-600">
             Regras de pesquisa de matéria-prima, custos/hora e formação de preço enviadas automaticamente em toda cotação.
-            Edite livremente para adaptar à empresa ou cliente atendido. A política de calibração de tempos (preparação fixa
-            do lote + execução unitária, bloqueio de processos duplicados e conferência matemática determinística) permanece ativa no backend.
+            Edite livremente ou clique em <strong>Limpar</strong> para colar um novo prompt. A política de calibração de
+            tempos (preparação fixa do lote + execução unitária, bloqueio de processos duplicados e conferência matemática
+            determinística) permanece ativa no backend.
           </p>
           <textarea
             rows={14}
-            value={prompt || promptPadrao}
-            onChange={(e) => setPrompt(e.target.value)}
+            value={prompt}
+            onChange={(e) => {
+              setPrompt(e.target.value);
+              if (msgPrompt) setMsgPrompt(null);
+            }}
+            placeholder="Digite ou cole aqui o seu prompt comercial (regras de materiais, processos, custos/hora e fórmula de preço)..."
             className="block w-full rounded-lg border border-slate-300 bg-white p-3.5 font-mono text-xs text-slate-800 leading-relaxed focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15 focus:outline-none"
           />
-          {msgPrompt && (
-            <p className={`text-xs font-medium ${msgPrompt.ok ? "text-emerald-700" : "text-red-700"}`}>
-              {msgPrompt.texto}
-            </p>
-          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="text-slate-400 tabular-nums">
+              {prompt.length.toLocaleString("pt-BR")} / 30.000 caracteres
+            </span>
+            {msgPrompt && (
+              <p className={`text-xs font-medium ${msgPrompt.ok ? "text-emerald-700" : "text-red-700"}`}>
+                {msgPrompt.texto}
+              </p>
+            )}
+          </div>
         </div>
       </Card>
 

@@ -192,7 +192,7 @@ export default function ChatOrcamentistaFF() {
 
     if (pmRes?.ok) {
       const pm = await pmRes.json();
-      setPromptMestre(pm.prompt || "");
+      setPromptMestre(pm.prompt || pm.padrao || "");
       setPromptPadrao(pm.padrao || "");
       setPromptPersonalizado(Boolean(pm.personalizado));
     }
@@ -715,7 +715,7 @@ export default function ChatOrcamentistaFF() {
 
       {/* Painel recolhível do Prompt Mestre Comercial */}
       {abrirPrompt && (
-        <div className="border-b border-slate-200 bg-slate-50 px-4 py-3.5 space-y-2.5">
+        <div className="border-b border-slate-200 bg-slate-50 px-4 py-3.5 space-y-2.5 max-h-[50vh] overflow-y-auto shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <strong className="text-xs font-bold uppercase tracking-wider text-slate-800">
@@ -725,8 +725,19 @@ export default function ChatOrcamentistaFF() {
                 Aplicado automaticamente em todo cálculo (junto com a política de calibração de tempos setup + execução unitária).
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              {promptPersonalizado && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={salvandoPrompt || !promptMestre}
+                onClick={() => {
+                  setPromptMestre("");
+                  setAvisoPrompt(null);
+                }}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+              >
+                Limpar
+              </button>
+              {(promptPersonalizado || promptMestre.trim() !== promptPadrao.trim()) && (
                 <button
                   type="button"
                   disabled={salvandoPrompt}
@@ -738,9 +749,9 @@ export default function ChatOrcamentistaFF() {
               )}
               <button
                 type="button"
-                disabled={salvandoPrompt}
+                disabled={salvandoPrompt || !promptMestre.trim()}
                 onClick={() => salvarPrompt(promptMestre)}
-                className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer"
+                className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-40 cursor-pointer"
               >
                 {salvandoPrompt ? "Salvando..." : "Salvar Prompt"}
               </button>
@@ -748,11 +759,20 @@ export default function ChatOrcamentistaFF() {
           </div>
           <textarea
             rows={9}
-            value={promptMestre || promptPadrao}
-            onChange={(e) => setPromptMestre(e.target.value)}
+            value={promptMestre}
+            onChange={(e) => {
+              setPromptMestre(e.target.value);
+              if (avisoPrompt) setAvisoPrompt(null);
+            }}
+            placeholder="Digite ou cole aqui seu prompt comercial..."
             className="block w-full rounded-lg border border-slate-300 bg-white p-3 font-mono text-xs text-slate-800 leading-relaxed focus:border-teal-600 focus:outline-none"
           />
-          {avisoPrompt && <p className="text-xs font-medium text-teal-800">{avisoPrompt}</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="text-slate-400 tabular-nums">
+              {promptMestre.length.toLocaleString("pt-BR")} / 30.000 caracteres
+            </span>
+            {avisoPrompt && <p className="text-xs font-medium text-teal-800">{avisoPrompt}</p>}
+          </div>
         </div>
       )}
 
