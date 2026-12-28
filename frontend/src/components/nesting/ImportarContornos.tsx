@@ -23,6 +23,7 @@ type Pos={part_id:string;x:number;y:number;rotation:number;mirror_x?:boolean;mir
 type Cenario={formato:XY;chapas:{id:string;dimensao:XY;placements:Pos[];aproveitamento_percentual:number}[];completo:boolean;faltantes:string[];quantidade_chapas:number;area_comprada_mm2:number;area_cobrada_mm2?:number;area_credito_retalho_mm2?:number;aproveitamento_percentual:number;aproveitamento_efetivo_percentual?:number;retalhos_aproveitaveis_count?:number};
 type Resultado={resultado:{melhor_indice:number;melhor_indice_area_bruta?:number;cenarios:Cenario[];completo:boolean;criterio:string};geometrias:Geometria[]};
 type Formato={id:string;largura:number;comprimento:number};
+type FormatoEditavel={key:string;largura:string;comprimento:string};
 type EstoqueItem=Formato&{material:string;tipo_material:string|null;espessura:number;quantidade:number;tipo_registro:string};
 type Valorizacao={peso_cobrado_kg:number;custo_reposicao_estoque:number;custo_reposicao_compra:number;custo_reposicao_total:number;desembolso_compra_bruto:number};
 type CenarioEstoque={valorizacao?:Valorizacao|null;politica:string;completo:boolean;faltantes:string[];quantidade_chapas:number;area_compra_mm2:number;area_estoque_mm2:number;area_bruta_total_mm2:number;area_cobrada_mm2:number;aproveitamento_percentual:number;chapas:(Cenario["chapas"][number]&{origem:"estoque"|"compra";tipo_registro:string;estoque_id:string|null;chapa_id?:string|null})[];consumo_previsto:{estoque_id:string;quantidade:number;disponivel_na_consulta:number;tipo_registro:string;dimensao:XY}[]};
@@ -51,8 +52,9 @@ async function request<T>(path:string,body:FormData|string,prefixo="engenharia")
 }
 export default function ImportarContornos({sugestoes,onBloqueioExterno}:{sugestoes?:FonteSugestao[];onBloqueioExterno?:(v:boolean)=>void}={}){
   const [linhas,setLinhas]=useState<Linha[]>([]);
-  const [formatos,setFormatos]=useState<Formato[]>([]);
-  const [selecionados,setSelecionados]=useState<string[]>([]);
+  const [formatosCadastrados,setFormatosCadastrados]=useState<Formato[]>([]);
+  const [formatosEditaveis,setFormatosEditaveis]=useState<FormatoEditavel[]>([{key:"fmt-1",largura:"1200",comprimento:"3000"}]);
+  const [formatosAplicados,setFormatosAplicados]=useState<Formato[]>([]);
   const [gap,setGap]=useState("5");
   const [rotacao,setRotacao]=useState(sugestoes?"0":"livre");
   const [mm,setMm]=useState(false),[homogeneo,setHomogeneo]=useState(false);
@@ -71,8 +73,8 @@ export default function ImportarContornos({sugestoes,onBloqueioExterno}:{sugesto
   const bloqueado=busy||bloqueioComercial;
   const lock=useRef(false);
   useEffect(()=>{onBloqueioExterno?.(bloqueado);return()=>onBloqueioExterno?.(false)},[bloqueado,onBloqueioExterno]);
-  useEffect(()=>{let ativo=true;api.getMedidasChapas().then(r=>{if(ativo)setFormatos(r.map(f=>({id:String(f.id),largura:Number(f.largura),comprimento:Number(f.comprimento)})))}).catch(()=>{if(ativo)setErro("Não foi possível carregar os formatos cadastrados.")});return()=>{ativo=false}},[]);
-  function invalidar(){setResultado(null);setResultadoEstoque(null)}
+  useEffect(()=>{let ativo=true;api.getMedidasChapas().then(r=>{if(ativo)setFormatosCadastrados(r.map(f=>({id:String(f.id),largura:Number(f.largura),comprimento:Number(f.comprimento)})))}).catch(()=>{/* fallback silencioso: formato pode ser cadastrado sob demanda */});return()=>{ativo=false}},[]);
+  function invalidar(){setResultado(null);setResultadoEstoque(null);setFormatosAplicados([])}
   function adicionarContorno(c:Contorno,fonte?:FonteSugestao){
     setLinhas(a=>{
       if(a.length>=20||fonte&&a.some(l=>l.fonte?.chave===fonte.chave||l.id===fonte.codigo))return a;
@@ -127,14 +129,54 @@ export default function ImportarContornos({sugestoes,onBloqueioExterno}:{sugesto
     (!f.material||[normMaterial(grupoSelecionado.material+" "+grupoSelecionado.tipo_material),normMaterial(grupoSelecionado.tipo_material||"")].includes(normMaterial(f.material)))&&
     (f.espessura_mm==null||f.espessura_mm===grupoSelecionado.espessura)));
   const pendenciasComerciais=fontes.flatMap(f=>f.pendenciasComerciais.map(p=>f.codigo+": "+p));
+  const gapNum=Number(gap);
+  const gapValido=gap.trim()!==""&&Number.isFinite(gapNum)&&gapNum>=0&&gapNum<=99.9;
+  const formatosAtivos=useMemo(()=>formatosEditaveis.filter(f=>f.largura.trim()!==""||f.comprimento.trim()!==""),[formatosEditaveis]);
+  const formatosParseados=useMemo(()=>{
+    const out:{largura:number;comprimento:number}[]=[];
+    const vistos=new Set<string>();
+    for(const f of formatosAtivos){
+      const l=Number(f.largura.replace(",","."));
+      const c=Number(f.comprimento.replace(",","."));
+      if(!Number.isFinite(l)||!Number.isFinite(c)||l<=0||c<=0||l>20000||c>20000)return null;
+      if(gapValido&&(l<=2*(gapNum+0.1)||c<=2*(gapNum+0.1)))return null;
+      const chave=`${l}x${c}`;
+      if(vistos.has(chave))return null;
+      vistos.add(chave);
+      out.push({largura:l,comprimento:c});
+    }
+    return out;
+  },[formatosAtivos,gapNum,gapValido]);
+  const formatosValidos=formatosParseados!==null&&formatosParseados.length<=4&&(modoEstoque||formatosParseados.length>0);
   const qtd=linhas.reduce((s,l)=>s+l.quantidade,0);
   const vertices=linhas.reduce((s,l)=>s+l.quantidade*(l.outer.length+l.holes.reduce((n,h)=>n+h.length,0)),0);
-  const valido=loteFonteCompativel&&homogeneo&&linhas.length>0&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0)&&qtd<=60&&vertices<=3000&&(modoEstoque?!!grupoSelecionado&&!!materialConfirmado&&idsEstoque.length>0&&idsEstoque.length<=12:selecionados.length>0)&&selecionados.length<=4&&gap.trim()!==""&&Number.isFinite(Number(gap))&&Number(gap)>=0&&Number(gap)<=99.9;
+  const valido=loteFonteCompativel&&homogeneo&&linhas.length>0&&linhas.every(l=>Number.isInteger(l.quantidade)&&l.quantidade>0)&&qtd<=60&&vertices<=3000&&(modoEstoque?!!grupoSelecionado&&!!materialConfirmado&&idsEstoque.length>0&&idsEstoque.length<=12:true)&&formatosValidos&&gapValido;
+  async function garantirFormatosComerciais(lista:{largura:number;comprimento:number}[]):Promise<Formato[]>{
+    let atuais=[...formatosCadastrados];
+    const resolvidos:Formato[]=[];
+    for(const dim of lista){
+      const existente=atuais.find(f=>Math.abs(f.largura-dim.largura)<1e-6&&Math.abs(f.comprimento-dim.comprimento)<1e-6);
+      if(existente){
+        resolvidos.push(existente);
+      }else{
+        try{
+          const criado=await api.createMedidaChapa({descricao:`${dim.largura} × ${dim.comprimento} mm`,largura:dim.largura,comprimento:dim.comprimento});
+          const novo:Formato={id:String(criado.id),largura:Number(criado.largura),comprimento:Number(criado.comprimento)};
+          atuais=[...atuais,novo];
+          resolvidos.push(novo);
+        }catch{
+          resolvidos.push({id:`custom-${dim.largura}x${dim.comprimento}`,largura:dim.largura,comprimento:dim.comprimento});
+        }
+      }
+    }
+    setFormatosCadastrados(atuais);
+    return resolvidos;
+  }
   async function otimizar(){
-    if(!valido||lock.current||bloqueioComercial)return;
+    if(!valido||!formatosParseados||lock.current||bloqueioComercial)return;
     lock.current=true;setBusy(true);setErro("");invalidar();
     try{
-      const fsSelecionados=formatos.filter(f=>selecionados.includes(f.id));
+      const fsSelecionados=await garantirFormatosComerciais(formatosParseados);
       const fs=fsSelecionados.map(f=>[f.largura,f.comprimento]);
       const comum={itens:linhas.map(l=>({id:l.id,outer:l.outer,holes:l.holes,quantidade:l.quantidade,...(l.cotas_confirmadas?{cotas_confirmadas:l.cotas_confirmadas}:{})})),
         gap:Number(gap)+.1,tolerancia_mm:.05,rotacoes:rotacao==="livre"?null:rotacao==="180"?[0,180]:[0]};
@@ -145,10 +187,10 @@ export default function ImportarContornos({sugestoes,onBloqueioExterno}:{sugesto
           confirmar_lote:true,material_id:materialReposicao,confirmar_material_proprio:true,estoque_ids:idsEstoque,
           formatos_compra:formatosUnicos.map(f=>[f.largura,f.comprimento]),
           formatos_compra_ids:formatosUnicos.map(f=>f.id)}),"estoque");
-        setResultadoEstoque(r);setCenario(r.resultado.melhor_indice);
+        setFormatosAplicados(formatosUnicos);setResultadoEstoque(r);setCenario(r.resultado.melhor_indice);
       }else if(!modoEstoque){
         const r=await request<Resultado>("nesting-contorno",JSON.stringify({...comum,chapa_l:fs[0][0],chapa_c:fs[0][1],formatos:fs}));
-        setResultado(r);setCenario(r.resultado.melhor_indice);
+        setFormatosAplicados(fsSelecionados);setResultado(r);setCenario(r.resultado.melhor_indice);
       }
     }catch(e){setErro(e instanceof Error?e.message:"Falha na otimização.")}
     finally{lock.current=false;setBusy(false)}
@@ -160,7 +202,7 @@ export default function ImportarContornos({sugestoes,onBloqueioExterno}:{sugesto
     blank:{status:"conferir",largura_mm:l.largura,comprimento_mm:l.comprimento,origem:l.origem},
     desenho:{material:l.fonte?.material??null,espessura_mm:l.fonte?.espessura_mm??null,largura_mm:l.largura,comprimento_mm:l.comprimento,descricao:l.fonte?.descricao??l.filename,revisao:l.fonte?.revisao??null,roteiro:l.fonte?.roteiro??[]}
   })),[linhas]);
-  const formatosSelecionados=useMemo(()=>formatos.filter(f=>selecionados.includes(f.id)),[formatos,selecionados]);
+  const formatosSelecionados=formatosAplicados;
   const formatoComercial=c&&formatoDoCenario(formatosSelecionados,cenario,c.formato);
   const cenariosEconomicos=useMemo(()=>(resultado?.resultado.cenarios||[]).map((s,idx)=>{
     const fmt=formatoDoCenario(formatosSelecionados,idx,s.formato);
@@ -217,7 +259,7 @@ export default function ImportarContornos({sugestoes,onBloqueioExterno}:{sugesto
       {pendenciasComerciais.length>0&&<div className="rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900"><strong>Prévia geométrica somente — orçamento bloqueado</strong>{pendenciasComerciais.map((p,i)=><p key={i}>{p}</p>)}</div>}
       <p className="text-xs text-slate-500">{qtd} peças · {vertices} vértices expandidos (limites: 60 e 3.000).</p>
       {estoqueHabilitado&&<div className="rounded-lg border p-3 space-y-3">
-        <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={modoEstoque} onChange={e=>{setModoEstoque(e.target.checked);setGrupo("");setMaterialReposicao("");setIdsEstoque([]);setEstoque([]);setHomogeneo(false);invalidar()}}/>Usar estoque de chapas e retalhos</label>
+        <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={modoEstoque} onChange={e=>{const checked=e.target.checked;setModoEstoque(checked);if(!checked&&formatosEditaveis.length===0){setFormatosEditaveis([{key:`fmt-${Date.now()}`,largura:"1200",comprimento:"3000"}])}setGrupo("");setMaterialReposicao("");setIdsEstoque([]);setEstoque([]);setHomogeneo(false);invalidar()}}/>Usar estoque de chapas e retalhos</label>
         {modoEstoque&&<>
           <label className="text-sm block">Material, liga e espessura disponíveis<select className="block border rounded p-2 w-full mt-1" disabled={estoqueCarregando} value={grupo} onChange={e=>{const g=e.target.value;setGrupo(g);setMaterialReposicao("");const ids=estoque.filter(i=>grupoEstoque(i)===g).map(i=>i.id);setIdsEstoque(ids.length<=12?ids:[]);setHomogeneo(false);invalidar()}}><option value="">{estoqueCarregando?"Carregando estoque…":"Selecione o material confirmado"}</option>{gruposEstoque.map(e=><option key={grupoEstoque(e)} value={grupoEstoque(e)}>{e.material} · {e.tipo_material} · {e.espessura} mm</option>)}</select></label>
           {grupo&&<label className="text-sm block">Cadastro para custo de reposição<select className="block border rounded p-2 w-full mt-1" value={materialReposicao} onChange={e=>{setMaterialReposicao(e.target.value);setHomogeneo(false);invalidar()}}><option value="">Selecione o cadastro exato</option>{materiaisCompativeis.map(m=><option key={m.id} value={m.id}>{m.nome} · {m.tipo} · {moeda(Number(m.preco_kg))}/kg</option>)}</select>{!materiaisCompativeis.length&&<span className="text-xs text-amber-800">Cadastre material e liga correspondentes em Configurações, com preço atual e densidade.</span>}{materialReposicao&&!materialConfirmado&&<span className="text-xs text-amber-800">Preço/kg ou densidade inválidos no cadastro.</span>}</label>}
@@ -227,7 +269,71 @@ export default function ImportarContornos({sugestoes,onBloqueioExterno}:{sugesto
           <p className="text-xs text-slate-600">Apenas material próprio. Para material fornecido pelo cliente, desmarque esta opção e use a simulação comercial de serviços. Confira o preço de reposição no cadastro.</p>
         </>}
       </div>}
-      <div><p className="text-sm font-medium">{modoEstoque?"Formatos de compra nova opcionais (até 4)":"Formatos comerciais (até 4)"}</p><div className="flex flex-wrap gap-2 mt-2">{formatos.map(f=><label key={f.id} className="flex gap-1 rounded border px-2 py-1 text-sm"><input type="checkbox" checked={selecionados.includes(f.id)} disabled={selecionados.length>=4&&!selecionados.includes(f.id)} onChange={e=>{setSelecionados(a=>e.target.checked?[...a,f.id]:a.filter(i=>i!==f.id));invalidar()}}/>{f.largura} × {f.comprimento}</label>)}</div></div>
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-medium">
+            {modoEstoque?"Dimensões da chapa para compra nova (opcional, até 4)":"Dimensões da chapa (mm)"}
+          </p>
+          {formatosEditaveis.length<4&&(
+            <button
+              type="button"
+              onClick={()=>{setFormatosEditaveis(a=>[...a,{key:`fmt-${Date.now()}-${a.length}`,largura:"",comprimento:""}]);invalidar()}}
+              className="text-xs font-medium text-teal-700 hover:text-teal-800 underline cursor-pointer"
+            >
+              + Adicionar formato
+            </button>
+          )}
+        </div>
+        <div className="space-y-2">
+          {formatosEditaveis.map((f,idx)=>(
+            <div key={f.key} className="flex flex-wrap items-center gap-2">
+              <label className="text-xs text-slate-600 flex items-center gap-1.5">
+                <span>Largura</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="20000"
+                  step="any"
+                  placeholder="1200"
+                  value={f.largura}
+                  onChange={e=>{const v=e.target.value;setFormatosEditaveis(a=>a.map(x=>x.key===f.key?{...x,largura:v}:x));invalidar()}}
+                  className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900"
+                />
+              </label>
+              <span className="text-sm text-slate-400">×</span>
+              <label className="text-xs text-slate-600 flex items-center gap-1.5">
+                <span>Comprimento</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="20000"
+                  step="any"
+                  placeholder="3000"
+                  value={f.comprimento}
+                  onChange={e=>{const v=e.target.value;setFormatosEditaveis(a=>a.map(x=>x.key===f.key?{...x,comprimento:v}:x));invalidar()}}
+                  className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900"
+                />
+              </label>
+              <span className="text-xs text-slate-500">mm</span>
+              {(formatosEditaveis.length>1||modoEstoque)&&(
+                <button
+                  type="button"
+                  onClick={()=>{setFormatosEditaveis(a=>a.filter(x=>x.key!==f.key));invalidar()}}
+                  className="text-xs text-red-600 hover:text-red-700 ml-1 cursor-pointer"
+                  aria-label={`Remover formato ${idx+1}`}
+                >
+                  Remover
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+        {!formatosValidos&&(
+          <p className="text-xs text-amber-800">
+            Informe medidas válidas e sem repetição (maiores que o dobro da folga e até 20.000 mm).
+          </p>
+        )}
+      </div>
       <div className="grid sm:grid-cols-2 gap-3"><label className="text-sm">Folga (mm)<input className="block border rounded p-2 w-full" type="number" min="0" max="99.9" step=".1" value={gap} onChange={e=>{setGap(e.target.value);invalidar()}}/></label><label className="text-sm">Rotação permitida<select className="block border rounded p-2 w-full" value={rotacao} onChange={e=>{setRotacao(e.target.value);setHomogeneo(false);invalidar()}}><option value="livre">Livre — sem restrição de sentido</option><option value="180">0° e 180° — direção preservada</option><option value="0">Sem rotação</option></select></label></div>
       <p className="text-xs text-slate-500">Aproximação de curvas: tolerância nominal 0,05 mm; folga adicional de 0,1 mm. Confirme as restrições de fabricação.</p>
       <p className="text-xs text-amber-800">Atenção ao escovamento, fibra e sentido de laminação: alinhe o desenho e a chapa. Use 0°/180° para preservar um eixo, ou 0° quando o sentido não puder ser invertido. Se houver restrições diferentes, separe os lotes.</p>

@@ -73,7 +73,7 @@ export default function ArranjoChapasPage() {
   const [modalGroupKey, setModalGroupKey] = useState<string | null>(null);
   const [modalTipoChapa, setModalTipoChapa] = useState<string>("automatico");
   const [modalChapaClienteL, setModalChapaClienteL] = useState<number>(1200);
-  const [modalChapaClienteC, setModalChapaClienteC] = useState<number>(2400);
+  const [modalChapaClienteC, setModalChapaClienteC] = useState<number>(3000);
 
   // Seleção múltipla para edição em massa
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
@@ -102,7 +102,7 @@ export default function ArranjoChapasPage() {
         if (!newConfigs[key]) {
           newConfigs[key] = {
             chapa_l: item.chapa_l || 1200,
-            chapa_c: item.chapa_c || 2400,
+            chapa_c: item.chapa_c || 3000,
             gap: 5.0,
           };
         }
