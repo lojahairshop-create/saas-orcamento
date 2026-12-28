@@ -4,6 +4,7 @@ export type OrdemResumo = {
 };
 export type ItemOP = {
   item_id: string; descricao: string; codigo: string|null; revisao: string|null; arquivo: string|null;
+  dimensao_exibicao?: string|null; observacoes?: string|null;
   quantidade: number; material: string; tipo_material: string|null; espessura_mm: number;
   largura_mm: number; comprimento_mm: number; perimetro_mm: number; entradas_laser: number;
   peso_origem?: "estimativa_fisica_cadastro" | "legado_nao_conferido";

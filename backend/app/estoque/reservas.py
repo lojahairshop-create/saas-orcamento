@@ -184,10 +184,30 @@ def _opcoes(db, chapa, uid):
             raise HTTPException(409, "Muitas opções de estoque; confira o cadastro.")
 
 
+def _validar_numero_orcamento(numero: str | None) -> str | None:
+    if numero is None:
+        return None
+    limpo = numero.strip()
+    if not limpo:
+        raise HTTPException(422, "Informe um número de orçamento válido.")
+    if len(limpo) > 80:
+        raise HTTPException(422, "Número do orçamento muito longo (máximo 80 caracteres).")
+    return limpo
+
+
 def consultar_plano(oid, uid):
     exigir_habilitada()
     db = get_supabase_service_client()
     snapshot = _snapshot(db, oid, uid)
+    if not snapshot.get("nesting"):
+        if not snapshot.get("itens"):
+            raise HTTPException(409, "Orçamento sem itens válidos para gerar OP.")
+        return {
+            "fingerprint": _fingerprint(snapshot),
+            "chapas": [],
+            "sem_arranjo": True,
+            "mensagem": "Orçamento sem arranjo de chapas vinculado. A OP será gerada diretamente com a lista de itens do orçamento (sem valores).",
+        }
     chapas = montar_chapas(snapshot)
     cache = {}
     for c in chapas:
@@ -195,15 +215,27 @@ def consultar_plano(oid, uid):
         if k not in cache:
             cache[k] = _opcoes(db, c, uid)
         c["opcoes"] = cache[k]
-    return {"fingerprint": _fingerprint(snapshot), "chapas": chapas}
+    return {"fingerprint": _fingerprint(snapshot), "chapas": chapas, "sem_arranjo": False}
 
 
-def aprovar(oid, uid, prazo, plano):
+def aprovar(oid, uid, prazo, plano, numero_orcamento: str | None = None):
     exigir_habilitada()
-    if plano is None:
-        raise HTTPException(422, "Confira e informe o plano de reserva de cada chapa.")
+    numero_limpo = _validar_numero_orcamento(numero_orcamento)
     db = get_supabase_service_client()
     snapshot = _snapshot(db, oid, uid)
+    if not snapshot.get("nesting"):
+        if not snapshot.get("itens"):
+            raise HTTPException(409, "Orçamento sem itens válidos para gerar OP.")
+        if plano is not None and plano.fingerprint != _fingerprint(snapshot):
+            raise HTTPException(409, "O orçamento foi alterado; confira novamente antes de gerar a OP.")
+        return _rpc(db, "aprovar_op_direta", {
+            "p_orcamento": oid,
+            "p_user": uid,
+            "p_prazo": prazo,
+            "p_numero": numero_limpo,
+        })
+    if plano is None:
+        raise HTTPException(422, "Confira e informe o plano de reserva de cada chapa.")
     if plano.fingerprint != _fingerprint(snapshot):
         raise HTTPException(409, "O orçamento foi alterado; confira novamente o plano.")
     chapas = montar_chapas(snapshot)
@@ -216,6 +248,15 @@ def aprovar(oid, uid, prazo, plano):
         if (fixa and e["origem"] != fixa) or (not fixa and e["origem"] == "cliente") or (eid and e["estoque_id"] != eid):
             raise HTTPException(409, "A origem confirmada não corresponde ao arranjo comercial.")
         c.update(e)
+    if numero_limpo is not None:
+        return _rpc(db, "aprovar_reserva_op_numero", {
+            "p_orcamento": oid,
+            "p_user": uid,
+            "p_prazo": prazo,
+            "p_snapshot": snapshot,
+            "p_chapas": chapas,
+            "p_numero": numero_limpo,
+        })
     return _rpc(db, "aprovar_reserva_op", {"p_orcamento": oid, "p_user": uid, "p_prazo": prazo,
                                             "p_snapshot": snapshot, "p_chapas": chapas})
 

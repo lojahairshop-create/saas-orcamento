@@ -212,6 +212,7 @@ from app.estoque.reservas import PlanoReserva
 class StatusUpdate(BaseModel):
     status: StatusOrcamento
     prazo_op: Optional[str] = Field(default=None, max_length=10)
+    numero_orcamento: Optional[str] = Field(default=None, max_length=80)
     plano_estoque: Optional[PlanoReserva] = None
 
 

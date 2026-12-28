@@ -60,7 +60,8 @@ export default function DashboardPage() {
     id: string,
     status: "aprovado" | "reprovado",
     prazo?: string,
-    plano?: PlanoReserva
+    plano?: PlanoReserva,
+    numeroOrcamento?: string
   ) => {
     if (decisaoLock.current) return;
     decisaoLock.current = true;
@@ -69,7 +70,7 @@ export default function DashboardPage() {
     setDecisaoErro(false);
     setOpGerada(null);
     try {
-      const atual = await api.updateStatus(id, status, prazo, plano);
+      const atual = await api.updateStatus(id, status, prazo, plano, numeroOrcamento);
       setPrazoAlvo(null);
       if (status === "aprovado" && producaoHabilitada) {
         try {
@@ -192,7 +193,9 @@ export default function DashboardPage() {
             numero={prazoAlvo.numero}
             busy={!!decidindoId}
             onCancel={() => setPrazoAlvo(null)}
-            onConfirm={(prazo, plano) => decidir(prazoAlvo.id, "aprovado", prazo, plano)}
+            onConfirm={(prazo, plano, numeroOrcamento) =>
+              decidir(prazoAlvo.id, "aprovado", prazo, plano, numeroOrcamento)
+            }
           />
         )}
 

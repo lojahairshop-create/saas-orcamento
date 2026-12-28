@@ -329,10 +329,71 @@ def test_pg_guard_rejeita_banco_ja_inicializado(pg_env, monkeypatch):
 
 
 def test_pg_todas_16_migracoes_aplicam_limpamente(pg_env):
-    assert len(pg_env["migracoes"]) == 16
+    assert len(pg_env["migracoes"]) == 17
     assert pg_env["migracoes"][0] == "001_initial_schema.sql"
-    assert pg_env["migracoes"][-1] == "016_reserva_estoque_producao.sql"
+    assert pg_env["migracoes"][-1] == "017_op_direta_e_numero.sql"
     assert "011_arranjos.sql" in pg_env["migracoes"]
+    assert "016_reserva_estoque_producao.sql" in pg_env["migracoes"]
+
+
+def test_pg_op_direta_sem_arranjo_edita_numero_e_omite_valores(pg_env):
+    uri, uid = pg_env["uri"], pg_env["user_a"]
+    prazo = _prazo_futuro()
+    with _new_conn(uri, role="service_role") as conn, conn.cursor() as cur:
+        oid = _insert_orcamento(cur, uid, [], numero="ORC-DIRETA-ORIG")
+        cur.execute(
+            """
+            UPDATE public.orcamento_itens
+               SET source_metadata = '{"codigo":"737640069369","dimensao_exibicao":"Ø 26,67 X 1060"}'::jsonb,
+                   observacoes = 'Acabamento escovado'
+             WHERE orcamento_id = %s
+            """,
+            (oid,),
+        )
+        cur.execute(
+            "SELECT public.aprovar_op_direta(%s, %s, %s::date, %s)",
+            (oid, uid, prazo, "ORC-DIRETA-EDITADO"),
+        )
+        op_id = cur.fetchone()[0]
+        assert op_id is not None
+
+        cur.execute("SELECT numero, status FROM public.orcamentos WHERE id = %s", (oid,))
+        orc_num, orc_status = cur.fetchone()
+        assert orc_num == "ORC-DIRETA-EDITADO"
+        assert orc_status == "aprovado"
+
+        cur.execute(
+            "SELECT numero, orcamento_numero, itens FROM public.ordens_producao WHERE id = %s",
+            (op_id,),
+        )
+        op_num, op_orc_num, itens = cur.fetchone()
+        assert op_num == "OP-ORC-DIRETA-EDITADO"
+        assert op_orc_num == "ORC-DIRETA-EDITADO"
+        assert len(itens) == 1
+        item = itens[0]
+        assert item["codigo"] == "737640069369"
+        assert item["dimensao_exibicao"] == "Ø 26,67 X 1060"
+        assert item["observacoes"] == "Acabamento escovado"
+        for campo_comercial in ("preco_kg", "margem_lucro", "preco_total", "preco_unitario_com_imp", "custo_mp", "total_tributos"):
+            assert campo_comercial not in item
+
+        # Idempotência com mesmo prazo e número
+        cur.execute(
+            "SELECT public.aprovar_op_direta(%s, %s, %s::date, %s)",
+            (oid, uid, prazo, "ORC-DIRETA-EDITADO"),
+        )
+        assert cur.fetchone()[0] == op_id
+
+        # Número duplicado em outro orçamento falha com 23505
+        oid2 = _insert_orcamento(cur, uid, [], numero="ORC-DIRETA-OUTRO")
+        conn.commit()
+        with pytest.raises(psycopg2.Error) as exc_info:
+            cur.execute(
+                "SELECT public.aprovar_op_direta(%s, %s, %s::date, %s)",
+                (oid2, uid, prazo, "ORC-DIRETA-EDITADO"),
+            )
+        assert exc_info.value.pgcode == "23505"
+        conn.rollback()
 
     # Verifica que o trigger update_arranjos_modtime funciona em public.arranjos
     c = _new_conn(pg_env["uri"])

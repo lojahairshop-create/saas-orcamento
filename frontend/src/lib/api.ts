@@ -276,11 +276,23 @@ class ApiClient {
     return this.handleResponse<Orcamento>(res);
   }
 
-  async updateStatus(id: string, status: string, prazoOp?: string, plano?: import("./reservaProducao").PlanoReserva): Promise<Orcamento> {
+  async updateStatus(
+    id: string,
+    status: string,
+    prazoOp?: string,
+    plano?: import("./reservaProducao").PlanoReserva,
+    numeroOrcamento?: string
+  ): Promise<Orcamento> {
+    const numeroLimpo = numeroOrcamento?.trim();
     const res = await this.fetchAuth(`${API_BASE_URL}/orcamentos/${id}/status`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status, ...(prazoOp ? { prazo_op: prazoOp } : {}), ...(plano ? {plano_estoque: plano} : {}) }),
+      body: JSON.stringify({
+        status,
+        ...(prazoOp ? { prazo_op: prazoOp } : {}),
+        ...(numeroLimpo ? { numero_orcamento: numeroLimpo } : {}),
+        ...(plano ? { plano_estoque: plano } : {}),
+      }),
     });
     return this.handleResponse<Orcamento>(res);
   }

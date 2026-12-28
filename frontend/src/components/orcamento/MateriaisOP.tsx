@@ -78,8 +78,9 @@ export default function MateriaisOP({id}:{id:string}){
   const [chapas,setChapas]=useState<ChapaOP[]|null>(null);
   const [erro,setErro]=useState("");
   useEffect(()=>{let ativo=true;reservas.chapas(id).then(cs=>{if(ativo)setChapas(cs)}).catch(e=>{if(ativo)setErro(e.message)});return()=>{ativo=false}},[id]);
+  if(!erro&&chapas&&chapas.length===0)return null;
   return <article className="print:hidden bg-white border rounded-xl p-5 space-y-3">
     <h2 className="text-lg font-semibold">Reserva e corte de materiais</h2>
-    {erro?<p role="alert">{erro}</p>:!chapas?<p>Consultando…</p>:!chapas.length?<p>OP anterior ao fluxo de reservas. Nenhuma movimentação automática disponível.</p>:chapas.map(c=><ConferirChapa key={c.id} op={id} chapa={c} onChange={a=>setChapas(cs=>cs?.map(x=>x.id===a.id?a:x)||[])}/>)}
+    {erro?<p role="alert">{erro}</p>:!chapas?<p>Consultando…</p>:chapas.map(c=><ConferirChapa key={c.id} op={id} chapa={c} onChange={a=>setChapas(cs=>cs?.map(x=>x.id===a.id?a:x)||[])}/>)}
   </article>
 }

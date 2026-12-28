@@ -1034,6 +1034,7 @@ async def update_status(
     user_id: str,
     prazo_op: Optional[str] = None,
     plano_estoque=None,
+    numero_orcamento: Optional[str] = None,
 ) -> OrcamentoResponse:
     """Atualiza apenas o status do orçamento, processando estoque se aprovado."""
     import os
@@ -1048,7 +1049,13 @@ async def update_status(
             prazo = validar_prazo_op(prazo_op).isoformat()
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-        reservas.aprovar(orcamento_id, user_id, prazo, plano_estoque)
+        reservas.aprovar(
+            orcamento_id,
+            user_id,
+            prazo,
+            plano_estoque,
+            numero_orcamento=numero_orcamento,
+        )
         return await get_orcamento(orcamento_id, user_id)
     if plano_estoque is not None:
         raise HTTPException(503, "Reserva de produção indisponível.")

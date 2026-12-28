@@ -121,3 +121,57 @@ async def test_arranjo_real_persistido_pelo_agente_gera_plano_sem_recalcular(mon
     chapas=reservas.montar_chapas(s)
     assert len(chapas)==len(sim["bins_utilizados"])
     assert chapas[0]["largura"]==sim["bins_utilizados"][0]["dimensao"][0]
+
+
+def test_consultar_plano_sem_arranjo_libera_op_direta(monkeypatch):
+    s = {
+        "status": "rascunho",
+        "nesting": [],
+        "itens": [{
+            "id": str(uuid4()),
+            "quantidade": 2,
+            "material": "INOX",
+            "tipo_material": "INOX 304",
+            "espessura": 3.0,
+            "source_metadata": {"codigo": "735740069349", "dimensao_exibicao": "190 X 110 X 34,5"},
+        }],
+    }
+    preparar_mock(monkeypatch, s)
+    plano = reservas.consultar_plano("o", "u")
+    assert plano["sem_arranjo"] is True
+    assert plano["chapas"] == []
+    assert plano["fingerprint"] == reservas._fingerprint(s)
+
+
+def test_aprovar_sem_arranjo_gera_op_direta_com_numero_editado(monkeypatch):
+    s = {
+        "status": "rascunho",
+        "nesting": [],
+        "itens": [{"id": str(uuid4()), "quantidade": 1, "material": "INOX", "espessura": 4.0}],
+    }
+    chamadas = preparar_mock(monkeypatch, s)
+    assert reservas.aprovar("o", "u", "2027-01-11", None, numero_orcamento="  PED-2026-900  ") == "op"
+    assert chamadas[-1] == (
+        "aprovar_op_direta",
+        {"p_orcamento": "o", "p_user": "u", "p_prazo": "2027-01-11", "p_numero": "PED-2026-900"},
+    )
+
+
+def test_aprovar_com_arranjo_e_numero_editado_usa_rpc_atomica(monkeypatch):
+    s = snapshot()
+    chamadas = preparar_mock(monkeypatch, s)
+    plano = reservas.PlanoReserva(
+        fingerprint=reservas._fingerprint(s),
+        chapas=[dict(indice=0, origem="compra")],
+    )
+    assert reservas.aprovar("o", "u", "2027-12-01", plano, numero_orcamento="ORC-EDITADO-01") == "op"
+    assert chamadas[-1][0] == "aprovar_reserva_op_numero"
+    assert chamadas[-1][1]["p_numero"] == "ORC-EDITADO-01"
+
+
+def test_numero_orcamento_vazio_rejeitado_com_422(monkeypatch):
+    s = {"status": "rascunho", "nesting": [], "itens": [{"id": str(uuid4()), "quantidade": 1}]}
+    preparar_mock(monkeypatch, s)
+    with pytest.raises(HTTPException) as exc:
+        reservas.aprovar("o", "u", "2027-01-11", None, numero_orcamento="   ")
+    assert exc.value.status_code == 422
