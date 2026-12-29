@@ -12,6 +12,10 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from .qualidade_orcamentista import (
+    BaseCustoMPChat, LeituraTecnicaChat, POLITICA_CUSTOS, POLITICA_LEITURA,
+    VERSAO_POLITICA, avaliar_item,
+)
 
 
 PROMPT_MESTRE_FF_CALDEIRARIA = """# ORÇAMENTO INDUSTRIAL – FF CALDEIRARIA
@@ -181,13 +185,20 @@ _EXT_TEXTO = {".txt", ".csv", ".tsv", ".md"}
 
 
 class ComponenteMPChat(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     especificacao: str = Field(description="Ex: Tubo quadrado 50x50x3,0 SAE 1020 ou Chapa Inox 304 #2,0mm")
     formato_comercial: str = Field(description="chapa, tubo, barra, perfil, cantoneira, fixador, componente_comercial")
     consumo_bruto: str = Field(description="Ex: 14,8 kg brutos (líquido 11,6 kg; aproveitamento 78% / barra 6m)")
     preco_unitario_pesquisado: str = Field(description="Ex: R$ 11,80/kg ou R$ 42,00/m")
     fonte_preco: str = Field(description="Fonte pesquisada na web ou tabela interna")
-    custo_lote_reais: float = Field(description="Custo total em R$ deste componente para TODO o lote do item (já considerando a quantidade total do item)")
+    custo_lote_reais: float = Field(ge=0, description="Custo total em R$ para TODO o lote; recalculado pelo backend quando base_custo está presente.")
+    base_custo: Optional[BaseCustoMPChat] = Field(default=None, description="Quantidade faturável, unidade, preço, origem e referência auditáveis. Null somente se o consumo/preço não puder ser estruturado; registrar pendência.")
+
+    @model_validator(mode="after")
+    def calcular_custo_estruturado(self):
+        if self.base_custo is not None:
+            self.custo_lote_reais = self.base_custo.custo_lote()
+        return self
 
 
 def _normalizar_nome_processo(nome: str) -> str:
@@ -236,7 +247,7 @@ class ProcessoItemChat(BaseModel):
 
 
 class ItemOrcamentoChat(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     codigo: str = Field(description="Código original exato do desenho ou lista (vazio '' apenas se inexistente)")
     descricao_limpa: str = Field(description="SOMENTE o nome/descrição limpa da peça ou conjunto (ex: SUPORTE MOTOR INFERIOR), sem código repetido, sem material e sem textos extras")
     dimensao_exibicao: str = Field(description="Dimensão resumida para coluna Dimensão (ex: '200 X 350', 'Ø 50,8 X 1200', 'CONJUNTO') ou '—'")
@@ -250,6 +261,7 @@ class ItemOrcamentoChat(BaseModel):
     processos: List[ProcessoItemChat]
     demais_custos_lote_reais: float = Field(description="Consumíveis, gás, discos, ferramentas ou serviços terceirizados cobrados por valor fixo no lote inteiro deste item (R$)")
     demais_custos_detalhe: str = Field(description="Detalhamento dos demais custos do lote, ou '' se zero")
+    leitura_tecnica: Optional[LeituraTecnicaChat] = Field(default=None, description="Classificação da construção, origem do blank, evidências localizadas e pendências deste item. Preencher para leituras novas; null somente em estado legado sem evidência recuperável.")
 
     @model_validator(mode="after")
     def conferir_processos_unicos(self):
@@ -433,10 +445,12 @@ def _montar_contexto_sistema(
         "## CONTEXTO OPERACIONAL DO SISTEMA METALCUT PRO (FF CALDEIRARIA)",
         "- Você está operando diretamente dentro do chat orçamentista da FF Caldeiraria.",
         "- Utilize a ferramenta de pesquisa na internet (web search) sempre que precisar consultar preços comerciais atualizados no Brasil para tubos (redondos, quadrados, retangulares, schedule, inox, carbono), barras (chatas, redondas, quadradas), perfis estruturais, cantoneiras, chapas especiais, componentes comerciais, fixadores, consumíveis ou tratamentos superficiais (galvanização, pintura, anodização, passivação), informando a fonte pesquisada em `fonte_preco`.",
-        "- NUNCA devolva dimensões ou custos vazios pedindo para o usuário medir o desenho quando as cotas/escalas/vistas estiverem nos PDFs ou imagens: leia todas as vistas, cortes, detalhes, tabelas de conjunto e carimbos e calcule todos os itens completos, exatamente como no ChatGPT.",
+        "- Leia todas as vistas, cortes, detalhes, tabelas e carimbos antes de pedir informações. Use as cotas existentes; se um dado estiver realmente ausente, ilegível ou contraditório, registre a pendência específica sem criar um valor padrão para completar a conta.",
         "- Em conjuntos soldados, calcule todos os subcomponentes de matéria-prima em `componentes_mp` (sem cobrar duas vezes) e consolide todos os processos (corte, serra, dobra, usinagem, montagem/ponteamento, soldagem TIG/MIG, acabamento, inspeção, embalagem) no item do conjunto conforme a lista do cliente.",
         "- Em `descricao_limpa`, preencha EXCLUSIVAMENTE o nome/descrição limpa do item (ex: 'SUPORTE DO MOTOR' ou 'CONJUNTO BASE ESTRUTURAL'), sem colocar material, espessura, processos ou observações dentro desse campo.",
         POLITICA_TEMPOS_FF.strip(),
+        POLITICA_LEITURA.strip(),
+        POLITICA_CUSTOS.strip(),
     ]
 
     # Custos/hora customizados pelo usuário em /configuracoes (se houver valores != 10.0 padrão do seed legado)
@@ -464,11 +478,11 @@ def _montar_contexto_sistema(
             )
 
     if orientacoes_memoria:
-        regras_txt = [
-            f"• [{o.get('categoria', 'regra')}] {o.get('titulo', '')}: {o.get('instrucao', '')}"
-            for o in orientacoes_memoria[:30]
-        ]
-        linhas_ctx.append("- Regras permanentes ensinadas pelo operador:\n" + "\n".join(regras_txt))
+        linhas_ctx.append(
+            "- Orientações autorizadas do operador desta empresa. Respeite contexto, material e espessura; não generalize uma referência específica para qualquer peça. "
+            "Uma resposta anterior da IA não é uma medição ou correção aprovada. Orientações registradas:\n"
+            + json.dumps(orientacoes_memoria[:30], ensure_ascii=False)
+        )
 
     if estado_atual and estado_atual.get("itens"):
         linhas_ctx.append(
@@ -538,6 +552,8 @@ def _montar_conteudo_usuario(
 
 
 def _extrair_texto_output_responses(data: dict) -> str:
+    if data.get("status") != "completed":
+        raise ValueError("A análise do provedor ficou incompleta. Nenhum orçamento foi salvo; reduza o lote ou tente novamente.")
     partes = [
         p
         for item in data.get("output", [])
@@ -547,9 +563,24 @@ def _extrair_texto_output_responses(data: dict) -> str:
     if any(p.get("type") == "refusal" for p in partes):
         raise ValueError("Solicitação recusada pelo modelo.")
     textos = [p["text"] for p in partes if p.get("type") == "output_text" and p.get("text")]
-    if not textos:
-        raise ValueError("Resposta vazia do provedor OpenAI.")
-    return textos[-1]
+    if len(textos) != 1:
+        raise ValueError("Resposta estruturada ausente ou ambígua do provedor OpenAI.")
+    return textos[0]
+
+
+def _ler_chat_estruturado(data: dict) -> RespostaEstruturadaChatFF:
+    resposta = RespostaEstruturadaChatFF.model_validate_json(_extrair_texto_output_responses(data))
+    for item in resposta.itens:
+        if item.leitura_tecnica is None:
+            resposta.divergencias_tecnicas.append(
+                f"{item.codigo or 'Item sem código'}: ficha de evidências não foi preenchida pelo provedor; revisar a leitura técnica."
+            )
+    resposta.divergencias_tecnicas = list(dict.fromkeys(resposta.divergencias_tecnicas))
+    return resposta
+
+
+def _pesquisa_web_executada(data: dict) -> bool:
+    return any(item.get("type") == "web_search_call" and item.get("status") == "completed" for item in data.get("output", []))
 
 
 def _eh_modelo_raciocinio(modelo: str) -> bool:
@@ -618,8 +649,8 @@ async def executar_chat_openai(
         )
         resp = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload_unico)
         if resp.status_code == 200:
-            raw_txt = _extrair_texto_output_responses(resp.json())
-            return RespostaEstruturadaChatFF.model_validate_json(raw_txt), True
+            dados = resp.json()
+            return _ler_chat_estruturado(dados), _pesquisa_web_executada(dados)
 
         # Se falhou com HTTP 400 (ex: diferença entre web_search e web_search_preview ou combinação com json_schema)
         if resp.status_code == 400:
@@ -633,8 +664,8 @@ async def executar_chat_openai(
             )
             resp_alt = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload_alt_web)
             if resp_alt.status_code == 200:
-                raw_txt = _extrair_texto_output_responses(resp_alt.json())
-                return RespostaEstruturadaChatFF.model_validate_json(raw_txt), True
+                dados = resp_alt.json()
+                return _ler_chat_estruturado(dados), _pesquisa_web_executada(dados)
 
             # Tentativa 2 (2 etapas): Etapa A faz leitura visual + pesquisa web livre; Etapa B estrutura em JSON estrito
             payload_analise = _montar_payload_responses_chat(
@@ -656,7 +687,7 @@ async def executar_chat_openai(
                     web_tool_type=web_fallback,
                 )
                 resp_a = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload_analise_alt)
-            usou_web = resp_a.status_code == 200
+            usou_web = resp_a.status_code == 200 and _pesquisa_web_executada(resp_a.json())
 
             if resp_a.status_code == 200:
                 analise_livre = _extrair_texto_output_responses(resp_a.json())
@@ -675,8 +706,7 @@ async def executar_chat_openai(
                 )
                 resp_b = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload_json)
                 resp_b.raise_for_status()
-                raw_txt = _extrair_texto_output_responses(resp_b.json())
-                return RespostaEstruturadaChatFF.model_validate_json(raw_txt), usou_web
+                return _ler_chat_estruturado(resp_b.json()), usou_web
 
             # Tentativa 3: Caso o modelo/conta não aceite busca web ou reasoning junto com PDFs, roda Vision + JSON direto
             payload_sem_web = _montar_payload_responses_chat(
@@ -689,12 +719,10 @@ async def executar_chat_openai(
             )
             resp_c = await client.post("https://api.openai.com/v1/responses", headers=headers, json=payload_sem_web)
             resp_c.raise_for_status()
-            raw_txt = _extrair_texto_output_responses(resp_c.json())
-            return RespostaEstruturadaChatFF.model_validate_json(raw_txt), False
+            return _ler_chat_estruturado(resp_c.json()), False
 
         resp.raise_for_status()
-        raw_txt = _extrair_texto_output_responses(resp.json())
-        return RespostaEstruturadaChatFF.model_validate_json(raw_txt), False
+        return _ler_chat_estruturado(resp.json()), _pesquisa_web_executada(resp.json())
 
 
 # ---------------------------------------------------------------------------
@@ -755,6 +783,7 @@ def consolidar_calculo_ff(
     avisos_globais = list(dict.fromkeys(
         aviso.strip() for aviso in extracao.divergencias_tecnicas if aviso.strip()
     ))
+    avisos_consolidados = list(avisos_globais)
 
     for idx, it in enumerate(extracao.itens, start=1):
         qtd = it.quantidade
@@ -764,13 +793,13 @@ def consolidar_calculo_ff(
         # 1. Matéria-Prima do lote
         comps_out = []
         custo_mp_lote = 0.0
-        avisos_item = list(avisos_globais)
+        avisos_item = list(avisos_globais) + avaliar_item(it)
         for cmp in it.componentes_mp:
-            val_cmp = max(0.0, float(cmp.custo_lote_reais or 0.0))
+            val_cmp = cmp.base_custo.custo_lote() if cmp.base_custo is not None else max(0.0, float(cmp.custo_lote_reais or 0.0))
             if not math.isfinite(val_cmp):
                 val_cmp = 0.0
             custo_mp_lote += val_cmp
-            if val_cmp == 0:
+            if val_cmp == 0 and not (cmp.base_custo and cmp.base_custo.origem == 'fornecido_cliente'):
                 avisos_item.append(
                     f"{codigo or f'ITEM-{idx}'}: componente com custo zerado — {cmp.especificacao.strip()}. "
                     "Confirme a cotação ou registre a justificativa do fornecimento sem custo."
@@ -782,7 +811,10 @@ def consolidar_calculo_ff(
                 "preco_unitario_pesquisado": cmp.preco_unitario_pesquisado.strip(),
                 "fonte_preco": cmp.fonte_preco.strip(),
                 "custo_lote": round(val_cmp, 2),
+                **({"base_custo": cmp.base_custo.model_dump()} if cmp.base_custo is not None else {}),
             })
+        avisos_item = list(dict.fromkeys(avisos_item))
+        avisos_consolidados.extend(avisos_item)
 
         # 2. Processos: setup fixo do lote + execução unitária × quantidade.
         # O engine/PDF existentes recebem uma média unitária (rateio feito uma única vez).
@@ -917,6 +949,8 @@ def consolidar_calculo_ff(
                 "quantidade_calibracao_ff": qtd,
                 "tempos_fabricacao_ff": procs_out,
                 "avisos_revisao_tecnica_ff": list(dict.fromkeys(avisos_item)),
+                **({"leitura_tecnica_ff": it.leitura_tecnica.model_dump(),
+                    "versao_politica_orcamentista": VERSAO_POLITICA} if it.leitura_tecnica is not None else {}),
                 **({"custo_extra_descricao": it.demais_custos_detalhe.strip()[:200]} if demais_lote > 0 and it.demais_custos_detalhe.strip() else {}),
             },
         })
@@ -960,7 +994,7 @@ def consolidar_calculo_ff(
             "impostos": round(soma_impostos, 2),
             "preco_venda_total": round(soma_venda, 2),
         },
-        "divergencias_tecnicas": list(extracao.divergencias_tecnicas or []),
+        "divergencias_tecnicas": list(dict.fromkeys(avisos_consolidados)),
         "itens": itens_memoria,
     }
 

@@ -291,9 +291,20 @@
                     <div class="process-list">
                         {%- if item.source_metadata and item.source_metadata.get('componentes_mp') -%}
                         {%- for cmp in item.source_metadata.get('componentes_mp') -%}
-                        • MP: {{ cmp.especificacao }} — {{ cmp.consumo_bruto }} (R$ {{ fmt(cmp.custo_lote) }}{% if cmp.fonte_preco %} · {{ cmp.fonte_preco }}{% endif %})<br>
+                        • MP: {{ cmp.especificacao|e }} — {{ cmp.consumo_bruto|e }} (R$ {{ fmt(cmp.custo_lote) }}{% if cmp.fonte_preco %} · {{ cmp.fonte_preco|e }}{% endif %})<br>
+                        {% if cmp.base_custo %}
+                        Base do lote: {{ fmt(cmp.base_custo.quantidade_lote, 4) }} {{ cmp.base_custo.unidade|e }} × R$ {{ fmt(cmp.base_custo.preco_unitario_reais, 4) }}/{{ cmp.base_custo.unidade|e }} · {{ cmp.base_custo.origem|e }} · compatibilidade {{ cmp.base_custo.compatibilidade|e }}<br>
+                        Referência declarada: {{ cmp.base_custo.referencia|e }}<br>
+                        {% endif %}
                         {%- endfor -%}
                         {%- endif -%}
+                        {% set leitura = (item.source_metadata or {}).get('leitura_tecnica_ff') %}
+                        {% if leitura and leitura.evidencias %}
+                        <strong>Evidências técnicas declaradas — conferir na revisão:</strong><br>
+                        {% for evidencia in leitura.evidencias %}
+                        • {{ evidencia.campo|e }}: {{ evidencia.valor|e }} ({{ evidencia.origem|e }}{% if evidencia.arquivo %}; {{ evidencia.arquivo|e }}{% endif %}{% if evidencia.pagina %}, p. {{ evidencia.pagina|e }}{% endif %}; {{ evidencia.localizacao|e }})<br>
+                        {% endfor %}
+                        {% endif %}
                         {%- if item.tempo_corte_laser and item.tempo_corte_laser > 0 %}
                         {%- if item.source_metadata and item.source_metadata.get('custo_hora_laser') %}
                             {%- set custo_laser = (item.tempo_corte_laser / 60) * item.source_metadata.get('custo_hora_laser') %}

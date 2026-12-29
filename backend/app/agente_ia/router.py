@@ -12,6 +12,7 @@ from app.auth.dependencies import get_current_user
 from app.configuracoes.dobras_store import ParametrosDobraStore
 from pydantic import BaseModel, Field
 from .provedor import extrair
+from .qualidade_orcamentista import VERSAO_POLITICA
 from .provedor_local_cfg import (
     CATALOGO_MODELOS_OPENAI,
     MODELO_PADRAO,
@@ -214,7 +215,7 @@ async def chat_orcamentista_ff(
             try:
                 orientacoes = await run_in_threadpool(lambda: MemoriaStore(user["id"]).listar_orientacoes_ativas())
             except Exception:
-                orientacoes = []
+                raise HTTPException(503, 'Não foi possível carregar as orientações da sua empresa. Tente novamente; os arquivos não foram enviados à IA.') from None
 
         instrucoes_sis = _montar_contexto_sistema(prompt_efetivo, cat, orientacoes, estado_atual)
         conteudo_usr = _montar_conteudo_usuario(mensagem, historico, anexos)
@@ -315,6 +316,7 @@ def status_agente(user: dict = Depends(get_current_user)):
         'modelos_disponiveis': CATALOGO_MODELOS_OPENAI,
         'ocr_disponivel': bool(binario and idioma),
         'idioma_ocr': idioma,
+        'politica_orcamentista': VERSAO_POLITICA,
     }
 
 
@@ -417,7 +419,7 @@ async def extrair_orcamento_ia_endpoint(
             try:
                 orientacoes.extend(await run_in_threadpool(lambda: MemoriaStore(user["id"]).listar_orientacoes_ativas()))
             except Exception:
-                pass
+                raise HTTPException(503, 'Não foi possível carregar as orientações da sua empresa. Tente novamente; os arquivos não foram enviados à IA.') from None
         if instrucoes_extras.strip():
             orientacoes.append({'titulo': 'Instrução desta análise', 'categoria': 'outro', 'instrucao': instrucoes_extras.strip()})
 
@@ -546,7 +548,7 @@ async def analisar(solicitacao: str = Form(""), autorizacao: bool = Form(False),
             try:
                 orientacoes.extend(await run_in_threadpool(lambda: MemoriaStore(user["id"]).listar_orientacoes_ativas()))
             except Exception:
-                pass
+                raise HTTPException(503, 'Não foi possível carregar as orientações da sua empresa. Tente novamente; os arquivos não foram enviados à IA.') from None
         if instrucoes_extras.strip():
             orientacoes.append({'titulo': 'Instrução desta análise', 'categoria': 'outro', 'instrucao': instrucoes_extras.strip()})
         try:

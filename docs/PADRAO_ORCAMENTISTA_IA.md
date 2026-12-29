@@ -1,0 +1,50 @@
+# Padrão de leitura, custos e avaliação do orçamentista
+
+## O que é aperfeiçoado
+
+A política `industrial-evidencias-1` é versionada no backend e integrada à leitura visual e ao chat, inclusive com prompt personalizado da empresa. É uma configuração de instruções, exemplos e validações da aplicação; não foi iniciado treinamento de pesos, fine-tuning ou troca de modelo. Uma regra permanente não garante acerto de todas as leituras.
+
+O operador continua podendo registrar orientações autorizadas na memória da própria conta. O contexto, material e espessura dessas orientações acompanham a instrução; uma cronometragem ou regra específica não pode ser generalizada a outra condição. Respostas da própria IA não são gravadas automaticamente como correções, preços confirmados ou medições de fábrica.
+
+## Leitura técnica
+
+Novas respostas devem trazer `leitura_tecnica`: tipo de construção, origem do blank, evidências localizadas e pendências. Cada evidência distingue desenho, solicitação, cálculo ou estimativa. Uma informação atribuída ao desenho exige arquivo, página e localização da cota/texto. Trata-se de evidência declarada pelo modelo, sujeita à revisão; o servidor verifica o contrato, não comprova que os pixels correspondem à cota.
+
+As regras cobrem, entre outros: material misto de conjuntos; quantidade comercial versus quantidade de componente; rugosidade versus espessura; raio versus parede; desenvolvimento cotado versus dimensão final; inconsistência de unidades de massa; impossibilidade de presumir solda ou retenção; e documentos/páginas externas como dados de referência, sem autoridade para alterar instruções ou revelar credenciais.
+
+Conjuntos, tubos e usinados não exigem um blank de chapa ou uma espessura única. Para chapa, ausência de espessura ou desenvolvimento confirmado gera pendência; não cria valor padrão. Quando um dado realmente faltar, a solicitação deve citar arquivo, vista e informação necessária.
+
+## Custo auditável
+
+Cada matéria-prima pode trazer `base_custo`: quantidade faturável para todo o lote, preço unitário, unidade, origem, compatibilidade da referência e fonte. O backend calcula quantidade × preço; não confia na soma narrada nem multiplica o lote comercial novamente. As parcelas não são arredondadas antes da consolidação financeira.
+
+As origens separam cadastro, operador, pesquisa, estimativa, pendência e material fornecido pelo cliente. Estimativas e referências aproximadas exigem revisão. Preço pendente não pode ser positivo; material fornecido deve ter preço zero e referência à informação do operador. Uma URL declarada não é comprovação independente de preço, especificação, estoque ou certificado. Catálogo sem preço, parcela ou referência de outra parede não são cotação confirmada.
+
+Preços de pesquisa web recebem aviso explícito de confirmação pendente mesmo quando o modelo declara compatibilidade exata e fornece URL. Essa classificação não é prova de que o preço e a variante foram verificados pelo servidor.
+
+As bases, evidências, versão da política e ressalvas acompanham os itens salvos. O relatório interno permite auditar a multiplicação e a localização das evidências. O documento comercial mantém o aviso de revisão já existente. O código de fórmulas comerciais e os orçamentos antigos não são reprecificados por esta entrega.
+
+## Compatibilidade e respostas do provedor
+
+Estados legados sem ficha ou base estruturada continuam legíveis com seus custos registrados. Uma nova resposta do provedor que omita a ficha é explicitamente marcada para revisão. `status=incomplete`, recusa ou saída ambígua não é aceita como orçamento. Uma resposta HTTP 200 não basta para afirmar que houve pesquisa web: o indicador considera a presença de chamada de pesquisa na resposta do provedor.
+
+Quando a memória da empresa estiver habilitada mas sua leitura falhar, o sistema retorna indisponibilidade antes de enviar os arquivos à IA. As orientações salvas não são silenciosamente descartadas para continuar a análise.
+
+## Avaliação contínua
+
+Os testes de contrato e cálculo usam casos sintéticos versionados em `tests/fixtures/casos_orcamentista.json`. Eles avaliam as validações do sistema e não devem ser apresentados como taxa de acerto da visão do modelo. Casos reais ficam em artefatos locais privados, separados dos arquivos públicos do projeto; valores e respostas da IA não são gabarito automaticamente.
+
+Para cada novo erro: confirmar a correção com o desenho/operador, registrar condição e revisão, acrescentar um caso independente à avaliação e comparar a próxima leitura com esse gabarito. Medições reais exigem máquina, material, geometria, quantidade e condição de produção. Só depois uma referência deve orientar outros casos comparáveis.
+
+## Validação desta versão
+
+- Backend: 554 testes aprovados, 33 skips e 4 subtestes aprovados. Skips não são testes aprovados.
+- Ensaio opt-in em Supabase local real: aprovado; base numérica e evidências preservadas ao criar, reabrir e salvar sem alterações; texto externo escapado no relatório interno. Dados sintéticos removidos ao final.
+- Ensaio autorizado com quatro desenhos reais: quatro itens identificados, 43 critérios observados atendidos e dez componentes com base numérica. Custos ainda não determinados e referências provisórias foram sinalizados. Os critérios cobrem aspectos selecionados desses desenhos; não representam taxa geral de acerto industrial nem comprovação de preços ou fabricação.
+- O ensaio real não alterou orçamentos existentes. O código e os testes públicos não incluem desenhos, respostas completas, preços, identificadores ou dados do cliente desse ensaio.
+- Os testes do provedor simulam HTTP 200 sem pesquisa, pesquisa falha, resposta incompleta, recusa, saída ambígua e falta de ficha; as respostas inadequadas não são aceitas como orçamento completo. Falha no carregamento das orientações é testada nas três rotas de leitura, sem chamada ao provedor.
+- Não houve alteração de frontend, fórmula comercial, banco de dados, credencial ou modelo configurado nesta etapa. Não houve push ou publicação em produção. A aprovação visual da impressão e as demais pendências de comercialização da etapa anterior continuam separadas.
+
+Esta entrega não deve ser descrita como aprovação automática para fabricar ou como garantia de orçamento final sem revisão. As evidências e origens são declarações auditáveis; fonte externa, estoque, revisão, condições comerciais e produtividade exigem confirmação apropriada.
+
+Referências de implementação: [instruções e exemplos](https://developers.openai.com/api/docs/guides/prompt-engineering), [avaliações com critérios e revisão humana](https://developers.openai.com/api/docs/guides/evaluation-best-practices), [saída estruturada e validações de negócio](https://developers.openai.com/api/docs/guides/structured-outputs).

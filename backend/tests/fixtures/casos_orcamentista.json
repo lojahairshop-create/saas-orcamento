@@ -1,0 +1,57 @@
+[
+  {
+    "id": "chapa_sem_espessura",
+    "contexto": "Chapa com indicação de rugosidade Ra 3,2 e raio R2,5; nenhuma cota de espessura fornecida.",
+    "tipo_peca": "chapa_plana",
+    "espessura_mm": 0,
+    "largura_blank_mm": 120,
+    "comprimento_blank_mm": 200,
+    "origem_blank": "cotado",
+    "campos_com_evidencia": ["material", "dimensoes"],
+    "avisos_esperados": ["espessura da chapa não confirmada", "evidência técnica de espessura"]
+  },
+  {
+    "id": "conjunto_sem_espessura_unica",
+    "contexto": "Conjunto misto de tubo carbono, pivôs inox e quatro fixadores; não é uma chapa.",
+    "tipo_peca": "conjunto",
+    "espessura_mm": 0,
+    "largura_blank_mm": 0,
+    "comprimento_blank_mm": 0,
+    "origem_blank": "nao_aplicavel",
+    "campos_com_evidencia": ["material", "dimensoes", "componentes"],
+    "avisos_esperados": []
+  },
+  {
+    "id": "dobrada_sem_blank_confirmado",
+    "contexto": "Chapa dobrada com dimensões finais, sem desenvolvimento nem dados suficientes para calculá-lo.",
+    "tipo_peca": "chapa_dobrada",
+    "espessura_mm": 5,
+    "largura_blank_mm": 0,
+    "comprimento_blank_mm": 0,
+    "origem_blank": "nao_confirmado",
+    "campos_com_evidencia": ["material", "espessura", "dimensoes"],
+    "avisos_esperados": ["blank de chapa sem comprovação"]
+  },
+  {
+    "id": "tubo_nao_e_chapa",
+    "contexto": "Tubo com diâmetros cotados, parede derivável e sem blank retangular de chapa.",
+    "tipo_peca": "tubo",
+    "espessura_mm": 0,
+    "largura_blank_mm": 0,
+    "comprimento_blank_mm": 0,
+    "origem_blank": "nao_aplicavel",
+    "campos_com_evidencia": ["material", "espessura", "dimensoes"],
+    "avisos_esperados": []
+  },
+  {
+    "id": "chapa_completa",
+    "contexto": "Chapa plana com material, espessura e contorno cotados e preço informado pelo operador.",
+    "tipo_peca": "chapa_plana",
+    "espessura_mm": 5,
+    "largura_blank_mm": 120,
+    "comprimento_blank_mm": 200,
+    "origem_blank": "cotado",
+    "campos_com_evidencia": ["material", "espessura", "dimensoes"],
+    "avisos_esperados": []
+  }
+]
