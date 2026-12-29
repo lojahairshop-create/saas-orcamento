@@ -5,13 +5,14 @@ import re
 import unicodedata
 from typing import Literal, Optional
 from urllib.parse import urlparse
+from .exemplos_leitura import bloco_exemplos
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-VERSAO_POLITICA = 'industrial-evidencias-2'
+VERSAO_POLITICA = 'industrial-evidencias-3'
 
 POLITICA_LEITURA = '''
-## Padrão obrigatório de leitura industrial — industrial-evidencias-2
+## Padrão obrigatório de leitura industrial — industrial-evidencias-3
 1. Confira cada arquivo, código e revisão separadamente, incluindo todas as vistas, detalhes, cortes, carimbos e tabelas. Preserve a ordem e os códigos. A quantidade comercial vem do pedido atual; quantidade de componente na tabela é por conjunto. Se a quantidade comercial não foi fornecida, solicite-a especificamente; não transforme a QTD da tabela em pedido de compra. Um lote de ensaio só vale quando explicitamente pedido pelo operador.
 2. Registre evidências concisas e observáveis: arquivo, página (1-base) e localização da cota/texto. Distinga desenho, solicitação do operador, cálculo e estimativa. Não apresente uma estimativa como cota lida. Campos de evidência contêm cota/texto e localização, não raciocínio interno. Quando houver dúvida, cite exatamente o arquivo, a vista e o dado ausente/ambíguo; evite a mensagem genérica "sem contrato técnico" quando as informações estão no desenho.
 3. Classifique a construção: chapa plana, chapa dobrada, tubo, barra, usinado, conjunto ou indefinida. Um conjunto misto não tem uma única espessura ou liga: detalhe todos os componentes e materiais. Para conjuntos e usinados, espessura principal e blank podem ser zero quando não aplicáveis; nunca sugira chapa padrão de 2 mm para esses casos.
@@ -27,7 +28,7 @@ Exemplos de interpretação (não copiar medidas para outros itens):
 - Tubo com Ø30 externo e Ø26 interno: parede derivada 2 mm. Registre ambas as cotas e a origem cálculo; não transforme o tubo em chapa retangular.
 - Conjunto com tubo SAE 1020, dois pivôs inox 304 e quatro porcas: uma linha comercial do conjunto, componentes separados com suas quantidades por conjunto multiplicadas uma única vez pela quantidade comercial.
 - Peça dobrada com desenvolvimento cotado 160 × 220 e altura final 120: consumo da chapa baseado em 160 × 220; a altura final permanece apenas como dimensão final.
-'''
+''' + bloco_exemplos()
 
 
 def material_indefinido(texto):
