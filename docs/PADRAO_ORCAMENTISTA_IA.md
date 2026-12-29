@@ -2,7 +2,9 @@
 
 ## O que é aperfeiçoado
 
-A política `industrial-evidencias-1` é versionada no backend e integrada à leitura visual e ao chat, inclusive com prompt personalizado da empresa. É uma configuração de instruções, exemplos e validações da aplicação; não foi iniciado treinamento de pesos, fine-tuning ou troca de modelo. Uma regra permanente não garante acerto de todas as leituras.
+A política `industrial-evidencias-2` é versionada no backend e integrada à leitura visual e ao chat, inclusive com prompt personalizado da empresa. É uma configuração de instruções, exemplos e validações da aplicação; não foi iniciado treinamento de pesos, fine-tuning ou troca de modelo. Uma regra permanente não garante acerto de todas as leituras.
+
+Na versão 2, campo de material ausente ou declarado como hipótese é preservado como NÃO ESPECIFICADO na conversão. O padrão não o converte em aço carbono, e uma categoria não reconhecida permanece com seu texto declarado. A ausência gera ressalva de revisão. Essa correção foi motivada por um ensaio novo em que o modelo leu a ausência corretamente, mas o conversor antigo aplicou a categoria padrão. As regras também orientam a conferir visualmente texto CID/rotacionado, preservar a escrita de tolerâncias e separar preço informado no prompt de preço efetivamente cadastrado.
 
 O operador continua podendo registrar orientações autorizadas na memória da própria conta. O contexto, material e espessura dessas orientações acompanham a instrução; uma cronometragem ou regra específica não pode ser generalizada a outra condição. Respostas da própria IA não são gravadas automaticamente como correções, preços confirmados ou medições de fábrica.
 
@@ -36,7 +38,7 @@ Os testes de contrato e cálculo usam casos sintéticos versionados em `tests/fi
 
 Para cada novo erro: confirmar a correção com o desenho/operador, registrar condição e revisão, acrescentar um caso independente à avaliação e comparar a próxima leitura com esse gabarito. Medições reais exigem máquina, material, geometria, quantidade e condição de produção. Só depois uma referência deve orientar outros casos comparáveis.
 
-## Validação desta versão
+## Validação anterior — versão 1
 
 - Backend: 554 testes aprovados, 33 skips e 4 subtestes aprovados. Skips não são testes aprovados.
 - Ensaio opt-in em Supabase local real: aprovado; base numérica e evidências preservadas ao criar, reabrir e salvar sem alterações; texto externo escapado no relatório interno. Dados sintéticos removidos ao final.
@@ -46,5 +48,16 @@ Para cada novo erro: confirmar a correção com o desenho/operador, registrar co
 - Não houve alteração de frontend, fórmula comercial, banco de dados, credencial ou modelo configurado nesta etapa. Não houve push ou publicação em produção. A aprovação visual da impressão e as demais pendências de comercialização da etapa anterior continuam separadas.
 
 Esta entrega não deve ser descrita como aprovação automática para fabricar ou como garantia de orçamento final sem revisão. As evidências e origens são declarações auditáveis; fonte externa, estoque, revisão, condições comerciais e produtividade exigem confirmação apropriada.
+
+## Validação da versão 2 — novos desenhos
+
+- Os novos arquivos foram inventariados localmente: 17 PDFs únicos e 14 DWGs associados. Foram examinados critérios de uma amostra de oito PDFs; nove PDFs permaneceram sem envio externo. DWGs e arquivos originais não foram enviados ao provedor nem alterados.
+- A amostra foi dividida em dois lotes de quatro, com critérios registrados por leitura local antes das chamadas. O primeiro lote permitiu detectar a conversão indevida de material ausente em aço carbono: o modelo tinha registrado a ausência corretamente. A resposta original permanece preservada.
+- A correção foi verificada reprocessando localmente essa mesma resposta, com rede desabilitada e sem nova chamada paga: 74 critérios observados atendidos e valores financeiros idênticos aos anteriores. Esse reprocessamento não é uma nova leitura da IA.
+- O segundo lote, composto por quatro PDFs ainda não enviados e executado após a correção, atendeu aos seus 65 critérios observados. Os casos incluíram outro usinado sem material declarado, texto CID, desenvolvimento explícito de chapa e barra curva roscada.
+- Regressão final: 570 testes de backend aprovados, 33 skips e 4 subtestes aprovados. Dois ensaios adicionais em Supabase local real aprovaram preservação da edição e persistência das evidências. Foram acrescentadas contraprovas para não confundir acabamento ausente com ausência de uma liga já declarada.
+- Não houve novo esquema de banco, alteração de frontend, reprecificação de orçamentos existentes, troca de credencial/modelo ou publicação em produção. Dados dos desenhos e respostas integrais permanecem em artefatos locais privados, fora deste repositório.
+
+Os números acima descrevem critérios selecionados de avaliação e testes de software; não demonstram precisão universal da IA, cotação firme ou validação de todos os requisitos de fabricação. Material não informado, preços, disponibilidade de estoque, condições de compra e tempos de fábrica continuam exigindo confirmação apropriada. Categorias de material não reconhecidas preservam sua descrição; essa preservação não cria parâmetros físicos ou de processo novos no motor.
 
 Referências de implementação: [instruções e exemplos](https://developers.openai.com/api/docs/guides/prompt-engineering), [avaliações com critérios e revisão humana](https://developers.openai.com/api/docs/guides/evaluation-best-practices), [saída estruturada e validações de negócio](https://developers.openai.com/api/docs/guides/structured-outputs).

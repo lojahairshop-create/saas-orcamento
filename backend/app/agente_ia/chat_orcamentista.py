@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import math
+import re
 import zipfile
 from pathlib import Path, PurePath
 from typing import Any, Dict, List, Literal, Optional, Tuple
@@ -15,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .qualidade_orcamentista import (
     BaseCustoMPChat, LeituraTecnicaChat, POLITICA_CUSTOS, POLITICA_LEITURA,
     VERSAO_POLITICA, avaliar_item,
+    material_indefinido,
 )
 
 
@@ -744,12 +746,16 @@ def _limpar_descricao_comercial(codigo: str, descricao_limpa: str) -> str:
 
 
 def _normalizar_categoria_material(mat_texto: str) -> str:
+    if material_indefinido(mat_texto):
+        return "NÃO ESPECIFICADO"
     up = (mat_texto or "").upper()
     if "INOX" in up or "304" in up or "316" in up or "430" in up:
         return "INOX"
     if "ALUM" in up or "5052" in up or "6061" in up:
         return "ALUMÍNIO"
-    return "AÇO CARBONO"
+    if "CARBONO" in up or re.search(r'\b(?:1010|1020|1045|A[- ]?36)\b', up):
+        return "AÇO CARBONO"
+    return (mat_texto or "").strip()
 
 
 def consolidar_calculo_ff(
