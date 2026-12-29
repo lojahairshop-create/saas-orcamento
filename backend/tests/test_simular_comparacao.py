@@ -105,10 +105,12 @@ def _mock_supabase(retalhos_data=None):
         t = MagicMock()
         if name == "custos_operacao":
             # .select(...).execute()
+            t.select.return_value.eq.return_value = t.select.return_value
             t.select.return_value.execute.return_value = custos_result
         elif name == "estoque_chapas":
             # .select(...).eq(...).eq(...).execute()
-            t.select.return_value.eq.return_value.eq.return_value.execute.return_value = estoque_result
+            t.select.return_value.eq.return_value = t.select.return_value
+            t.select.return_value.execute.return_value = estoque_result
         return t
 
     mock_client.table = MagicMock(side_effect=table_factory)

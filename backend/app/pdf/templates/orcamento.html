@@ -11,7 +11,11 @@
             margin-right: 15mm;
             margin-bottom: 25mm;
             @bottom-center {
+{% if configs_globais and configs_globais.usar_logo_legado %}
                 content: "FF CALDEIRARIA LTDA — CNPJ: 29.391.618/0001-01 | Rua Lúcia Piffer Baptistella, 320, Vila Rita — Fone: (11) 4487-7164\ATodos os direitos reservados.";
+{% else %}
+                content: "Documento comercial";
+{% endif %}
                 font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
                 font-size: 6.5pt;
                 color: #94a3b8;
@@ -219,20 +223,20 @@
             <td style="width: 60%;">
                 {% if configs_globais and configs_globais.logo_base64 %}
                     <img src="{{ configs_globais.logo_base64 }}" alt="Logo" class="company-logo" />
-                {% elif logo_default_b64 %}
+                {% elif logo_default_b64 and configs_globais and configs_globais.usar_logo_legado %}
                     <img src="{{ logo_default_b64 }}" alt="FF Caldeiraria" class="company-logo" />
                 {% endif %}
                 <div class="company-name">
                     {%- if configs_globais and configs_globais.empresa_nome -%}
                         {{ configs_globais.empresa_nome }}
                     {%- else -%}
-                        FF CALDEIRARIA LTDA
+                        {% if configs_globais and configs_globais.usar_logo_legado %}FF CALDEIRARIA LTDA{% else %}Sua empresa{% endif %}
                     {%- endif -%}
                 </div>
                 <div class="company-info">
-                    {% if configs_globais and configs_globais.empresa_cnpj %}CNPJ - {{ configs_globais.empresa_cnpj }}<br>{% else %}CNPJ - 29.391.618/0001-01<br>{% endif %}
-                    {% if configs_globais and configs_globais.empresa_endereco %}{{ configs_globais.empresa_endereco }}<br>{% else %}Rua Lúcia Piffer Baptistella, 320, VILA RITA<br>{% endif %}
-                    Fone: {% if configs_globais and configs_globais.empresa_telefone %}{{ configs_globais.empresa_telefone }}{% else %}(11) 4487-7164{% endif %}
+                    {% if configs_globais and configs_globais.empresa_cnpj %}CNPJ - {{ configs_globais.empresa_cnpj }}<br>{% elif configs_globais and configs_globais.usar_logo_legado %}CNPJ - 29.391.618/0001-01<br>{% endif %}
+                    {% if configs_globais and configs_globais.empresa_endereco %}{{ configs_globais.empresa_endereco }}<br>{% elif configs_globais and configs_globais.usar_logo_legado %}Rua Lúcia Piffer Baptistella, 320, VILA RITA<br>{% endif %}
+                    {% if configs_globais and configs_globais.empresa_telefone %}Fone: {{ configs_globais.empresa_telefone }}{% elif configs_globais and configs_globais.usar_logo_legado %}Fone: (11) 4487-7164{% endif %}
                 </div>
             </td>
             <td style="width: 40%; vertical-align: top;">

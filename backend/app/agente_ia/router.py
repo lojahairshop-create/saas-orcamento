@@ -208,7 +208,7 @@ async def chat_orcamentista_ff(
         if not prompt_efetivo:
             prompt_efetivo = obter_prompt_mestre_usuario(user["id"])["prompt"]
 
-        cat = await run_in_threadpool(carregar_catalogo)
+        cat = await run_in_threadpool(carregar_catalogo, user["id"])
         orientacoes = []
         if memoria_habilitada():
             try:
@@ -408,7 +408,7 @@ async def extrair_orcamento_ia_endpoint(
         documentos, ignorados = await _ler_pdfs(arquivos, max_files=MAX_FILES, max_total=MAX_TOTAL)
         from .extracao_local import enriquecer_extracao_com_ia, extrair_orcamento_local
 
-        cat = await run_in_threadpool(carregar_catalogo)
+        cat = await run_in_threadpool(carregar_catalogo, user["id"])
         base_local = await run_in_threadpool(
             lambda: extrair_orcamento_local(documentos, cat, solicitacao=solicitacao)
         )
@@ -471,7 +471,7 @@ async def extrair_orcamento_local_endpoint(
         documentos, ignorados = await _ler_pdfs(arquivos, max_files=MAX_FILES_LOCAL, max_total=MAX_TOTAL_LOCAL)
         from .extracao_local import extrair_orcamento_local
         try:
-            cat = await run_in_threadpool(carregar_catalogo)
+            cat = await run_in_threadpool(carregar_catalogo, user["id"])
             res = await run_in_threadpool(lambda: extrair_orcamento_local(documentos, cat, solicitacao=solicitacao))
             if ignorados:
                 res['arquivos_ignorados_zip'] = ignorados[:30]
@@ -636,9 +636,10 @@ def exigir_simulacao():
         raise HTTPException(503,'Simulação indisponível neste ambiente.')
 
 
-def carregar_catalogo():
+def carregar_catalogo(user_id):
     from app.database import get_supabase_service_client
-    db=get_supabase_service_client()
+    from app.configuracoes.isolamento import cadastros_da_conta
+    db=cadastros_da_conta(get_supabase_service_client(), user_id)
     return {
         'materiais': db.table('materiais').select('id,nome,tipo,preco_kg,densidade').limit(1000).execute().data or [],
         'chapas': db.table('medidas_chapas').select('id,descricao,largura,comprimento').limit(1000).execute().data or [],
@@ -651,7 +652,7 @@ def carregar_catalogo():
 def catalogo(user: dict = Depends(get_current_user)):
     exigir_simulacao()
     try:
-        return carregar_catalogo()
+        return carregar_catalogo(user["id"])
     except Exception:
         raise HTTPException(503,'Cadastros indisponíveis.') from None
 
@@ -663,7 +664,7 @@ from .catalogo import Simulacao, simular
 def simular_orcamento(pedido: Simulacao, user: dict = Depends(get_current_user)):
     exigir_simulacao()
     try:
-        return simular(pedido,carregar_catalogo(),resolver_planificacao=lambda p: planificar_peca(p,user))
+        return simular(pedido,carregar_catalogo(user["id"]),resolver_planificacao=lambda p: planificar_peca(p,user))
     except HTTPException:
         raise
     except ValueError as exc:
@@ -702,7 +703,7 @@ async def criar_rascunho(pedido: CriarRascunho, user: dict = Depends(get_current
     if os.getenv('AGENTE_IA_RASCUNHO_HABILITADO','').lower()!='true':
         raise HTTPException(503,'Criação de rascunho indisponível neste ambiente.')
     try:
-        return await criar(pedido,user['id'],carregar_catalogo,resolver_planificacao=lambda p: planificar_peca(p,user))
+        return await criar(pedido,user['id'],lambda: carregar_catalogo(user['id']),resolver_planificacao=lambda p: planificar_peca(p,user))
     except HTTPException:
         raise
     except ValueError as exc:
@@ -726,7 +727,7 @@ async def criar_rascunho_contorno(pedido: CriarRascunhoContorno, user: dict = De
         return await criar_contorno(
             pedido,
             user['id'],
-            carregar_catalogo,
+            lambda: carregar_catalogo(user["id"]),
             carregar_estoque=lambda sim, _cat: carregar_estoque_contorno(user['id'], extrair_estoque_ids_chapas(sim.chapas)),
         )
     except HTTPException:
@@ -766,7 +767,7 @@ def carregar_estoque_contorno(user_id: str, estoque_ids: list[str]):
 def comparar_formatos_previa(pedido: ComparacaoFormatosRetangular, user: dict = Depends(get_current_user)):
     exigir_simulacao()
     try:
-        return comparar_formatos_retangulares(pedido, carregar_catalogo(), resolver_planificacao=lambda p: planificar_peca(p,user))
+        return comparar_formatos_retangulares(pedido, carregar_catalogo(user["id"]), resolver_planificacao=lambda p: planificar_peca(p,user))
     except HTTPException:
         raise
     except ValueError as exc:
@@ -784,7 +785,7 @@ def simular_previa_contorno(pedido: SimulacaoContorno, user: dict = Depends(get_
         estoque_ids = extrair_estoque_ids_chapas(pedido.chapas)
         exigir_estoque_contorno(estoque_ids)
         estoque_rows = carregar_estoque_contorno(user['id'], estoque_ids)
-        return simular_contorno(pedido, carregar_catalogo(), estoque_rows=estoque_rows, user_id=user['id'])
+        return simular_contorno(pedido, carregar_catalogo(user["id"]), estoque_rows=estoque_rows, user_id=user['id'])
     except HTTPException:
         raise
     except ValueError as exc:
@@ -802,7 +803,7 @@ def comparar_formatos_previa_contorno(pedido: ComparacaoFormatosContorno, user: 
         estoque_ids = extrair_estoque_ids_comparacao(pedido)
         exigir_estoque_contorno(estoque_ids)
         estoque_rows = carregar_estoque_contorno(user['id'], estoque_ids)
-        return comparar_formatos_economico(pedido, carregar_catalogo(), estoque_rows=estoque_rows, user_id=user['id'])
+        return comparar_formatos_economico(pedido, carregar_catalogo(user["id"]), estoque_rows=estoque_rows, user_id=user['id'])
     except HTTPException:
         raise
     except ValueError as exc:

@@ -11,6 +11,7 @@ from typing import Optional, List, Dict, Any
 from fastapi import HTTPException
 
 from app.database import get_supabase_service_client
+from app.configuracoes.isolamento import cadastros_da_conta
 from app.calculo.engine import CalculoEngine
 from app.calculo.pesos import totais_pesos
 from app.orcamentos.nesting_review import calculate_review
@@ -209,7 +210,7 @@ async def create_orcamento(
     supabase = get_supabase_service_client()
 
     # Carregar custos de operação cadastrados no banco
-    custos_res = supabase.table("custos_operacao").select("operacao, custo_hora").execute()
+    custos_res = cadastros_da_conta(supabase, user_id).table("custos_operacao").select("operacao, custo_hora").execute()
     custos_op = {c["operacao"]: float(c["custo_hora"]) for c in custos_res.data} if custos_res.data else {}
 
     # Preparar config para o engine
@@ -279,7 +280,7 @@ async def create_orcamento(
         if habilitada():
             raise HTTPException(422, "Use a revisão comercial inteligente; o arranjo legado reserva retalhos antes da aprovação.")
         for attempt in range(3):
-            retalhos_res = supabase.table("estoque_chapas").select("*").eq("status", "disponivel").eq("tipo_registro", "retalho").execute()
+            retalhos_res = supabase.table("estoque_chapas").select("*").eq("created_by", user_id).eq("status", "disponivel").eq("tipo_registro", "retalho").execute()
             config["retalhos_disponiveis"] = retalhos_res.data
 
             resultado = engine.calcular_orcamento(items_dicts, config)
@@ -852,7 +853,7 @@ async def update_orcamento(
         )
 
         # Carregar custos de operação cadastrados no banco
-        custos_res = supabase.table("custos_operacao").select("operacao, custo_hora").execute()
+        custos_res = cadastros_da_conta(supabase, user_id).table("custos_operacao").select("operacao, custo_hora").execute()
         custos_op = {c["operacao"]: float(c["custo_hora"]) for c in custos_res.data} if custos_res.data else {}
 
         import os
@@ -1083,7 +1084,7 @@ async def update_status(
                             break
                         deduct = min(qtd_restante, sheet["quantidade"])
                         new_qty = sheet["quantidade"] - deduct
-                        supabase.table("estoque_chapas").update({"quantidade": new_qty}).eq("id", sheet["id"]).execute()
+                        supabase.table("estoque_chapas").update({"quantidade": new_qty}).eq("id", sheet["id"]).eq("created_by", user_id).execute()
                         qtd_restante -= deduct
 
                 # O fluxo de retalhos existente permanece separado da baixa de chapas inteiras.
@@ -1103,9 +1104,9 @@ async def update_status(
                     rem = rem_res.data[0]
                     new_qty = max(0, rem["quantidade"] - 1)
                     if new_qty == 0:
-                        supabase.table("estoque_chapas").delete().eq("id", remnant_id).execute()
+                        supabase.table("estoque_chapas").delete().eq("id", remnant_id).eq("created_by", user_id).execute()
                     else:
-                        supabase.table("estoque_chapas").update({"quantidade": new_qty}).eq("id", remnant_id).execute()
+                        supabase.table("estoque_chapas").update({"quantidade": new_qty}).eq("id", remnant_id).eq("created_by", user_id).execute()
 
     return await get_orcamento(orcamento_id, user_id)
 
@@ -1201,13 +1202,14 @@ async def simular_comparacao(
     supabase = get_supabase_service_client()
 
     # ---- Dados compartilhados (somente leitura) ----------------------------
-    custos_res = supabase.table("custos_operacao").select("operacao, custo_hora").execute()
+    custos_res = cadastros_da_conta(supabase, user_id).table("custos_operacao").select("operacao, custo_hora").execute()
     custos_op = {c["operacao"]: float(c["custo_hora"]) for c in custos_res.data} if custos_res.data else {}
 
     # Retalhos disponíveis (SELECT only)
     retalhos_res = (
         supabase.table("estoque_chapas")
         .select("*")
+        .eq("created_by", user_id)
         .eq("status", "disponivel")
         .eq("tipo_registro", "retalho")
         .execute()

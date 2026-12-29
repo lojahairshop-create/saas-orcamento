@@ -177,7 +177,7 @@ def test_endpoints_comparacao_economica_e_feature_flags(monkeypatch):
     monkeypatch.setenv('AGENTE_IA_HABILITADO', 'true')
     monkeypatch.setenv('AGENTE_IA_SIMULACAO_HABILITADA', 'true')
     monkeypatch.setenv('TRUE_SHAPE_PREVIEW_HABILITADO', 'true')
-    monkeypatch.setattr(modulo, 'carregar_catalogo', catalogo_multi_formatos)
+    monkeypatch.setattr(modulo, 'carregar_catalogo', lambda user_id: catalogo_multi_formatos())
 
     base = entrada_contorno()
     payload = {

@@ -28,7 +28,7 @@ def ambiente(monkeypatch):
     db = _FakeSupabase()
     monkeypatch.setattr(service,'get_supabase_service_client',lambda:db)
     monkeypatch.setattr('app.database.get_supabase_service_client',lambda:db)
-    monkeypatch.setattr(agente,'carregar_catalogo',catalogo)
+    monkeypatch.setattr(agente,'carregar_catalogo',lambda user_id: catalogo())
     for flag in ('AGENTE_IA_HABILITADO','AGENTE_IA_SIMULACAO_HABILITADA','AGENTE_IA_RASCUNHO_HABILITADO'):
         monkeypatch.setenv(flag,'true')
     tabela = [CondicaoDobra(material='INOX A 304',espessura_mm=3.,raio_interno_mm=3.,

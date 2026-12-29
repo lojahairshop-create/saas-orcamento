@@ -85,7 +85,8 @@ class PDFGenerator:
         from app.database import get_supabase_service_client
         try:
             supabase = get_supabase_service_client()
-            configs_res = supabase.table("configuracoes").select("*").limit(1).execute()
+            from app.configuracoes.isolamento import cadastros_da_conta
+            configs_res = cadastros_da_conta(supabase, orcamento_response.created_by).table("configuracoes").select("*").limit(1).execute()
             configs_globais = configs_res.data[0] if configs_res.data else None
         except Exception as err:
             print(f"Erro ao carregar configuracoes gerais para o PDF: {err}")

@@ -483,9 +483,9 @@ function ConfiguracoesContent() {
       <div className="flex flex-col gap-6">
         {/* Title */}
         <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight">Configurações do Sistema</h1>
+          <h1 className="text-xl font-bold text-slate-900 tracking-tight">Configurações da Empresa</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Gerencie IA & Prompt Comercial, taxas fiscais, tabelas de matéria-prima, calibrações de dobra e custos/hora
+            Cadastros e preços exclusivos da sua empresa. Revise os dados fiscais e os valores antes de emitir propostas.
           </p>
         </div>
 

@@ -11,7 +11,11 @@
             margin-right: 10mm;
             margin-bottom: 25mm;
             @bottom-center {
+{% if configs_globais and configs_globais.usar_logo_legado %}
                 content: "FF CALDEIRARIA LTDA — CNPJ: 29.391.618/0001-01 | Rua Lúcia Piffer Baptistella, 320, Vila Rita — Fone: (11) 4487-7164\ATodos os direitos reservados.";
+{% else %}
+                content: "Relatório de custos — uso interno";
+{% endif %}
                 font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
                 font-size: 6.5pt;
                 color: #94a3b8;
@@ -191,7 +195,7 @@
                     {%- if configs_globais and configs_globais.empresa_nome -%}
                         {{ configs_globais.empresa_nome }}
                     {%- else -%}
-                        FF CALDEIRARIA LTDA
+                        {% if configs_globais and configs_globais.usar_logo_legado %}FF CALDEIRARIA LTDA{% else %}Sua empresa{% endif %}
                     {%- endif -%}
                 </div>
             </td>
@@ -357,7 +361,7 @@
                     {%- if configs_globais and configs_globais.empresa_nome -%}
                         {{ configs_globais.empresa_nome }}
                     {%- else -%}
-                        FF CALDEIRARIA LTDA
+                        {% if configs_globais and configs_globais.usar_logo_legado %}FF CALDEIRARIA LTDA{% else %}Sua empresa{% endif %}
                     {%- endif -%}
                 </div>
             </td>

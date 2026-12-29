@@ -155,10 +155,11 @@ def consultar_estoque_arranjo(user_id: str, material: str, tipo_material: str, e
     return query.order('id').limit(MAX_REGISTROS+1).execute().data or []
 
 
-def consultar_material_reposicao(material_id):
+def consultar_material_reposicao(material_id, user_id):
     """Consulta pontual no catálogo de materiais existente; não altera preços."""
     db = get_supabase_service_client()
-    rows = db.table('materiais').select('id,nome,tipo,preco_kg,densidade').eq(
+    from app.configuracoes.isolamento import cadastros_da_conta
+    rows = cadastros_da_conta(db, user_id).table('materiais').select('id,nome,tipo,preco_kg,densidade').eq(
         'id', str(material_id)).limit(2).execute().data or []
     if len(rows) != 1:
         raise ValueError('Material de reposição não encontrado.')

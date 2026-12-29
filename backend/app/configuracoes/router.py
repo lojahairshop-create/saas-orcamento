@@ -9,6 +9,7 @@ from uuid import UUID
 from app.auth.dependencies import get_current_user
 from app.calculo.planificacao import decimal_exato_dobra
 from app.database import get_supabase_service_client
+from app.configuracoes.isolamento import cadastros_da_conta
 from app.configuracoes.dobras_store import (
     ParametroDobraDuplicadoError,
     ParametrosDobraStore,
@@ -40,7 +41,7 @@ router = APIRouter()
 @router.get("/globais", response_model=Optional[ConfigGlobaisResponse])
 async def obter_configs_globais(current_user: dict = Depends(get_current_user)):
     """Busca as configurações gerais do sistema (alíquotas base, comissões)."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = supabase.table("configuracoes").select("*").limit(1).execute()
     if not result.data:
         return None
@@ -53,7 +54,7 @@ async def salvar_configs_globais(
     current_user: dict = Depends(get_current_user),
 ):
     """Cria ou atualiza as configurações gerais do sistema."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     # Verifica se já existe
     existing = supabase.table("configuracoes").select("id").limit(1).execute()
     if existing.data:
@@ -79,7 +80,7 @@ async def salvar_configs_globais(
 @router.get("/impostos-estados", response_model=List[ImpostoEstadoResponse])
 async def listar_impostos_estados(current_user: dict = Depends(get_current_user)):
     """Lista as alíquotas de impostos cadastradas por estado."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = supabase.table("impostos_estados").select("*").order("uf").execute()
     return result.data
 
@@ -91,7 +92,7 @@ async def atualizar_imposto_estado(
     current_user: dict = Depends(get_current_user),
 ):
     """Atualiza as alíquotas de impostos de um estado específico."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = (
         supabase.table("impostos_estados")
         .update(payload.model_dump())
@@ -113,7 +114,7 @@ async def atualizar_imposto_estado(
 @router.get("/materiais", response_model=List[MaterialResponse])
 async def listar_materiais(current_user: dict = Depends(get_current_user)):
     """Lista todos os materiais e seus preços por KG cadastrados."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = supabase.table("materiais").select("*").order("nome").execute()
     return result.data
 
@@ -124,7 +125,7 @@ async def criar_material(
     current_user: dict = Depends(get_current_user),
 ):
     """Cadastra um novo material."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = supabase.table("materiais").insert(payload.model_dump()).execute()
     return result.data[0]
 
@@ -136,7 +137,7 @@ async def atualizar_material(
     current_user: dict = Depends(get_current_user),
 ):
     """Atualiza dados e preço de um material cadastrado."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = (
         supabase.table("materiais")
         .update(payload.model_dump())
@@ -157,7 +158,7 @@ async def deletar_material(
     current_user: dict = Depends(get_current_user),
 ):
     """Remove um material do cadastro."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = supabase.table("materiais").delete().eq("id", material_id).execute()
     if not result.data:
         raise HTTPException(
@@ -177,7 +178,7 @@ async def listar_parametros_laser(
     current_user: dict = Depends(get_current_user),
 ):
     """Lista parâmetros de velocidade de corte por material/espessura."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     query = supabase.table("parametros_laser").select("*")
     if material:
         query = query.eq("material", material.upper())
@@ -191,7 +192,7 @@ async def criar_parametro_laser(
     current_user: dict = Depends(get_current_user),
 ):
     """Cadastra um novo parâmetro de velocidade de corte a laser."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = supabase.table("parametros_laser").insert(payload.model_dump()).execute()
     return result.data[0]
 
@@ -203,7 +204,7 @@ async def atualizar_parametro_laser(
     current_user: dict = Depends(get_current_user),
 ):
     """Atualiza dados de avanço/peck para corte a laser."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = (
         supabase.table("parametros_laser")
         .update(payload.model_dump())
@@ -224,7 +225,7 @@ async def deletar_parametro_laser(
     current_user: dict = Depends(get_current_user),
 ):
     """Deleta um parâmetro de corte a laser."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = supabase.table("parametros_laser").delete().eq("id", param_id).execute()
     if not result.data:
         raise HTTPException(
@@ -271,7 +272,7 @@ def _normalizar_operacao(nome: str) -> str:
 @router.get("/custos-operacao", response_model=List[CustoOperacaoResponse])
 async def listar_custos_operacao(current_user: dict = Depends(get_current_user)):
     """Lista o valor/hora cobrado para cada tipo de operação de fabricação."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = supabase.table("custos_operacao").select("*").order("operacao").execute()
     return result.data
 
@@ -283,7 +284,7 @@ async def criar_custo_operacao(
 ):
     """Cadastra uma nova operação de fabricação e seu custo/hora."""
     operacao = _normalizar_operacao(payload.operacao)
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     existentes = supabase.table("custos_operacao").select("id, operacao").execute().data or []
     if any(str(r.get("operacao", "")).strip().upper() == operacao for r in existentes):
         raise HTTPException(
@@ -306,7 +307,7 @@ async def atualizar_custo_operacao(
 ):
     """Atualiza o custo/hora de uma operação específica."""
     operacao = _normalizar_operacao(payload.operacao)
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = (
         supabase.table("custos_operacao")
         .update({"operacao": operacao, "custo_hora": round(float(payload.custo_hora), 2)})
@@ -327,7 +328,7 @@ async def deletar_custo_operacao(
     current_user: dict = Depends(get_current_user),
 ):
     """Remove uma operação personalizada do cadastro de custos/hora."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     atual = supabase.table("custos_operacao").select("id, operacao").eq("id", custo_id).limit(1).execute().data or []
     if not atual:
         raise HTTPException(
@@ -347,7 +348,7 @@ async def deletar_custo_operacao(
 @router.post("/custos-operacao/preset-ff-caldeiraria", response_model=List[CustoOperacaoResponse])
 async def aplicar_preset_ff_caldeiraria(current_user: dict = Depends(get_current_user)):
     """Aplica a tabela de referência FF Caldeiraria (cadastra operações faltantes e atualiza custo/hora)."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     existentes = supabase.table("custos_operacao").select("id, operacao").execute().data or []
     por_nome = {str(r.get("operacao", "")).strip().upper(): r["id"] for r in existentes}
     for operacao, custo_hora in PRESET_FF_CALDEIRARIA:
@@ -367,7 +368,7 @@ async def aplicar_preset_ff_caldeiraria(current_user: dict = Depends(get_current
 @router.get("/medidas-chapas", response_model=List[MedidaChapaResponse])
 async def listar_medidas_chapas(current_user: dict = Depends(get_current_user)):
     """Lista as medidas padrão de chapas cadastradas no sistema."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = supabase.table("medidas_chapas").select("*").order("largura").execute()
     return result.data
 
@@ -378,7 +379,7 @@ async def criar_medida_chapa(
     current_user: dict = Depends(get_current_user),
 ):
     """Cadastra um novo tamanho padrão de chapa comercial."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = supabase.table("medidas_chapas").insert(payload.model_dump()).execute()
     return result.data[0]
 
@@ -389,7 +390,7 @@ async def deletar_medida_chapa(
     current_user: dict = Depends(get_current_user),
 ):
     """Remove um tamanho de chapa comercial do cadastro."""
-    supabase = get_supabase_service_client()
+    supabase = cadastros_da_conta(get_supabase_service_client(), current_user["id"])
     result = supabase.table("medidas_chapas").delete().eq("id", medida_id).execute()
     if not result.data:
         raise HTTPException(

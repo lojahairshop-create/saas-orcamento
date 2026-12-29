@@ -198,7 +198,7 @@ def test_endpoint_rascunho_contorno_respeita_feature_flags(monkeypatch):
     fake_db = _FakeSupabase()
     monkeypatch.setattr(service, 'get_supabase_service_client', lambda: fake_db)
     monkeypatch.setattr('app.database.get_supabase_service_client', lambda: fake_db)
-    monkeypatch.setattr(modulo, 'carregar_catalogo', catalogo)
+    monkeypatch.setattr(modulo, 'carregar_catalogo', lambda user_id: catalogo())
 
     app = FastAPI()
     app.include_router(modulo.router)

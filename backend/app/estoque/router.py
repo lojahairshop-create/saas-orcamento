@@ -116,7 +116,7 @@ def previa_arranjo_estoque(payload: ArranjoEstoqueInput, current_user: dict = De
         user_id=current_user['id']
         rows=consultar_estoque_arranjo(user_id,payload.material,payload.tipo_material,
                                      payload.espessura,payload.estoque_ids)
-        cadastro=consultar_material_reposicao(payload.material_id) if payload.material_id else None
+        cadastro=consultar_material_reposicao(payload.material_id, user_id) if payload.material_id else None
         return simular_arranjo_estoque(payload,rows,user_id,cadastro)
     except ValueError as exc:
         raise HTTPException(422,str(exc)) from None

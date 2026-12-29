@@ -91,6 +91,7 @@ class _FakeTable:
 class _FakeSupabase:
     def __init__(self, rows):
         self._rows = rows
+        for row in rows: row.setdefault('user_id','u1')
 
     def table(self, name):
         assert name == "custos_operacao"
@@ -401,7 +402,7 @@ def test_extracao_local_automatica_pdf_e_endpoints(monkeypatch):
     monkeypatch.setenv("AGENTE_IA_HABILITADO", "true")
     monkeypatch.setenv("OPENAI_API_KEY", "")
     monkeypatch.setenv("AGENTE_IA_MODELO", "")
-    monkeypatch.setattr(ag_router, "carregar_catalogo", lambda: cat)
+    monkeypatch.setattr(ag_router, "carregar_catalogo", lambda user_id: cat)
 
     app = FastAPI()
     app.include_router(ag_router.router, prefix="/agente-ia")
@@ -477,7 +478,7 @@ def test_configurar_provedor_local_seguranca_e_extracao_ia(monkeypatch, tmp_path
     # Em ambiente local de homologação (127.0.0.1), grava mascarado e habilita extração IA
     monkeypatch.setenv("SUPABASE_URL", "http://127.0.0.1:55321")
     cat = _catalogo_ff()
-    monkeypatch.setattr(ag_router, "carregar_catalogo", lambda: cat)
+    monkeypatch.setattr(ag_router, "carregar_catalogo", lambda user_id: cat)
 
     async def _fake_extrair(modelo, chave, solicitacao, documentos, orientacoes_operador=None):
         assert modelo == "gpt-4o"

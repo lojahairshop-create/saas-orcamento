@@ -222,7 +222,7 @@ def test_valorizacao_endpoint_worker_real_sem_reservar(monkeypatch):
     monkeypatch.setenv('TRUE_SHAPE_ESTOQUE_PREVIEW_HABILITADO','true')
     monkeypatch.setenv('TRUE_SHAPE_PREVIEW_HABILITADO','true')
     monkeypatch.setattr(estoque_router,'consultar_estoque_arranjo',lambda user,*args:[row(q=1)])
-    monkeypatch.setattr(estoque_router,'consultar_material_reposicao',lambda id_:cadastro())
+    monkeypatch.setattr(estoque_router,'consultar_material_reposicao',lambda id_, user_id:cadastro())
     payload=pedido_valorizado(formatos_compra=[(80,60)]).model_dump(mode='json')
     res=client.post('/estoque/arranjo-contornos',json=payload)
     assert res.status_code==200,res.text
@@ -235,7 +235,7 @@ def test_valorizacao_endpoint_worker_real_sem_reservar(monkeypatch):
     for c in r['resultado']['cenarios']:
         if c['completo'] and c['area_estoque_mm2']>0:
             assert c['valorizacao']['custo_reposicao_estoque']>0
-    monkeypatch.setattr(estoque_router,'consultar_material_reposicao',lambda id_:cadastro(preco_kg=20.))
+    monkeypatch.setattr(estoque_router,'consultar_material_reposicao',lambda id_, user_id:cadastro(preco_kg=20.))
     r2=client.post('/estoque/arranjo-contornos',json=payload)
     assert r2.status_code==200
     assert r2.json()['fonte_reposicao']['preco_kg']==20

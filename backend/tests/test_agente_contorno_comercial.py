@@ -124,7 +124,7 @@ def test_api_previa_contorno(monkeypatch):
     monkeypatch.setenv('AGENTE_IA_HABILITADO','true')
     monkeypatch.setenv('AGENTE_IA_SIMULACAO_HABILITADA','true')
     monkeypatch.setenv('TRUE_SHAPE_PREVIEW_HABILITADO','true')
-    monkeypatch.setattr(modulo,'carregar_catalogo',catalogo)
+    monkeypatch.setattr(modulo,'carregar_catalogo',lambda user_id: catalogo())
     with TestClient(app) as cliente:
         res=cliente.post('/simular-contorno',json=entrada())
         assert res.status_code==200,res.text
@@ -147,7 +147,7 @@ def test_fluxo_pdf_arranjo_preco_real(monkeypatch):
     monkeypatch.setenv('AGENTE_IA_HABILITADO','true')
     monkeypatch.setenv('AGENTE_IA_SIMULACAO_HABILITADA','true')
     monkeypatch.setenv('TRUE_SHAPE_PREVIEW_HABILITADO','true')
-    monkeypatch.setattr(agente,'carregar_catalogo',catalogo)
+    monkeypatch.setattr(agente,'carregar_catalogo',lambda user_id: catalogo())
     p=entrada()
     with TestClient(app) as cliente:
         linhas=[]

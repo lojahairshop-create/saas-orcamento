@@ -40,7 +40,7 @@ async def get_current_user(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Token inválido ou expirado",
             )
-        return {
+        dados_usuario = {
             "id": user.id,
             "email": user.email,
             "user_metadata": user.user_metadata or {},
@@ -52,3 +52,8 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token inválido ou expirado",
         )
+
+    from app.database import get_supabase_service_client
+    from app.configuracoes.isolamento import inicializar_cadastros
+    inicializar_cadastros(get_supabase_service_client(), dados_usuario["id"])
+    return dados_usuario

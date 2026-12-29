@@ -34,3 +34,5 @@ Isolamento dos cadastros globais entre empresas, homologação dos desenhos reai
 Catálogo atual de modelos foi preservado; existência do GPT-6.2 Sol foi conferida na [documentação oficial](https://developers.openai.com/api/docs/models/gpt-6.2-sol). Não trocar automaticamente modelos configurados com base em uma lista antiga.
 
 Conferência dos serviços: API com rotas de histórico carregadas e interface disponível na porta3011. Chat local habilitado conforme a credencial já existente. Arquivo local conferido apenas por indicadores:protegida=True,texto_aberto=False. O iniciador reconhece a chave protegida nas próximas inicializações.
+
+Atualização: a separação dos cadastros por conta foi concluída na etapa seguinte. Veja [Cadastros por empresa](CADASTROS_POR_EMPRESA.md) para escopo, testes e pendências de implantação.

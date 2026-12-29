@@ -98,7 +98,7 @@ def _client_app(monkeypatch, *, catalogo_fn=catalogo_base, estoque_rows=None, us
     monkeypatch.setenv('TRUE_SHAPE_ESTOQUE_PREVIEW_HABILITADO', 'true')
     monkeypatch.setenv('AGENTE_IA_RASCUNHO_HABILITADO', 'true')
     monkeypatch.setenv('AGENTE_IA_RASCUNHO_CONTORNO_HABILITADO', 'true')
-    monkeypatch.setattr(agente_router, 'carregar_catalogo', catalogo_fn)
+    monkeypatch.setattr(agente_router, 'carregar_catalogo', lambda user_id: catalogo_fn())
     if estoque_rows is not None:
         monkeypatch.setattr(
             agente_router,
@@ -438,7 +438,7 @@ def test_revalidacao_saldo_insuficiente_colisao_flag_e_fingerprint_rascunho(monk
     app_flag.include_router(agente_router.router, prefix='/agente-ia')
     app_flag.dependency_overrides[agente_router.get_current_user] = lambda: {'id': USER_A}
     monkeypatch.setenv('TRUE_SHAPE_ESTOQUE_PREVIEW_HABILITADO', 'false')
-    monkeypatch.setattr(agente_router, 'carregar_catalogo', catalogo_base)
+    monkeypatch.setattr(agente_router, 'carregar_catalogo', lambda user_id: catalogo_base())
     with TestClient(app_flag) as c_flag:
         r_flag = c_flag.post(
             '/agente-ia/simular-contorno',

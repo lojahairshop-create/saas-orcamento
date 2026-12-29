@@ -16,6 +16,7 @@ from app.orcamentos.schemas import (
     SimulacaoComparacaoRequest,
     SimulacaoComparacaoResponse,
 )
+from app.configuracoes.isolamento import cadastros_da_conta
 from app.orcamentos import service
 from app.pdf.generator import PDFGenerator
 
@@ -26,7 +27,7 @@ router = APIRouter()
 async def revisao_nesting(payload: OrcamentoCreate, current_user: dict = Depends(get_current_user)):
     from app.database import get_supabase_service_client
     from app.orcamentos.nesting_review import calculate_review
-    rows = get_supabase_service_client().table('custos_operacao').select('operacao, custo_hora').execute().data or []
+    rows = cadastros_da_conta(get_supabase_service_client(), current_user['id']).table('custos_operacao').select('operacao, custo_hora').execute().data or []
     reserva_pct = float(getattr(payload, 'reserva_tecnica_pct', 0.0) or 0.0)
     config = dict(
         estado=payload.cliente.estado,
@@ -270,7 +271,7 @@ async def exportar_html(
         from app.database import get_supabase_service_client
         try:
             supabase = get_supabase_service_client()
-            configs_res = supabase.table("configuracoes").select("*").limit(1).execute()
+            configs_res = cadastros_da_conta(supabase, current_user["id"]).table("configuracoes").select("*").limit(1).execute()
             configs_globais = configs_res.data[0] if configs_res.data else None
         except Exception as err:
             print(f"Erro ao carregar configuracoes gerais para o HTML: {err}")
@@ -339,10 +340,10 @@ async def exportar_relatorio_html(
         from app.database import get_supabase_service_client
         try:
             supabase = get_supabase_service_client()
-            configs_res = supabase.table("configuracoes").select("*").limit(1).execute()
+            configs_res = cadastros_da_conta(supabase, current_user["id"]).table("configuracoes").select("*").limit(1).execute()
             configs_globais = configs_res.data[0] if configs_res.data else None
             
-            custos_res = supabase.table("custos_operacao").select("operacao, custo_hora").execute()
+            custos_res = cadastros_da_conta(supabase, current_user["id"]).table("custos_operacao").select("operacao, custo_hora").execute()
             custos_op = {c["operacao"]: float(c["custo_hora"]) for c in custos_res.data} if custos_res.data else {}
         except Exception:
             configs_globais = None
@@ -447,7 +448,7 @@ async def exportar_nesting_html(
         from app.database import get_supabase_service_client
         try:
             supabase = get_supabase_service_client()
-            configs_res = supabase.table("configuracoes").select("*").limit(1).execute()
+            configs_res = cadastros_da_conta(supabase, current_user["id"]).table("configuracoes").select("*").limit(1).execute()
             configs_globais = configs_res.data[0] if configs_res.data else None
         except Exception as err:
             print(f"Erro ao carregar configuracoes gerais para o nesting HTML: {err}")
