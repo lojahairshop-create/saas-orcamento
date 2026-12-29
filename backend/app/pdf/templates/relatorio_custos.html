@@ -210,6 +210,9 @@
 
     <div class="header-divider"></div>
 
+    {% set revisao_interna = true %}
+    {% include '_revisao_tecnica.html' %}
+
     <div class="section-header">Detalhamento de Custos e Processos</div>
     
     {% set ns_cfg = namespace(imp_over=None) %}

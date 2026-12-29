@@ -247,6 +247,9 @@
 
     <div class="header-divider"></div>
 
+    {% set revisao_interna = false %}
+    {% include '_revisao_tecnica.html' %}
+
     <!-- DADOS DA VENDA -->
     <div class="section-header">DADOS DA VENDA</div>
     <table class="venda-table">
@@ -318,8 +321,23 @@
                     {% if item.chapa_arranjada %}
                     <br><span style="font-size: 7.5pt; color: #b45309; font-weight: bold; white-space: nowrap;">Cálculo: Chapa Arranjada ({{ fmt_dim(item.chapa_l) }} X {{ fmt_dim(item.comprimento + 20) }} mm)</span>
                     {% endif %}
-                    {%- elif item.beneficiamento -%}
-                    <br><span style="font-size: 7.5pt; color: #334155; font-weight: bold; white-space: nowrap;">Material Fornecido Pelo Cliente</span>
+                    {%- else -%}
+                    <br>
+                    <span style="font-size: 7.5pt; color: #475569;">
+                        {{ (item.tipo_material or item.material)|e }}
+                        {%- if exibir_processos|default(true) %} | Processos:
+                        {%- set ff = namespace(primeiro=true) -%}
+                        {%- if item.tempo_corte_laser > 0 or item.tempo_corte > 0 %} Laser{% set ff.primeiro = false %}{% endif -%}
+                        {%- for op in item.operacoes -%}
+                            {%- if op.tempo_min > 0 and op.nome|upper not in ['SET-UP', 'SETUP'] -%}
+                                {%- if not ff.primeiro %}, {% else %} {% endif -%}{{ op.nome|title|e }}{% set ff.primeiro = false %}
+                            {%- endif -%}
+                        {%- endfor -%}
+                        {%- endif -%}
+                    </span>
+                    {%- if item.beneficiamento -%}
+                        <br><span style="font-size: 7.5pt; color: #334155; font-weight: bold; white-space: nowrap;">Material Fornecido Pelo Cliente</span>
+                    {%- endif -%}
                     {%- endif -%}
                 </td>
                 <td class="text-center">{{ item.quantidade }}</td>

@@ -38,3 +38,14 @@ def test_cliente_antigo_sem_id_preserva_calculo_pelo_codigo_unico():
     engine=MagicMock();engine.calcular_item.side_effect=AssertionError('Não recalcular item intacto')
     assert recalcular_ff(engine,[antigo],[novo],{})['total_preco']==200
     engine.calcular_item.assert_not_called()
+
+
+def test_ressalva_nao_recalcula_custos_mas_fica_na_entrada_a_salvar():
+    antigo=item()
+    novo=ItemCreate.model_validate(antigo).model_dump()
+    novo['source_metadata']['avisos_revisao_tecnica_ff']=['Cotação pendente.']
+    engine=MagicMock();engine.calcular_item.side_effect=AssertionError('Ressalva não muda o cálculo')
+    assert not iguais([antigo],[novo])
+    assert recalcular_ff(engine,[antigo],[novo],{})['total_preco']==200
+    assert novo['source_metadata']['avisos_revisao_tecnica_ff']==['Cotação pendente.']
+    engine.calcular_item.assert_not_called()

@@ -1,0 +1,22 @@
+{% set revisao = namespace(avisos=[]) %}
+{% for item in orcamento.itens %}
+    {% set alertas = (item.source_metadata or {}).get('avisos_revisao_tecnica_ff') or [] %}
+    {% if alertas is sequence and alertas is not string and alertas is not mapping %}
+        {% for aviso in alertas %}
+            {% if aviso is string and aviso.strip() and aviso not in revisao.avisos %}
+                {% set revisao.avisos = revisao.avisos + [aviso] %}
+            {% endif %}
+        {% endfor %}
+    {% endif %}
+{% endfor %}
+{% if revisao.avisos %}
+<div style="border: 1px solid #d97706; border-radius: 6px; padding: 10px 12px; margin-bottom: 15px; font-size: 9pt; color: #78350f; overflow-wrap: anywhere;">
+    <strong>ESTIMATIVA EM REVISÃO TÉCNICA E DE CUSTOS</strong>
+    <div style="margin-top: 4px;">Valores sujeitos à complementação. As ressalvas devem ser resolvidas antes da emissão de uma proposta final.</div>
+    {% if revisao_interna|default(false) %}
+    <ul style="padding-left: 18px; margin: 8px 0 0; line-height: 1.45;">
+        {% for aviso in revisao.avisos %}<li style="margin-bottom: 6px;">{{ aviso|e }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+</div>
+{% endif %}

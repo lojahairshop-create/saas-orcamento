@@ -39,6 +39,8 @@ def mesmos_custos(a,b):
         d=entrada(item)
         for k in ('descricao','observacoes','id'):d.pop(k,None)
         if isinstance(d.get('source_metadata'),dict):
-            d['source_metadata']=dict(d['source_metadata']);d['source_metadata'].pop('campos_confirmados',None)
+            d['source_metadata']=dict(d['source_metadata'])
+            for campo in ('campos_confirmados','avisos_revisao_tecnica_ff'):
+                d['source_metadata'].pop(campo,None)
         return d
     return limpar(a)==limpar(b)

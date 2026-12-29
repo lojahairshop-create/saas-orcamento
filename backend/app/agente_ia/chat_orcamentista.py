@@ -752,6 +752,10 @@ def consolidar_calculo_ff(
     soma_impostos = 0.0
     soma_venda = 0.0
 
+    avisos_globais = list(dict.fromkeys(
+        aviso.strip() for aviso in extracao.divergencias_tecnicas if aviso.strip()
+    ))
+
     for idx, it in enumerate(extracao.itens, start=1):
         qtd = it.quantidade
         codigo = (it.codigo or "").strip()
@@ -760,11 +764,17 @@ def consolidar_calculo_ff(
         # 1. Matéria-Prima do lote
         comps_out = []
         custo_mp_lote = 0.0
+        avisos_item = list(avisos_globais)
         for cmp in it.componentes_mp:
             val_cmp = max(0.0, float(cmp.custo_lote_reais or 0.0))
             if not math.isfinite(val_cmp):
                 val_cmp = 0.0
             custo_mp_lote += val_cmp
+            if val_cmp == 0:
+                avisos_item.append(
+                    f"{codigo or f'ITEM-{idx}'}: componente com custo zerado — {cmp.especificacao.strip()}. "
+                    "Confirme a cotação ou registre a justificativa do fornecimento sem custo."
+                )
             comps_out.append({
                 "especificacao": cmp.especificacao.strip(),
                 "formato_comercial": cmp.formato_comercial.strip(),
@@ -906,6 +916,7 @@ def consolidar_calculo_ff(
                 "componentes_mp": comps_out,
                 "quantidade_calibracao_ff": qtd,
                 "tempos_fabricacao_ff": procs_out,
+                "avisos_revisao_tecnica_ff": list(dict.fromkeys(avisos_item)),
                 **({"custo_extra_descricao": it.demais_custos_detalhe.strip()[:200]} if demais_lote > 0 and it.demais_custos_detalhe.strip() else {}),
             },
         })

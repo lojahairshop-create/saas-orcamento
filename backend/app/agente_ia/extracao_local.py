@@ -18,7 +18,7 @@ from app.engenharia.pdf_leitura import conferir_pdfs_locais
 
 _RE_CODIGO_ROTULO = re.compile(
     r"(?:C[ÓO]D(?:IGO)?\.?|DESENHO\s*N[º°o.]?|PART\s*(?:NO|NUMBER)|N[º°o.]\s*DESENHO|PE[ÇC]A\s*N[º°o.]?)"
-    r"\s*[:\-]?\s*([A-Z0-9][A-Z0-9._\-\/]{2,35})",
+    r"(?!\w)\s*[:\-]?\s*([A-Z0-9][A-Z0-9._\-\/]{2,35})",
     re.IGNORECASE,
 )
 
@@ -118,18 +118,24 @@ def _render_miniatura_png(dados: bytes, max_lado: int = 900) -> Optional[str]:
 def _extrair_codigo_e_descricao(nome_arquivo: str, texto: str) -> Tuple[str, str, Optional[str]]:
     stem = PurePath(nome_arquivo).stem.strip()
     codigo = stem or "ITEM-1"
-    m_cod = _RE_CODIGO_ROTULO.search(texto)
-    if m_cod:
+    for m_cod in _RE_CODIGO_ROTULO.finditer(texto):
         candidato = m_cod.group(1).strip(" .:-_")
-        if len(candidato) >= 3 and candidato.upper() not in {"DESENHO", "CODIGO", "PECA", "ITEM", "DATA", "ESCALA"}:
+        # Um nome numérico do arquivo é evidência mais forte que palavras do
+        # carimbo reconhecidas pelo OCR depois de "CÓDIGO" (ex.: GRAVAR).
+        if stem.isdecimal() and not any(c.isdigit() for c in candidato):
+            continue
+        if len(candidato) >= 3 and candidato.upper() not in {"DESENHO", "CODIGO", "PECA", "ITEM", "DATA", "ESCALA", "MATERIAL", "QTD", "REVISAO"}:
             codigo = candidato
+            break
 
     descricao = f"Peça {codigo}"
-    m_desc = _RE_DESCRICAO_ROTULO.search(texto)
-    if m_desc:
+    for m_desc in _RE_DESCRICAO_ROTULO.finditer(texto):
         cand_desc = " ".join(m_desc.group(1).strip(" .:-_").split())
+        if cand_desc.upper() in {"DATA", "DESENHISTA", "DATA DESENHISTA", "APROVADO", "DO MATERIAL", "MATERIAL", "QTD", "REVISÃO", "REVISAO", "REV"}:
+            continue
         if len(cand_desc) >= 3:
             descricao = cand_desc[:120]
+            break
 
     cliente = None
     m_cli = _RE_CLIENTE_ROTULO.search(texto)

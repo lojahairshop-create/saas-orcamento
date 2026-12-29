@@ -135,6 +135,13 @@ export default function OrcamentoDetailPage() {
 
   if (!orcamento) return null;
 
+  const avisosRevisao = Array.from(new Set(orcamento.itens.flatMap((item) => {
+    const avisos = item.source_metadata?.avisos_revisao_tecnica_ff;
+    return Array.isArray(avisos)
+      ? avisos.filter((aviso): aviso is string => typeof aviso === "string" && aviso.trim().length > 0)
+      : [];
+  })));
+
   return (
     <AppLayout>
       <div className="flex flex-col gap-6">
@@ -263,6 +270,18 @@ export default function OrcamentoDetailPage() {
             </div>
           </div>
         </div>
+
+        {avisosRevisao.length > 0 && (
+          <details className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+            <summary className="cursor-pointer font-semibold">
+              Revisão técnica e de custos — {avisosRevisao.length} ressalva(s)
+            </summary>
+            <p className="mt-2 text-xs">Os valores são uma estimativa. Confira as ressalvas antes de emitir uma proposta final.</p>
+            <ul className="mt-3 list-disc space-y-2 break-words pl-5 text-xs leading-relaxed">
+              {avisosRevisao.map((aviso) => <li key={aviso}>{aviso}</li>)}
+            </ul>
+          </details>
+        )}
 
         {/* Tab Selector */}
         <div className="flex border border-slate-200 gap-1 bg-white rounded-xl p-1 max-w-sm shadow-2xs">
