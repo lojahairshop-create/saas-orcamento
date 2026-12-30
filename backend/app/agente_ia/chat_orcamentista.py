@@ -325,7 +325,22 @@ def _caminho_prompt_local(user_id: str) -> Path:
     return base / "metalcut-pro" / "homologacao-local" / f"prompt_ff_{uid_safe}.json"
 
 
+def _prompt_no_banco() -> bool:
+    import os
+    from .provedor_local_cfg import ambiente_local_homologacao
+    return bool(os.getenv("SUPABASE_URL", "").strip()) and not ambiente_local_homologacao()
+
+
 def obter_prompt_mestre_usuario(user_id: str) -> dict:
+    if _prompt_no_banco():
+        from fastapi import HTTPException
+        from .preferencias_store import PreferenciasIAStore
+        try:
+            texto = PreferenciasIAStore(user_id).obter_prompt()
+        except Exception:
+            raise HTTPException(503, "Não foi possível carregar as preferências da sua empresa.") from None
+        texto = texto if texto is not None else PROMPT_MESTRE_FF_CALDEIRARIA
+        return {"prompt": texto, "personalizado": texto.strip() != PROMPT_MESTRE_FF_CALDEIRARIA.strip()}
     arq = _caminho_prompt_local(user_id)
     if arq.is_file():
         try:
@@ -344,6 +359,14 @@ def salvar_prompt_mestre_usuario(user_id: str, prompt: str) -> dict:
         limpo = PROMPT_MESTRE_FF_CALDEIRARIA
     if len(limpo) > 30000:
         raise ValueError("O prompt mestre deve ter no máximo 30.000 caracteres.")
+    if _prompt_no_banco():
+        from fastapi import HTTPException
+        from .preferencias_store import PreferenciasIAStore
+        try:
+            PreferenciasIAStore(user_id).salvar_prompt(limpo)
+        except Exception:
+            raise HTTPException(503, "Não foi possível confirmar o registro das preferências.") from None
+        return {"prompt": limpo, "personalizado": limpo != PROMPT_MESTRE_FF_CALDEIRARIA.strip()}
     arq = _caminho_prompt_local(user_id)
     arq.parent.mkdir(parents=True, exist_ok=True)
     arq.write_text(json.dumps({"prompt": limpo}, ensure_ascii=False), encoding="utf-8")
