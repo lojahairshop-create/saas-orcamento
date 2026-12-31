@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <title>Orçamento {{ orcamento.numero }}</title>
+    <title>Orçamento {{ orcamento.numero|e }}</title>
     <style>
         @page {
             size: A4;
@@ -85,7 +85,8 @@
             font-weight: bold;
             color: #0f172a;
             text-align: right;
-            white-space: nowrap;
+            white-space: normal;
+            overflow-wrap: anywhere;
         }
         .header-divider {
             border-bottom: 1px solid #cbd5e1;
@@ -240,15 +241,13 @@
                 </div>
             </td>
             <td style="width: 40%; vertical-align: top;">
-                <div class="doc-title">Orçamento N° {{ orcamento.numero }}</div>
+                <div class="doc-title">Orçamento N° <span style="display: inline-block; width: max-content; max-width: 100%;">{{ orcamento.numero|e }}</span></div>
             </td>
         </tr>
     </table>
 
     <div class="header-divider"></div>
 
-    {% set revisao_interna = false %}
-    {% include '_revisao_tecnica.html' %}
 
     <!-- DADOS DA VENDA -->
     <div class="section-header">DADOS DA VENDA</div>
@@ -346,13 +345,17 @@
             </tr>
             {% endfor %}
             <tr class="total-row">
-                <td colspan="3">TOTAL</td>
+                <td colspan="3">TOTAL SEM IPI</td>
                 <td class="text-center">{{ total_qtd.value }}</td>
                 <td class="text-right"></td>
                 <td class="text-right" style="white-space: nowrap;">R$ {{ fmt(orcamento.total_preco) }}</td>
             </tr>
         </tbody>
     </table>
+
+    <div style="text-align: right; margin: -4px 0 18px; font-size: 9pt; font-weight: 600; color: #334155;">
+        IPI de 3,25% a incluir no valor. Preços apresentados sem IPI.
+    </div>
 
     <!-- CONDIÇÕES E OBSERVAÇÕES -->
     <div class="terms-section">
@@ -384,11 +387,7 @@
             <tr>
                 <td style="font-weight: bold;">Impostos:</td>
                 <td style="color: #334155;">
-                    {% if orcamento.ipi_rate and orcamento.ipi_rate > 0 %}
-                    IMPOSTOS INCLUSOS (Venda IPI - {{ fmt(orcamento.ipi_rate * 100) }}%)
-                    {% else %}
-                    IMPOSTOS INCLUSOS
-                    {% endif %}
+                    DEMAIS IMPOSTOS INCLUSOS. IPI DE 3,25% A INCLUIR.
                 </td>
             </tr>
         </table>

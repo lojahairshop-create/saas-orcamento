@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <title>Relatório de Custos - Orçamento {{ orcamento.numero }}</title>
+    <title>Relatório de Custos - Orçamento {{ orcamento.numero|e }}</title>
     <style>
         @page {
             size: A4 landscape;
@@ -200,7 +200,7 @@
                 </div>
             </td>
             <td style="width: 50%;">
-                <div class="doc-title">Relatório de Custos - N° {{ orcamento.numero }}</div>
+                <div class="doc-title">Relatório de Custos - N° {{ orcamento.numero|e }}</div>
                 <div style="text-align: right; font-size: 8pt; color: #475569; margin-top: 4px;">
                     Cliente: <strong>{{ orcamento.cliente.nome }}</strong> | Data: {{ datetime.now().strftime('%d/%m/%Y %H:%M') }}
                 </div>
@@ -380,7 +380,7 @@
                 </div>
             </td>
             <td style="width: 50%;">
-                <div class="doc-title">Tempos de Fabricação - N° {{ orcamento.numero }}</div>
+                <div class="doc-title">Tempos de Fabricação - N° {{ orcamento.numero|e }}</div>
                 <div style="text-align: right; font-size: 8pt; color: #475569; margin-top: 4px;">
                     Cliente: <strong>{{ orcamento.cliente.nome }}</strong> | Data: {{ datetime.now().strftime('%d/%m/%Y %H:%M') }}
                 </div>

@@ -9,7 +9,7 @@
         {% endfor %}
     {% endif %}
 {% endfor %}
-{% if revisao.avisos %}
+{% if revisao.avisos and revisao_interna|default(false) %}
 <div style="border: 1px solid #d97706; border-radius: 6px; padding: 10px 12px; margin-bottom: 15px; font-size: 9pt; color: #78350f; overflow-wrap: anywhere;">
     <strong>ESTIMATIVA EM REVISÃO TÉCNICA E DE CUSTOS</strong>
     <div style="margin-top: 4px;">Valores sujeitos à complementação. As ressalvas devem ser resolvidas antes da emissão de uma proposta final.</div>

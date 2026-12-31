@@ -279,6 +279,7 @@ async def chat_orcamentista_ff(
             orc_salvo_resumo = {
                 "id": orc_obj.id,
                 "numero": orc_obj.numero,
+                "updated_at": getattr(orc_obj, "updated_at", None),
                 "status": orc_obj.status,
                 "cliente_nome": orc_obj.cliente.nome,
                 "total_preco": round(float(orc_obj.total_preco), 2),

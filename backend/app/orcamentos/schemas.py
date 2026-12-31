@@ -2,7 +2,7 @@
 Schemas Pydantic para o módulo de orçamentos.
 """
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime
 from enum import Enum
@@ -194,7 +194,7 @@ class OrcamentoUpdate(BaseModel):
     modo_cobranca_nesting: Optional[Literal['individual', 'chapa_inteira', 'retalho_arranjado', 'inteligente']] = None
     layout_revisao: Optional[List[Dict[str, Any]]] = None
     simulation_fingerprint: Optional[str] = None
-    numero: Optional[str] = None
+    numero: Optional[str] = Field(default=None, max_length=80)
     cliente: Optional[ClienteInfo] = None
     itens: Optional[List[ItemCreate]] = None
     tipo_venda: Optional[str] = None
@@ -207,6 +207,17 @@ class OrcamentoUpdate(BaseModel):
     validade: Optional[int] = None
     observacoes: Optional[str] = None
     usar_nesting_2d: Optional[bool] = None
+
+
+    @field_validator('numero')
+    @classmethod
+    def numero_valido(cls, valor):
+        if valor is None:
+            return None
+        valor = valor.strip()
+        if not valor or any(ord(c)<32 or ord(c)==127 for c in valor):
+            raise ValueError('Informe um número de orçamento válido, sem quebras de linha.')
+        return valor
 
 
 from app.estoque.reservas import PlanoReserva

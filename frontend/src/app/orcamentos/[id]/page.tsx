@@ -11,6 +11,7 @@ import { CONDICOES_GERAIS_PADRAO } from "@/lib/condicoesPadrao";
 import { producao, producaoHabilitada, type Ordem } from "@/lib/producao";
 import { reservaHabilitada } from "@/lib/reservaProducao";
 import PrazoOP from "@/components/orcamento/PrazoOP";
+import NumeroOrcamento from "@/components/orcamento/NumeroOrcamento";
 import { Orcamento, OrcamentoStatus } from "@/types";
 import {
   FileDown,
@@ -42,6 +43,7 @@ export default function OrcamentoDetailPage() {
   const statusLock = React.useRef(false);
   const [pedirPrazo,setPedirPrazo] = useState(false);
   const [exibirProcessos, setExibirProcessos] = useState(true);
+  const [numeroPendente, setNumeroPendente] = useState(false);
   const [editandoCondicoes, setEditandoCondicoes] = useState(false);
   const [condicoesTexto, setCondicoesTexto] = useState(CONDICOES_GERAIS_PADRAO);
   const [salvandoCondicoes, setSalvandoCondicoes] = useState(false);
@@ -152,6 +154,9 @@ export default function OrcamentoDetailPage() {
           </Link>
           
           <div className="flex flex-wrap items-start gap-2">
+            <NumeroOrcamento id={orcamento.id} numero={orcamento.numero} status={orcamento.status}
+              versao={orcamento.updated_at} disabled={statusLoading}
+              onSalvo={setOrcamento} onPendenteChange={setNumeroPendente} />
             {orcamento.status !== OrcamentoStatus.APROVADO && (
               <Button
                 variant="outline"
@@ -166,6 +171,7 @@ export default function OrcamentoDetailPage() {
               <Button
                 variant="secondary"
                 onClick={handleDownloadPdf}
+                disabled={numeroPendente}
                 className="flex items-center gap-1.5"
               >
                 <FileDown className="h-4 w-4" /> Exportar PDF

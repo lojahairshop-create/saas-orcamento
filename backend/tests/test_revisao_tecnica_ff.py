@@ -34,9 +34,9 @@ def test_componente_zerado_recebe_ressalva_sem_preco_inventado():
     assert memoria['itens'][0]['componentes_mp'][0]['custo_lote']==0
 
 
-def test_comercial_avisa_sem_publicar_detalhe_interno():
+def test_comercial_nao_publica_avisos_de_revisao_interna():
     html=render(['Cotação interna pendente.'])
-    assert 'ESTIMATIVA EM REVISÃO' in html
+    assert 'ESTIMATIVA EM REVISÃO' not in html
     assert 'Cotação interna pendente.' not in html
 
 

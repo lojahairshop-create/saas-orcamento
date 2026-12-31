@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import NumeroOrcamento from "@/components/orcamento/NumeroOrcamento";
 import {
   Paperclip,
   Send,
@@ -94,6 +95,7 @@ type MemoriaCalculo = {
 };
 
 type OrcamentoResumo = {
+  updated_at?: string;
   id: string;
   numero: string;
   status: string;
@@ -151,6 +153,7 @@ export default function ChatOrcamentistaFF() {
   const [mensagens, setMensagens] = useState<MensagemChat[]>([]);
   const [estadoOrcamento, setEstadoOrcamento] = useState<unknown>(null);
   const [orcamentoAtivo, setOrcamentoAtivo] = useState<OrcamentoResumo | null>(null);
+  const [numerosPendentes, setNumerosPendentes] = useState<Record<string, boolean>>({});
   const [clienteNome, setClienteNome] = useState("");
 
   // Sessão / renovação inline caso o token tenha expirado sem refresh_token
@@ -888,10 +891,21 @@ export default function ChatOrcamentistaFF() {
                           Salvar Padrão / Calibração
                         </button>
                       </div>
+                      <NumeroOrcamento
+                        id={m.orcamento.id} numero={m.orcamento.numero} status={m.orcamento.status}
+                        versao={m.orcamento.updated_at} disabled={enviando || abrindoPdf !== null}
+                        onPendenteChange={(pendente) => setNumerosPendentes((prev) => prev[m.id] === pendente ? prev : { ...prev, [m.id]: pendente })}
+                        onSalvo={(salvo) => {
+                          setMensagens((prev) => prev.map((msg) => msg.orcamento?.id === salvo.id
+                            ? { ...msg, orcamento: { ...msg.orcamento, numero: salvo.numero, updated_at: salvo.updated_at } } : msg));
+                          setOrcamentoAtivo((prev) => prev?.id === salvo.id
+                            ? { ...prev, numero: salvo.numero, updated_at: salvo.updated_at } : prev);
+                        }}
+                      />
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          disabled={abrindoPdf === `${m.orcamento.id}:html`}
+                          disabled={abrindoPdf === `${m.orcamento.id}:html` || numerosPendentes[m.id]}
                           onClick={() => abrirPDF(m.orcamento!.id, "html")}
                           className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
                         >
@@ -900,7 +914,7 @@ export default function ChatOrcamentistaFF() {
                         </button>
                         <button
                           type="button"
-                          disabled={abrindoPdf === `${m.orcamento.id}:relatorio-html`}
+                          disabled={abrindoPdf === `${m.orcamento.id}:relatorio-html` || numerosPendentes[m.id]}
                           onClick={() => abrirPDF(m.orcamento!.id, "relatorio-html")}
                           className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
                         >

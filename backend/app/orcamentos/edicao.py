@@ -28,6 +28,8 @@ def salvar_edicao(db, orcamento_id, user_id, versao, base_itens, alteracoes, ite
         raise
     except Exception as exc:
         codigo = getattr(exc, 'code', '')
+        if codigo == '23505':
+            raise HTTPException(409, 'Já existe um orçamento com esse número. Escolha outro número.') from None
         if codigo == '40001':
             raise HTTPException(409, 'O orçamento mudou durante a edição. Reabra para conferir a versão atual.') from None
         if codigo == '42501':

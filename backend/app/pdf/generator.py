@@ -131,10 +131,10 @@ class PDFGenerator:
             p = canvas.Canvas(buffer, pagesize=letter)
             p.drawString(100, 750, f"ORÇAMENTO COMERCIAL: {orcamento_response.numero}")
             p.drawString(100, 730, f"Cliente: {orcamento_response.cliente.nome}")
-            p.drawString(100, 710, f"Total Preço: R$ {orcamento_response.total_preco:.2f}")
-            p.drawString(100, 690, f"Total NF: R$ {orcamento_response.total_nf:.2f}")
+            p.drawString(100, 710, f"Total sem IPI: R$ {orcamento_response.total_preco:.2f}")
+            p.drawString(100, 690, "IPI de 3,25% a incluir no valor.")
             p.drawString(100, 670, f"Validade: {validade_str}")
-            p.drawString(100, 650, "[NOTA: Instale GTK+ / WeasyPrint no servidor para habilitar o PDF completo]")
+
             
             y_offset = 610
             p.drawString(100, y_offset, "Itens:")
